@@ -24,9 +24,7 @@ public sealed class PresentationContractTests
             script,
             StringComparison.Ordinal);
         Assert.Contains(
-            "\"mainViewportSelector\":\"" +
-            "[data-app-shell-main-content-layout]" +
-            "[data-app-shell-right-panel-full-width]\"",
+            $"\"mainViewportSelector\":\"{PresentationEvidenceScriptBuilder.MainViewportSelector}\"",
             script,
             StringComparison.Ordinal);
         Assert.Contains(

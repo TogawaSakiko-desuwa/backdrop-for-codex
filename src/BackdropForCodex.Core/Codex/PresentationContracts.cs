@@ -19,7 +19,8 @@ internal sealed record PresentationEvidence(
     bool GlobalStructure,
     bool ShellStructure,
     bool BackdropFilterSupported,
-    bool SelectorHasSupported)
+    bool SelectorHasSupported,
+    bool AwaitingMain = false)
 {
     internal static PresentationEvidence FullySupported { get; } = new(
         GlobalStructure: true,

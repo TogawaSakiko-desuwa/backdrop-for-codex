@@ -4,6 +4,14 @@
 
 ## 未发布
 
+## [1.5.5] - 2026-12-13
+
+### Fixed
+
+- 适配 Codex `26.1209` 的工作区底板、顶部渐变、菜单栏、设置页和右侧标签页。主画布的几个标记可以互相替代，个别标记变化时仍保留玻璃效果。
+- 修复 Codex 冷启动较慢时首次应用壁纸提前失败的问题。已确认唯一工作页仍在加载主内容时，最多等待 75 秒，页面就绪后立即应用。
+- 修复短视频循环回到开头时偶尔被误判为播放失败、导致壁纸消失后重新加载的问题。
+
 ## [1.5.4] - 2026-11-18
 
 ### Changed
@@ -339,6 +347,7 @@
 - 复验完整 MSIX 包名、激活 PID、进程启动时间、Windows 会话和监听器所有权；媒体服务保持已校验文件的只读句柄。
 - 明确禁止 CSP bypass；关闭、更换或 lease 到期时移除媒体 `src`、撤销 `blob:` URL，并仅删除带有本项目 owner/generation 的节点和样式。
 
+[1.5.5]: https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/compare/v1.5.4...v1.5.5
 [1.5.4]: https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/compare/v1.5.3...v1.5.4
 [1.5.3]: https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/compare/v1.5.2...v1.5.3
 [1.5.2]: https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/compare/v1.5.1...v1.5.2

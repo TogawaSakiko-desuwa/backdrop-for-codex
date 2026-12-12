@@ -44,12 +44,21 @@ internal static class InjectionLifecycleScriptModule
                   state.media.error) {
                 return false;
               }
+              // Looping videos briefly drop to HAVE_METADATA while Chromium seeks
+              // back to the start. Short loops can hit this on consecutive ticks.
+              const loopSeek = state.mediaKind === "video" && state.media.loop &&
+                state.media.seeking && state.media.readyState === state.media.HAVE_METADATA;
               const dimensionsReady = state.mediaKind === "video"
-                ? state.media.readyState >= state.media.HAVE_CURRENT_DATA &&
+                ? (state.media.readyState >= state.media.HAVE_CURRENT_DATA || loopSeek) &&
                   state.media.videoWidth > 0 && state.media.videoHeight > 0
                 : state.media.naturalWidth > 0 && state.media.naturalHeight > 0;
               if (!state.activationPending && !dimensionsReady) {
                 return false;
+              }
+              if (loopSeek && state.mediaReady) {
+                const frames = state.media.getVideoPlaybackQuality().totalVideoFrames;
+                if (state.lastLoopSeekFrames === frames) return false;
+                state.lastLoopSeekFrames = frames;
               }
               state.lastHeartbeat = Date.now();
               state.hostHeartbeatSeen = true;

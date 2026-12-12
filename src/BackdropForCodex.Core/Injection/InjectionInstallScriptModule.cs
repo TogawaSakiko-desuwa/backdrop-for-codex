@@ -136,6 +136,7 @@ internal static class InjectionInstallScriptModule
         var replacements = new (string Token, string Value)[]
         {
             ("__BFC_ROOT_ID__", InjectionOwnershipContract.RootElementId),
+            ("__BFC_MAIN_VIEWPORT_SELECTOR__", PresentationEvidenceScriptBuilder.MainViewportSelector),
             ("__BFC_OBJECT_FIT__", objectFit),
             ("__BFC_FOCUS_X_PERCENT__", Format(focusX)),
             ("__BFC_FOCUS_Y_PERCENT__", Format(focusY)),

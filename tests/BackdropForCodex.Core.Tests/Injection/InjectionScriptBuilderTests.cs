@@ -358,8 +358,7 @@ public sealed class InjectionScriptBuilderTests
             "header[data-app-shell-application-menu-bar]" +
             "[data-app-shell-header-edge-scroll]",
             "main[data-app-shell-main-surface=\"default\"]",
-            "[data-app-shell-main-content-layout]" +
-            "[data-app-shell-right-panel-full-width]",
+            PresentationEvidenceScriptBuilder.MainViewportSelector,
             "[data-app-shell-thread-edge-divider]",
             "[data-app-shell-main-content-top-fade]",
         ];

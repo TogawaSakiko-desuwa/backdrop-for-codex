@@ -67,6 +67,7 @@ public sealed partial class InjectionTemplateResourcesTests
             "__BFC_GLASS_SATURATION__",
             "__BFC_HOME_HOVER_OPACITY_PERCENT__",
             "__BFC_LIGHT_OVERLAY__",
+            "__BFC_MAIN_VIEWPORT_SELECTOR__",
             "__BFC_MEDIA_OPACITY__",
             "__BFC_OBJECT_FIT__",
             "__BFC_ROOT_ID__",

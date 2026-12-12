@@ -1,3 +1,5 @@
+using System.Text.Json;
+using BackdropForCodex.Core.Codex;
 using PuppeteerSharp;
 
 namespace BackdropForCodex.Core.Injection;
@@ -179,6 +181,28 @@ internal sealed class InjectedPageRegistry
 
 internal static class PuppeteerPageScriptExecutor
 {
+    private static readonly string PresentationProbe = PresentationEvidenceScriptBuilder.Build();
+
+    public static async ValueTask<PresentationEvidence> ObservePresentationEvidenceAsync(
+        IPage page,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var json = await page.EvaluateExpressionAsync<string>(PresentationProbe)
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            return PresentationEvidenceScriptBuilder.Parse(json);
+        }
+        catch (PuppeteerException)
+        {
+            return PresentationEvidence.Unavailable;
+        }
+        catch (JsonException)
+        {
+            return PresentationEvidence.Unavailable;
+        }
+    }
+
     public static async Task<bool> TryEvaluateAsync(
         IPage page,
         string expression,

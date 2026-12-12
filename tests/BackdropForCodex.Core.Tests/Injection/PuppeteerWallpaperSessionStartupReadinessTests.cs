@@ -67,7 +67,9 @@ public sealed class PuppeteerWallpaperSessionStartupReadinessTests
                       }
                       return addImageListener.call(this, type, listener, options);
                     };
-                    const rejectWallpaperInputsUntil = performance.now() + 5500;
+                    // 26.1209 can expose its debug target long before the workspace mounts.
+                    const mountDelay = 14039;
+                    const rejectWallpaperInputsUntil = performance.now() + mountDelay + 1500;
                     new MutationObserver(() => {
                       if (performance.now() >= rejectWallpaperInputsUntil) return;
                       document.querySelectorAll(
@@ -98,13 +100,14 @@ public sealed class PuppeteerWallpaperSessionStartupReadinessTests
                       frame.append(topFade);
                       viewport.append(frame);
                       main.append(applicationHeader, viewport);
-                      document.querySelector("#root").appendChild(main);
-                    }, 4000);
+                      document.querySelector(".startup-loader").replaceWith(main);
+                    }, mountDelay);
                   });
                 </script>
               </head>
               <body>
                 <div id="root">
+                  <div class="startup-loader"><div data-startup-surface></div></div>
                   <div data-home-ambient-suggestions></div>
                 </div>
               </body>
