@@ -231,18 +231,6 @@ internal sealed class PresentationContractState
         return decision;
     }
 
-    public CompatibilityCapabilities Observe(PresentationEvidence evidence)
-    {
-        ArgumentNullException.ThrowIfNull(evidence);
-        if (!IsFinalized)
-        {
-            throw new InvalidOperationException(
-                "A presentation contract must be finalized before it can be observed.");
-        }
-
-        return PresentationContractCatalog.Observe(Current, evidence);
-    }
-
     public void Reset()
     {
         Current = PresentationContractSnapshot.NotEvaluated;

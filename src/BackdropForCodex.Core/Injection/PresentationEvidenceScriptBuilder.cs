@@ -15,8 +15,11 @@ internal static class PresentationEvidenceScriptBuilder
         "main[data-app-shell-main-surface]";
     private const string ShellHeaderSelector =
         "header[data-app-shell-application-menu-bar][data-app-shell-header-edge-scroll]";
-    private const string MainViewportSelector =
-        "[data-app-shell-main-content-layout][data-app-shell-right-panel-full-width]";
+    // The probe and base wallpaper must recognize the same viewport. These markers
+    // can change independently across layouts, but together still count as one signal.
+    internal const string MainViewportSelector =
+        ":is([data-app-shell-main-content-layout], [data-app-shell-main-pane=true], " +
+        "[data-app-shell-right-panel-full-width])";
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -107,6 +110,7 @@ internal static class PresentationEvidenceScriptBuilder
               return JSON.stringify({
                 globalStructure,
                 shellStructure,
+                awaitingMain: Boolean(appRoot && !main),
                 typedShellMainPresent,
                 shellHeaderPresent,
                 mainViewportPresent,

@@ -75,6 +75,61 @@ public sealed class DeferredMediaBrowserContractTests
 
     [BrowserContractFact]
     [Trait("Category", "BrowserContract")]
+    public async Task Heartbeat_AllowsLoopSeeksOnlyWhileDecodedVideoAdvances()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await page.SetContentAsync("<html><body><div id='root'><main></main></div></body></html>");
+            const long generation = 814;
+            var path = Path.Combine(Path.GetTempPath(), $"backdrop-loop-{Guid.NewGuid():N}.webm");
+            await File.WriteAllBytesAsync(path, await RecordVideoAsync(page));
+            try
+            {
+                var receipt = await InstallAsync(page, path, generation);
+                Assert.True(receipt.Applied);
+                Assert.False(receipt.Pending);
+                var heartbeat = InjectionScriptBuilder.BuildHeartbeat(generation);
+                Assert.True(await page.EvaluateExpressionAsync<bool>(
+                    InjectionScriptBuilder.BuildSetPaused(generation, true)));
+
+                // Model Chromium's brief HAVE_METADATA interval without racing the decoder.
+                // Keep the real video dimensions, blob, and ownership checks in the loop.
+                var results = await page.EvaluateExpressionAsync<bool[]>($$"""
+                    (() => {
+                      const video = globalThis.{{InjectionScriptBuilder.StateProperty}}.media;
+                      let frames = 60;
+                      Object.defineProperties(video, {
+                        readyState: { value: video.HAVE_METADATA, writable: true },
+                        seeking: { value: true, writable: true },
+                        getVideoPlaybackQuality: { value: () => ({ totalVideoFrames: frames }) }
+                      });
+                      const tick = () => {{heartbeat}};
+                      const firstSeek = tick();
+                      const stalled = tick();
+                      frames += 60;
+                      const nextLoop = tick();
+                      frames++;
+                      video.loop = false;
+                      const nonLooping = tick();
+                      video.loop = true;
+                      video.seeking = false;
+                      const waiting = tick();
+                      video.readyState = video.HAVE_CURRENT_DATA;
+                      return [firstSeek, stalled, nextLoop, nonLooping, waiting, tick()];
+                    })()
+                    """);
+                Assert.Equal([true, false, true, false, false, true], results);
+            }
+            finally
+            {
+                await page.EvaluateExpressionAsync(InjectionScriptBuilder.BuildCleanup(generation));
+                File.Delete(path);
+            }
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
     public async Task DeferredDecodeFailureCleansOwnedResourcesAfterWindowIsShown()
     {
         await EdgeBrowserContractHarness.WithPageAsync(async page =>

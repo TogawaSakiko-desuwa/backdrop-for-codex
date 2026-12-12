@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.ExceptionServices;
-using System.Text.Json;
 using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Injection;
 using BackdropForCodex.Core.Runtime;
@@ -401,7 +400,8 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
                         EligibleCount: 1,
                         AppliedCount: 0,
                         IsAmbiguous: false,
-                        AmbiguousTargetsObserved: false);
+                        AmbiguousTargetsObserved: false,
+                        AwaitingMain: evidence.AwaitingMain);
                 }
 
                 await RequireSameSolePageAsync(connection, page, token)
@@ -1406,26 +1406,9 @@ internal sealed class PuppeteerDynamicWallpaperVerifiedPage :
             DynamicWallpaperPageSessionFailureKind.PageOwnershipNotProven);
 #pragma warning restore CS0618
 
-    public async ValueTask<PresentationEvidence> ObservePresentationEvidenceAsync(
-        CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            var json = await _page
-                .EvaluateExpressionAsync<string>(PresentationEvidenceScriptBuilder.Build())
-                .WaitAsync(cancellationToken)
-                .ConfigureAwait(false);
-            return PresentationEvidenceScriptBuilder.Parse(json);
-        }
-        catch (PuppeteerException)
-        {
-            return PresentationEvidence.Unavailable;
-        }
-        catch (JsonException)
-        {
-            return PresentationEvidence.Unavailable;
-        }
-    }
+    public ValueTask<PresentationEvidence> ObservePresentationEvidenceAsync(
+        CancellationToken cancellationToken = default) =>
+        PuppeteerPageScriptExecutor.ObservePresentationEvidenceAsync(_page, cancellationToken);
 
     public IEncodedWallpaperPageSink CreateEncodedStreamSink(
         CompatibilityCapabilities capabilities)

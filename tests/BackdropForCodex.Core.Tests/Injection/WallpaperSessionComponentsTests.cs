@@ -7,7 +7,7 @@ namespace BackdropForCodex.Core.Tests.Injection;
 public sealed class WallpaperSessionComponentsTests
 {
     [Fact]
-    public async Task ReadinessGate_UsesTenSecondProductionDeadlineAndRejectsPersistentAmbiguity()
+    public async Task ReadinessGate_UsesTenSecondDefaultAndRejectsPersistentAmbiguity()
     {
         Assert.Equal(TimeSpan.FromSeconds(10), InitialPageReadinessGate.DefaultTimeout);
 
@@ -28,6 +28,64 @@ public sealed class WallpaperSessionComponentsTests
         Assert.Equal(0, result.AppliedCount);
         Assert.True(result.IsAmbiguous);
         Assert.True(result.AmbiguousTargetsObserved);
+    }
+
+    [Fact]
+    public async Task ReadinessGate_EndsColdStartAllowanceWhenThePageBecomesAmbiguous()
+    {
+        var gate = new InitialPageReadinessGate(
+            timeout: TimeSpan.FromMilliseconds(150),
+            pollInterval: TimeSpan.FromMilliseconds(5),
+            coldStartTimeout: TimeSpan.FromSeconds(5));
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var attempts = 0;
+
+        var result = await gate.WaitAsync(
+            async token =>
+            {
+                if (++attempts == 1)
+                {
+                    return new PageApplyResult(1, 0, false, false, AwaitingMain: true);
+                }
+
+                if (attempts == 2)
+                {
+                    await Task.Delay(300, token);
+                    return new PageApplyResult(2, 0, true, true);
+                }
+
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return default;
+            },
+            caller.Token);
+
+        Assert.Equal(2, result.EligibleCount);
+        Assert.True(result.IsAmbiguous);
+        Assert.True(result.AmbiguousTargetsObserved);
+        Assert.Equal(0, result.AppliedCount);
+    }
+
+    [Fact]
+    public async Task ReadinessGate_RepeatedLoadingSamplesCannotRenewTheColdStartDeadline()
+    {
+        var gate = new InitialPageReadinessGate(
+            timeout: TimeSpan.FromMilliseconds(100),
+            pollInterval: TimeSpan.FromMilliseconds(5),
+            coldStartTimeout: TimeSpan.FromMilliseconds(350));
+        using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var attempts = 0;
+
+        var result = await gate.WaitAsync(
+            _ =>
+            {
+                attempts++;
+                return Task.FromResult(new PageApplyResult(1, 0, false, false, AwaitingMain: true));
+            },
+            caller.Token);
+
+        Assert.True(attempts > 1);
+        Assert.True(result.AwaitingMain);
+        Assert.Equal(0, result.AppliedCount);
     }
 
     [Fact]

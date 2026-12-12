@@ -43,6 +43,41 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
     }
 
     [Fact]
+    public async Task InitialReadinessWaitsForMainBeyondTheNormalDeadlineDuringColdStart()
+    {
+        var events = new List<string>();
+        var page = new FakeVerifiedPage(events, PresentationEvidence.FullySupported)
+        {
+            EvidenceProvider = async (call, token) =>
+            {
+                if (call == 1)
+                {
+                    return PresentationEvidence.Unavailable with { AwaitingMain = true };
+                }
+
+                await Task.Delay(300, token);
+                return PresentationEvidence.FullySupported;
+            },
+        };
+        await using var factory = Factory(
+            new FakeBrowserConnection(events, page),
+            new ManualHeartbeatScheduler(),
+            new InitialPageReadinessGate(
+                timeout: TimeSpan.FromMilliseconds(150),
+                pollInterval: TimeSpan.FromMilliseconds(5),
+                coldStartTimeout: TimeSpan.FromSeconds(3)));
+        var readinessSource = Assert.IsAssignableFrom<
+            IDynamicWallpaperInitialPresentationReadinessSource>(factory);
+
+        var readiness = await readinessSource.WaitForInitialPresentationAsync(Endpoint());
+
+        Assert.Equal(PresentationContractCatalog.CodexShellId, readiness.Presentation.ActiveContractId);
+        Assert.Equal(2, page.EvidenceCallCount);
+        Assert.DoesNotContain("sink", events);
+        Assert.Equal("disconnect", events[^1]);
+    }
+
+    [Fact]
     public async Task InitialReadinessUsesGlobalFallbackOnlyAfterPersistentWeakShellEvidence()
     {
         var events = new List<string>();

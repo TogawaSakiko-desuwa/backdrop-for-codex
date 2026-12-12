@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace BackdropForCodex.Core.Injection;
 
 /// <summary>
@@ -7,22 +9,29 @@ namespace BackdropForCodex.Core.Injection;
 internal sealed class InitialPageReadinessGate
 {
     internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan ColdStartTimeout = TimeSpan.FromSeconds(75);
     internal static readonly TimeSpan DefaultPollInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly TimeSpan _timeout;
     private readonly TimeSpan _pollInterval;
+    private readonly TimeSpan _coldStartTimeout;
 
     public InitialPageReadinessGate()
-        : this(DefaultTimeout, DefaultPollInterval)
+        : this(DefaultTimeout, DefaultPollInterval, ColdStartTimeout)
     {
     }
 
-    internal InitialPageReadinessGate(TimeSpan timeout, TimeSpan pollInterval)
+    internal InitialPageReadinessGate(
+        TimeSpan timeout,
+        TimeSpan pollInterval,
+        TimeSpan? coldStartTimeout = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(pollInterval, TimeSpan.Zero);
         _timeout = timeout;
         _pollInterval = pollInterval;
+        _coldStartTimeout = coldStartTimeout ?? timeout;
+        ArgumentOutOfRangeException.ThrowIfLessThan(_coldStartTimeout, timeout, nameof(coldStartTimeout));
     }
 
     public async Task<PageApplyResult> WaitAsync(
@@ -31,6 +40,8 @@ internal sealed class InitialPageReadinessGate
     {
         ArgumentNullException.ThrowIfNull(applyAttempt);
         cancellationToken.ThrowIfCancellationRequested();
+        var started = Stopwatch.GetTimestamp();
+        var waitingForMain = false;
         using var deadlineCancellation =
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadlineCancellation.CancelAfter(_timeout);
@@ -75,13 +86,21 @@ internal sealed class InitialPageReadinessGate
                     ambiguousTargetsObserved);
             }
 
-            if (deadlineToken.IsCancellationRequested)
+            // A verified page can spend tens of seconds showing only its startup
+            // loader. Stop granting extra time as soon as the page mounts or the
+            // target is lost. Repeated transitions cannot move the absolute cap.
+            var loading = result is { EligibleCount: 1, IsAmbiguous: false, AwaitingMain: true };
+            if (loading != waitingForMain && _coldStartTimeout > _timeout)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                return CreateTerminalResult(
-                    latestResult,
-                    hasResult,
-                    ambiguousTargetsObserved);
+                waitingForMain = loading;
+                var remaining = _coldStartTimeout - Stopwatch.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return CreateTerminalResult(latestResult, hasResult, ambiguousTargetsObserved);
+                }
+
+                deadlineCancellation.CancelAfter(loading || remaining < _timeout ? remaining : _timeout);
             }
 
             try
@@ -131,11 +150,7 @@ internal sealed class InitialPageReadinessGate
         bool ambiguousTargetsObserved)
     {
         return hasResult
-            ? new PageApplyResult(
-                latestResult.EligibleCount,
-                latestResult.AppliedCount,
-                latestResult.IsAmbiguous,
-                AmbiguousTargetsObserved: ambiguousTargetsObserved)
+            ? latestResult with { AmbiguousTargetsObserved = ambiguousTargetsObserved }
             : default;
     }
 }
@@ -152,4 +167,5 @@ internal readonly record struct PageApplyResult(
     int EligibleCount,
     int AppliedCount,
     bool IsAmbiguous,
-    bool AmbiguousTargetsObserved);
+    bool AmbiguousTargetsObserved,
+    bool AwaitingMain = false);

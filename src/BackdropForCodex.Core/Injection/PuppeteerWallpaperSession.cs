@@ -1,6 +1,5 @@
 using PuppeteerSharp;
 using BackdropForCodex.Core.Codex;
-using System.Text.Json;
 
 namespace BackdropForCodex.Core.Injection;
 
@@ -578,7 +577,8 @@ public sealed class PuppeteerWallpaperSession :
                 AmbiguousTargetsObserved: scan.EligiblePages.Count > 1);
         }
 
-        var evidence = await ObserveEvidenceAsync(selectedPage, cancellationToken)
+        var evidence = await PuppeteerPageScriptExecutor
+            .ObservePresentationEvidenceAsync(selectedPage, cancellationToken)
             .ConfigureAwait(false);
         var wasFinalized = _presentationContractState.IsFinalized;
         var contractDecision = _presentationContractState.Select(
@@ -590,7 +590,8 @@ public sealed class PuppeteerWallpaperSession :
                 EligibleCount: 1,
                 AppliedCount: 0,
                 IsAmbiguous: false,
-                AmbiguousTargetsObserved: false);
+                AmbiguousTargetsObserved: false,
+                AwaitingMain: evidence.AwaitingMain);
         }
 
         CapabilityTransition capabilityTransition;
@@ -606,8 +607,7 @@ public sealed class PuppeteerWallpaperSession :
         }
         else
         {
-            capabilityTransition = _capabilityState.Observe(
-                _presentationContractState.Observe(evidence));
+            capabilityTransition = _capabilityState.Observe(contractDecision.Capabilities);
         }
 
         if (!capabilityTransition.Current.Global.IsAvailable)
@@ -702,27 +702,6 @@ public sealed class PuppeteerWallpaperSession :
         applyResult.AppliedCount == 0 &&
         applyResult.EligibleCount == 1 &&
         !applyResult.IsAmbiguous;
-
-    private static async Task<PresentationEvidence> ObserveEvidenceAsync(
-        IPage page,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var json = await page.EvaluateExpressionAsync<string>(
-                    PresentationEvidenceScriptBuilder.Build())
-                .WaitAsync(cancellationToken).ConfigureAwait(false);
-            return PresentationEvidenceScriptBuilder.Parse(json);
-        }
-        catch (PuppeteerException)
-        {
-            return PresentationEvidence.Unavailable;
-        }
-        catch (JsonException)
-        {
-            return PresentationEvidence.Unavailable;
-        }
-    }
 
     private async Task<bool> TryInstallMediaAsync(
         IPage page,

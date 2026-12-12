@@ -127,9 +127,18 @@
         [data-app-shell-frame="true"][data-app-shell-page-surface="true"],
         [data-app-shell-unified-tab-strip][data-app-shell-page-surface="true"]
       ):has(
-        main[data-app-shell-main-surface="default"]
-          [data-app-shell-main-content-layout][data-app-shell-right-panel-full-width]
+        main[data-app-shell-main-surface="default"] __BFC_MAIN_VIEWPORT_SELECTOR__
       ) {
+        background: transparent !important;
+      }
+      /*
+       * 26.1209 paints a separate backing behind the active page and its panes.
+       * Clear the decorative layer even if optional effects are unavailable.
+       * A retained inactive conversation must not affect a different active page.
+       */
+      body > #root [data-app-shell-workspace="true"]:has(
+        [data-app-shell-active-page="true"] main[data-app-shell-main-surface="default"]
+      ) > [data-app-shell-surface-backing="true"][aria-hidden="true"] {
         background: transparent !important;
       }
       /*
@@ -139,7 +148,7 @@
        */
       body > #root [data-app-shell-unified-tab-strip="true"]
         main[data-app-shell-main-surface="default"]:has(
-          [data-app-shell-main-content-layout][data-app-shell-right-panel-full-width]
+          __BFC_MAIN_VIEWPORT_SELECTOR__
         )::before {
         background-color: transparent !important;
       }
@@ -147,7 +156,7 @@
       body > #root [data-app-shell-unified-tab-strip="true"]
         main[data-app-shell-main-surface="default"]
         > div[class~="relative"][class~="isolate"][class~="flex"][class~="min-h-0"][class~="flex-1"][class~="overflow-hidden"]:has(
-          > [data-app-shell-main-content-layout][data-app-shell-right-panel-full-width]
+          > __BFC_MAIN_VIEWPORT_SELECTOR__
         )::before {
         background-color: transparent !important;
       }
@@ -329,15 +338,15 @@
         background-image: none !important;
       }
       /*
-       * 26.1013 settings replaces the viewport wrapper chain with a focus area
-       * and history-swipe page. Keep the navigation and default-main guards.
+       * The settings canvas sits inside the history-swipe page (26.1013) or
+       * the settings panel itself (26.1209). Leave nested cards untouched.
        */
       __BFC_GLASS_BODY_SELECTOR__ [data-app-shell-frame="true"]:has(
         [class~="app-shell-left-panel"] [data-settings-panel-slug]
       ) main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"]
-        [data-codex-history-swipe-page]
-        > div[class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="electron:overflow-hidden"][class~="electron:bg-surface"][class~="windows:rounded-tl-lg"],
+        :is([data-codex-history-swipe-page], [data-settings-panel])
+        > div[class~="electron:bg-surface"],
       /* Shared inline pages (including Sites) now own a sticky ::before fill. */
       __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"]
@@ -500,7 +509,20 @@
         > [class~="sticky"][class~="top-0"][class~="z-10"][class~="flex"][class~="flex-col"][class~="gap-6"][class~="bg-surface"] {
         background-color: transparent !important;
       }
-      /* 26.1013's new launcher is identified independently of tab-controller state. */
+      /*
+       * 26.1209 drops the pane-frame and compact-gutter markers. The right
+       * tab controller still identifies the content wrapper and launcher.
+       */
+      __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
+        aside[data-app-shell-focus-area="right-panel"] [data-app-shell-tabs="true"]
+        > div[class~="bg-[var(--app-shell-panel-background,var(--color-surface))]"]:has(
+          > [role="tabpanel"][data-app-shell-tab-panel-controller="right"]
+        ),
+      __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
+        aside[data-app-shell-focus-area="right-panel"] [data-app-shell-tabs="true"]
+        [role="tabpanel"][data-app-shell-tab-panel-controller="right"]
+        [data-new-tab-scroll-root="true"],
+      /* 26.1013's launcher is identified independently of tab-controller state. */
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-pane-frame="true"]
         [data-new-tab-scroll-root="true"][class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="overflow-x-hidden"][class~="overflow-y-auto"][class~="bg-surface-canvas"] {
@@ -520,6 +542,9 @@
       }
       /* codex-wallpaper-advanced:end */
       /* codex-wallpaper-glass:start */
+      html[data-codex-window-type="electron"][data-codex-window-chrome="application-menu"]
+        __BFC_GLASS_BODY_SELECTOR__ > #root [data-app-shell-frame="true"]
+        > div:has(> [role="menubar"][data-orientation="horizontal"]),
       html[data-codex-window-type="electron"][data-codex-window-chrome="application-menu"]
         __BFC_GLASS_BODY_SELECTOR__ > #root > div > div:has(> [role="menubar"][data-orientation="horizontal"]) {
         background-color: var(--codex-wallpaper-glass) !important;
@@ -574,6 +599,10 @@
       }
       /* codex-wallpaper-glass:end */
       /* codex-wallpaper-advanced:start */
+      /* The pane fade sits outside the focus area. Preserve fades inside route content. */
+      __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
+        __BFC_MAIN_VIEWPORT_SELECTOR__
+        [data-app-shell-fade="true"][aria-hidden="true"]:not([data-app-shell-focus-area] *),
       __BFC_ADVANCED_BODY_SELECTOR__ main
         [data-app-shell-main-content-top-fade],
       __BFC_ADVANCED_BODY_SELECTOR__ main
