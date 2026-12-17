@@ -111,8 +111,10 @@ public sealed partial class MainWindowLayoutTests
         static void Click(ButtonBase button) => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     }
 
-    [Fact]
-    public void RelinkEntryIsAvailableForASingleMissingLocalProfile()
+    [Theory]
+    [InlineData(1360, false)]
+    [InlineData(1024, true)]
+    public void RelinkEntryIsAvailableForASingleMissingLocalProfile(int width, bool compact)
     {
         StaTest.Run(() =>
         {
@@ -125,9 +127,19 @@ public sealed partial class MainWindowLayoutTests
             try
             {
                 window = CreateWindow(fixture);
-                ArrangeWindow(window, 1360, 865);
+                ArrangeWindow(window, width, 700);
+                ApplyResponsiveLayout(window, width);
+                var section = window.LibraryPane.ProfilesSection;
+                Assert.Equal(compact, section.IsCompact);
                 Assert.True(Assert.Single(fixture.ViewModel.ProfileCards).CanRelink);
-                Assert.True(window.LibraryPane.ProfilesSection.OpenLibraryButton.IsVisible);
+                var button = compact ? section.CompactLibraryButton : section.OpenLibraryButton;
+                Assert.True(button.IsVisible);
+                Assert.True(button.IsEnabled);
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                ArrangeWindow(window, width, 700);
+                var library = Assert.IsType<ProfileLibraryView>(window.GalleryHost.Content);
+                Assert.True(library.LocateButton.IsVisible);
+                Assert.True(library.LocateButton.IsEnabled);
             }
             finally
             {

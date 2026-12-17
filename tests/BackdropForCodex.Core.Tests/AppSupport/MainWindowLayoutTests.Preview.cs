@@ -14,8 +14,12 @@ namespace BackdropForCodex.Core.Tests.AppSupport;
 
 public sealed partial class MainWindowLayoutTests
 {
-    [Fact]
-    public void PresetsUseTheExistingSliderAreaAndReturnToTheSameControls()
+    [Theory]
+    [InlineData(1360, 865, 0)]
+    [InlineData(1024, 700, 0)]
+    [InlineData(980, 620, 48)]
+    public void PresetsUseTheExistingSliderAreaAndReturnToTheSameControls(
+        int width, int height, int initialOffset)
     {
         StaTest.Run(() =>
         {
@@ -24,14 +28,17 @@ public sealed partial class MainWindowLayoutTests
             try
             {
                 window = CreateWindow(fixture);
-                ArrangeWindow(window, 1360, 865);
+                ArrangeWindow(window, width, height);
                 var inspector = window.InspectorPane;
                 var editor = fixture.ViewModel.Editor;
+                inspector.InspectorScroller.ScrollToVerticalOffset(initialOffset);
+                ArrangeWindow(window, width, height);
+                Assert.Equal(initialOffset, inspector.InspectorScroller.VerticalOffset);
                 var frame = GetBounds(window.CalibrationFrame, window);
                 var firstSlider = GetBounds(inspector.PanelOpacitySlider, window);
                 Assert.False(inspector.PresetGallery.IsVisible);
                 inspector.PresetButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                ArrangeWindow(window, 1360, 865);
+                ArrangeWindow(window, width, height);
                 Assert.True(inspector.PresetGallery.IsVisible);
                 Assert.False(inspector.PanelOpacitySlider.IsVisible);
                 Assert.Equal(frame, GetBounds(window.CalibrationFrame, window));
@@ -39,7 +46,7 @@ public sealed partial class MainWindowLayoutTests
                 Assert.Equal(4, samples.Length);
                 Assert.True(GetBounds(samples[3], window).Bottom < GetBounds(window.FooterCommandBar, window).Top);
                 samples[3].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                ArrangeWindow(window, 1360, 865);
+                ArrangeWindow(window, width, height);
                 Assert.False(inspector.PresetGallery.IsVisible);
                 Assert.True(inspector.PanelOpacitySlider.IsVisible);
                 Assert.Same(editor.Presets[3], editor.CurrentPreset);
@@ -47,15 +54,16 @@ public sealed partial class MainWindowLayoutTests
                 fixture.ViewModel.UndoCommand.Execute(null);
                 Assert.Same(editor.Presets[1], editor.CurrentPreset);
                 inspector.PresetButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                ArrangeWindow(window, 1360, 865);
+                ArrangeWindow(window, width, height);
                 var escape = new KeyEventArgs(
                     Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, Environment.TickCount, Key.Escape)
                 {
                     RoutedEvent = Keyboard.PreviewKeyDownEvent,
                 };
                 window.RaiseEvent(escape);
-                ArrangeWindow(window, 1360, 865);
+                ArrangeWindow(window, width, height);
                 Assert.True(escape.Handled);
+                Assert.Equal(firstSlider, GetBounds(inspector.PanelOpacitySlider, window));
                 Assert.False(inspector.PresetGallery.IsVisible);
                 Assert.Same(editor.Presets[1], editor.CurrentPreset);
             }

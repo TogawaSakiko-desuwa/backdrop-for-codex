@@ -108,7 +108,7 @@
       </Grid>
     </Border>
 
-    <ScrollViewer Grid.Row="1"
+    <ScrollViewer x:Name="InspectorScroller" Grid.Row="1"
                   VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled">
       <StackPanel Margin="24,4,24,24">

@@ -22,6 +22,7 @@ public partial class WallpaperInspectorView : UserControl
     internal WallpaperPreviewView? Preview { get; set; }
 
     private WallpaperEditorViewModel? _galleryEditor;
+    private double _offsetBeforePresets;
 
     private void PresetButton_Click(object sender, RoutedEventArgs e)
     {
@@ -31,6 +32,7 @@ public partial class WallpaperInspectorView : UserControl
         }
 
         PresetGallery.ItemsSource = ReadabilitySample.Create(editor, Preview);
+        _offsetBeforePresets = InspectorScroller.VerticalOffset;
         _galleryEditor = editor;
         editor.DraftChanged += Editor_DraftChanged;
         ReadabilityControls.Visibility = Visibility.Hidden;
@@ -68,6 +70,8 @@ public partial class WallpaperInspectorView : UserControl
             PresetButton.Focus();
         }
 
+        // Showing all four samples can scroll a short inspector past the sliders.
+        InspectorScroller.ScrollToVerticalOffset(_offsetBeforePresets);
         return true;
     }
 
