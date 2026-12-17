@@ -207,6 +207,7 @@ internal sealed class SettingsDocumentCodec
         options.WriteIndented = true;
         options.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
         options.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+        options.AllowDuplicateProperties = false;
         options.MaxDepth = 64;
         options.Converters.Add(new JsonStringEnumConverter());
         return options;

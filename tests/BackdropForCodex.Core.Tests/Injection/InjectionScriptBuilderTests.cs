@@ -204,6 +204,19 @@ public sealed class InjectionScriptBuilderTests
     }
 
     [Fact]
+    public void BuildInstall_UsesIndexedClassesAndDirectWideTablePaths()
+    {
+        var css = BuildStyleSheet(CreateOptions());
+        var compact = string.Concat(css.Where(character => !char.IsWhiteSpace(character)));
+
+        Assert.DoesNotMatch("""\[class~="[a-zA-Z_-][a-zA-Z_0-9-]*"\]""", css);
+        const string wideTableGuard = "):where(:has(table)):has(:is([class^=\"_tableContainer_\"]";
+        Assert.Equal(3, compact.Split(wideTableGuard, StringSplitOptions.None).Length - 1);
+        Assert.Contains(",[data-markdown-table=\"true\"][data-wide-block]>", compact, StringComparison.Ordinal);
+        Assert.DoesNotContain(":has(:is(:is([class^=\"_tableContainer_\"]", compact, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildInstall_ClearsPluginAndScheduledStickyFades()
     {
         var script = BuildStyleSheet(CreateOptions());
@@ -212,8 +225,8 @@ public sealed class InjectionScriptBuilderTests
         foreach (var searchId in new[] { "plugins-page-search", "scheduled-page-search" })
         {
             Assert.Contains(
-                "body[class~=\"sticky\"][class~=\"z-30\"]" +
-                "[class~=\"bg-token-main-surface-primary\"]" +
+                "body.sticky.z-30" +
+                ".bg-token-main-surface-primary" +
                 $":has([id=\"{searchId}\"])" +
                 "{background-color:transparent!important;" +
                 "-webkit-backdrop-filter:none!important;" +
@@ -222,8 +235,8 @@ public sealed class InjectionScriptBuilderTests
                 compactScript,
                 StringComparison.Ordinal);
             Assert.Contains(
-                "body[class~=\"sticky\"][class~=\"z-30\"]" +
-                "[class~=\"bg-token-main-surface-primary\"]" +
+                "body.sticky.z-30" +
+                ".bg-token-main-surface-primary" +
                 $":has([id=\"{searchId}\"])::after{{" +
                 "background-image:none!important;}",
                 compactScript,
@@ -248,11 +261,10 @@ public sealed class InjectionScriptBuilderTests
         var script = BuildStyleSheet(CreateOptions());
         var compactScript = string.Concat(script.Where(character => !char.IsWhiteSpace(character)));
         const string RouteEvidence =
-            "body:has([class~=\"app-shell-left-panel\"]" +
+            "body:has(.app-shell-left-panel" +
             "[data-settings-panel-slug=\"keyboard-shortcuts\"][aria-current=\"page\"])";
         const string SearchSticky =
-            "[class~=\"sticky\"][class~=\"z-30\"]" +
-            "[class~=\"bg-token-main-surface-primary\"]:has(input[type=\"text\"])";
+            ".bg-token-main-surface-primary.sticky.z-30:has(input[type=\"text\"])";
 
         Assert.Contains(
             RouteEvidence + SearchSticky +
@@ -283,30 +295,28 @@ public sealed class InjectionScriptBuilderTests
             ClearDeclaration.Where(character => !char.IsWhiteSpace(character)));
 
         Assert.Contains(
-            "body[class~=\"flex\"][class~=\"h-full\"][class~=\"min-h-0\"]" +
-            "[class~=\"flex-col\"][class~=\"bg-token-main-surface-primary\"]" +
+            "body.flex.h-full.min-h-0" +
+            ".flex-col.bg-token-main-surface-primary" +
             ":has([id=\"appgen-site-search\"])" +
-            "[class~=\"sticky\"][class~=\"z-30\"]" +
-            "[class~=\"bg-token-main-surface-primary\"]" +
+            ".bg-token-main-surface-primary.sticky.z-30" +
             ":has([id=\"appgen-site-search\"])::after{" +
             compactClearDeclaration +
             "}",
             compactScript,
             StringComparison.Ordinal);
         Assert.Contains(
-            "body[class~=\"flex\"][class~=\"h-full\"][class~=\"min-h-0\"]" +
-            "[class~=\"w-full\"][class~=\"flex-col\"]" +
-            "[class~=\"bg-token-main-surface-primary\"]" +
+            "body.flex.h-full.min-h-0" +
+            ".w-full.flex-col" +
+            ".bg-token-main-surface-primary" +
             ":has([id=\"pull-request-inbox-search\"])" +
-            "[class~=\"sticky\"][class~=\"z-30\"]" +
-            "[class~=\"bg-token-main-surface-primary\"]" +
+            ".bg-token-main-surface-primary.sticky.z-30" +
             ":has([id=\"pull-request-inbox-search\"])::after{" +
             compactClearDeclaration +
             "}",
             compactScript,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
-            "[class~=\"sticky\"]::after",
+            ".sticky::after",
             compactScript,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
@@ -324,15 +334,15 @@ public sealed class InjectionScriptBuilderTests
         var compactScript = string.Concat(script.Where(character => !char.IsWhiteSpace(character)));
 
         Assert.DoesNotContain(
-            "bodydiv[class~=\"main-surface\"]{",
+            "bodydiv.main-surface{",
             compactScript,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
-            "body[class~=\"main-surface\"]{",
+            "body.main-surface{",
             compactScript,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
-            "body[class~=\"bg-token-main-surface-primary\"]{",
+            "body.bg-token-main-surface-primary{",
             compactScript,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
@@ -340,8 +350,8 @@ public sealed class InjectionScriptBuilderTests
             compactScript,
             StringComparison.Ordinal);
         Assert.DoesNotContain(
-            "body[class~=\"bg-gradient-to-t\"]" +
-            "[class~=\"from-token-main-surface-primary\"]",
+            "body.bg-gradient-to-t" +
+            ".from-token-main-surface-primary",
             compactScript,
             StringComparison.Ordinal);
         Assert.DoesNotContain(":nth-child(", script, StringComparison.Ordinal);
@@ -450,7 +460,7 @@ public sealed class InjectionScriptBuilderTests
             normalizedScript,
             StringComparison.Ordinal);
         Assert.Contains(
-            "> div[class~=\"bg-token-main-surface-primary\"]",
+            "> div.bg-token-main-surface-primary",
             normalizedScript,
             StringComparison.Ordinal);
         Assert.Contains(
@@ -458,12 +468,12 @@ public sealed class InjectionScriptBuilderTests
             normalizedScript,
             StringComparison.Ordinal);
         Assert.Contains(
-            $"{compactRightPanelTab}>[class~=\"bg-token-main-surface-primary\"]",
+            $"{compactRightPanelTab}>.bg-token-main-surface-primary",
             compactScript,
             StringComparison.Ordinal);
         Assert.Contains(
-            "[class~=\"relative\"][class~=\"rounded-lg\"]" +
-            "[class~=\"bg-token-main-surface-primary\"]" +
+            ".relative.rounded-lg" +
+            ".bg-token-main-surface-primary" +
             ":has(:is(.markdown,[class^=\"_markdownContent_\"],[class*=\"_markdownContent_\"]))",
             compactScript,
             StringComparison.Ordinal);
@@ -498,8 +508,8 @@ public sealed class InjectionScriptBuilderTests
             StringComparison.Ordinal);
         Assert.True(forcedColorsBlockStart >= 0);
         var nextRuleStart = normalizedScript.IndexOf(
-            "\nbody [class~=\"sticky\"][class~=\"z-30\"]" +
-            "[class~=\"bg-token-main-surface-primary\"]" +
+            "\nbody .sticky.z-30" +
+            ".bg-token-main-surface-primary" +
             ":has([id=\"plugins-page-search\"])",
             forcedColorsBlockStart,
             StringComparison.Ordinal);
@@ -600,14 +610,14 @@ public sealed class InjectionScriptBuilderTests
         const string LegacyFallback =
             "bodymain" +
             "[data-content-search-unit-key]>" +
-            "h4[class~=\"sr-only\"][class~=\"select-none\"]+" +
-            "div[class~=\"group\"][class~=\"flex\"][class~=\"min-w-0\"][class~=\"flex-col\"]" +
+            "h4.sr-only.select-none+" +
+            "div.group.flex.min-w-0.flex-col" +
             ":not([data-response-annotation-target])" +
             ":has(>[data-selected-text-overlay-target])";
         const string CurrentFallback =
             "bodymain" +
             "[data-content-search-unit-key]>" +
-            "div[class~=\"group\"][class~=\"flex\"][class~=\"min-w-0\"][class~=\"flex-col\"]" +
+            "div.group.flex.min-w-0.flex-col" +
             ":not([data-response-annotation-target])" +
             ":has(>[data-selected-text-overlay-target]" +
             "[data-markdown-text-style=\"assistant-message\"])";

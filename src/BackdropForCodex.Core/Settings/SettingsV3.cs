@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using BackdropForCodex.Core.Media;
 
 namespace BackdropForCodex.Core.Settings;
@@ -30,6 +31,11 @@ public sealed record SettingsV3
 
     public bool AcceptedCdpRisk { get; init; }
 
+    // Old V2/V3 files may already have hidden bindings. Their presence is never consent
+    // to observe a page. Omit the opt-in entirely for the strict pre-preview V3 reader.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RegionSwitchingEnabled { get; init; }
+
     /// <summary>
     /// Retained only to migrate and round-trip settings written by older releases.
     /// It does not participate in compatibility selection or runtime behavior.
@@ -52,6 +58,25 @@ public sealed record SettingsV3
                     [SemanticRegion.Global] = profile.ProfileId,
                 }),
         };
+    }
+
+    /// <summary>
+    /// Replaces only the wallpaper editor's values. An older draft may lack media
+    /// that is still referenced by the independently maintained recent list.
+    /// </summary>
+    public SettingsV3 WithEditorValuesFrom(SettingsV3 edited)
+    {
+        ArgumentNullException.ThrowIfNull(edited);
+        var preserved = RecentMediaIds
+            .Where(id => edited.FindMedia(id) is null)
+            .Select(id => FindMedia(id)!);
+        return (this with
+        {
+            Profiles = edited.Profiles,
+            MediaCatalog = [.. edited.MediaCatalog, .. preserved],
+            RegionBindings = edited.RegionBindings,
+            RegionSwitchingEnabled = edited.RegionSwitchingEnabled,
+        }).CreateSnapshot();
     }
 
     public WallpaperProfile ResolveProfile(SemanticRegion region)

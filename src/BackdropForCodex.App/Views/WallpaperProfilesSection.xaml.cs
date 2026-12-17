@@ -9,6 +9,10 @@ namespace BackdropForCodex.App.Views;
 
 internal partial class WallpaperProfilesSection : UserControl
 {
+    public const double CardHeight = 164;
+    public const double CompactCardHeight = 48;
+    public static Thickness CardMargin { get; } = new(4, 2, 4, 2);
+
     public static readonly DependencyProperty ProfileItemsSourceProperty =
         DependencyProperty.Register(
             nameof(ProfileItemsSource),
@@ -55,6 +59,11 @@ internal partial class WallpaperProfilesSection : UserControl
     {
         InitializeComponent();
     }
+
+    public event RoutedEventHandler? LibraryRequested;
+
+    private void OpenLibrary_Click(object sender, RoutedEventArgs e) =>
+        LibraryRequested?.Invoke(this, e);
 
     public IEnumerable? ProfileItemsSource
     {

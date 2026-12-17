@@ -13,6 +13,83 @@ namespace BackdropForCodex.Core.Tests.AppSupport;
 public sealed class MediaThumbnailConverterTests
 {
     [Fact]
+    public void DecodingANewPageKeepsTheRecentlyUsedImages()
+    {
+        StaTest.Run(() =>
+        {
+            var preview = new RecordingPreviewService();
+            var converter = new MediaThumbnailConverter(preview);
+            object? Read(string path) =>
+                converter.Convert(path, typeof(ImageSource), null!, CultureInfo.InvariantCulture);
+            var first = Read(@"C:\gallery\active.png");
+            for (var index = 0; index < 95; index++)
+            {
+                Assert.NotNull(Read($@"C:\gallery\image-{index}.png"));
+                Assert.Same(first, Read(@"C:\gallery\active.png"));
+            }
+
+            var attempts = preview.AcquireCount;
+            Assert.NotNull(Read(@"C:\gallery\image-0.png"));
+            Assert.Equal(attempts + 1, preview.AcquireCount);
+        });
+    }
+
+    [Fact]
+    public void ValidatedImagesAreDecodedAgainWhenTheSamePngIsReplaced()
+    {
+        StaTest.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            try
+            {
+                var converter = new MediaThumbnailConverter();
+                BitmapSource ReplaceAndRead(byte blue)
+                {
+                    var bitmap = BitmapSource.Create(
+                        3, 2, 96, 96, PixelFormats.Bgra32, null,
+                        Enumerable.Repeat(new byte[] { blue, 0, 0, 255 }, 6).SelectMany(row => row).ToArray(),
+                        12);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using (var stream = File.Create(path))
+                    {
+                        encoder.Save(stream);
+                    }
+
+                    MediaThumbnailInvalidationHub.InvalidateSource(path);
+                    return Assert.IsAssignableFrom<BitmapSource>(
+                        converter.Convert(path, typeof(ImageSource), null!, CultureInfo.InvariantCulture));
+                }
+
+                var first = ReplaceAndRead(50);
+                var second = ReplaceAndRead(210);
+                var pixels = new byte[24];
+                new FormatConvertedBitmap(first, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, 12, 0);
+                Assert.Equal(50, pixels[0]);
+                new FormatConvertedBitmap(second, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, 12, 0);
+                Assert.Equal(210, pixels[0]);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task AFailedVideoFrameCanRecoverWhenTheSourceIsReplaced()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.mp4");
+        var preview = new RecordingPreviewService();
+        Assert.Null(await LocalVideoThumbnailCache.LoadAsync(path, preview));
+        Assert.Null(await LocalVideoThumbnailCache.LoadAsync(path, preview));
+        Assert.Equal(1, preview.AcquireCount);
+        MediaThumbnailInvalidationHub.InvalidateSource(path);
+        Assert.Null(await LocalVideoThumbnailCache.LoadAsync(path, preview));
+        Assert.Equal(2, preview.AcquireCount);
+    }
+
+    [Fact]
     public async Task RepeatedWatcherConstructionFailureAdvancesTheMonitoringBackoff()
     {
         var directory = Path.Combine(

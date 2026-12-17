@@ -89,6 +89,7 @@ public sealed class WallpaperPreviewViewFocusVisualTests
                     new RoutedEventArgs(FrameworkElement.LoadedEvent, withMedia));
                 try
                 {
+                    StaTest.PumpUntil(() => withMedia.HasMediaPreview);
                     var indicator = FindElement<Grid>(withMedia, "FocusIndicator");
                     Assert.Equal(
                         WallpaperPreviewView.IdleFocusIndicatorOpacity,
@@ -115,11 +116,13 @@ public sealed class WallpaperPreviewViewFocusVisualTests
             () =>
             {
                 var view = new WallpaperPreviewView(new ImagePreviewService());
-                var mediaPill = FindElement<Border>(view, "MediaNamePill");
+                Assert.Null(view.FindName("MediaNamePill"));
+                var staticPreview = FindElement<Border>(view, "StaticPreviewPill");
                 var dropOverlay = FindElement<Border>(view, "DropOverlay");
 
-                Assert.Equal(new CornerRadius(7), mediaPill.CornerRadius);
-                Assert.Equal(new Thickness(0), mediaPill.BorderThickness);
+                Assert.Equal(new CornerRadius(7), staticPreview.CornerRadius);
+                Assert.Equal(new Thickness(0), staticPreview.BorderThickness);
+                Assert.False(staticPreview.IsHitTestVisible);
                 Assert.Equal(new CornerRadius(8), dropOverlay.CornerRadius);
             });
     }
@@ -149,6 +152,10 @@ public sealed class WallpaperPreviewViewFocusVisualTests
                     overlay.Style,
                     UIElement.OpacityProperty,
                     1d);
+                var comparison = Assert.Single(
+                    overlay.Style.Triggers.OfType<DataTrigger>(),
+                    rule => (rule.Binding as Binding)?.Path.Path == nameof(WallpaperPreviewView.IsComparing));
+                Assert.Equal(0d, Assert.Single(comparison.Setters.OfType<Setter>()).Value);
                 Assert.Equal(1, verticalLeft.Width);
                 Assert.Equal(1, verticalRight.Width);
                 Assert.Equal(1, horizontalTop.Height);
@@ -207,7 +214,9 @@ public sealed class WallpaperPreviewViewFocusVisualTests
         DependencyProperty property,
         object? expectedValue = null)
     {
-        var trigger = Assert.Single(style.Triggers.OfType<DataTrigger>());
+        var trigger = Assert.Single(
+            style.Triggers.OfType<DataTrigger>(),
+            rule => (rule.Binding as Binding)?.Path.Path == "IsWorkbenchHighContrast");
         Assert.True(
             bool.TryParse(trigger.Value?.ToString(), out var isHighContrast) &&
             isHighContrast);

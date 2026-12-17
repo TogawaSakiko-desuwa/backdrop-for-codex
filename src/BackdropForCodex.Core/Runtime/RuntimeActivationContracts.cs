@@ -129,6 +129,12 @@ public sealed record WallpaperRuntimeError
     }
 }
 
+/// <summary>Runtime-only page selection. No route or document identity is retained.</summary>
+public sealed record RegionPlaybackState(
+    SemanticRegion Observed,
+    SemanticRegion Applied,
+    bool MediaUnavailable);
+
 /// <summary>
 /// A truthful snapshot of the resources currently owned by the wallpaper runtime.
 /// </summary>
@@ -163,6 +169,8 @@ public sealed record WallpaperRuntimeSurface
 
     public bool OwnsInjection { get; }
 
+    public RegionPlaybackState? Region { get; private init; }
+
     public WallpaperRuntimeError? Error { get; }
 
     public bool OwnsPlayback =>
@@ -176,6 +184,51 @@ public sealed record WallpaperRuntimeSurface
             playbackOwnership: null,
             ownsInjection: false,
             error: null);
+
+    internal static WallpaperRuntimeSurface Observing(
+        long generation,
+        RegionPlaybackState region,
+        Guid? mediaId,
+        PlaybackOwnershipToken? ownership)
+    {
+        ValidateGeneration(generation);
+        if (mediaId is { } id && ownership is { } token)
+        {
+            return MediaActive(generation, id, token) with { Region = region };
+        }
+
+        if (mediaId.HasValue || ownership.HasValue)
+        {
+            throw new ArgumentException("A region media surface must own its playback slot.");
+        }
+
+        return new WallpaperRuntimeSurface(
+            WallpaperRuntimeSurfaceKind.Official, generation, null, null, ownsInjection: true, error: null)
+        {
+            Region = region,
+        };
+    }
+
+    internal bool MatchesSnapshot(SettingsV3 settings)
+    {
+        if (Region is { } region)
+        {
+            if (!RegionWallpaperPlan.IsActive(settings) ||
+                region.Applied != (region.MediaUnavailable
+                    ? SemanticRegion.Global
+                    : RegionWallpaperPlan.Resolve(settings, region.Observed).Applied))
+            {
+                return false;
+            }
+
+            if (region.MediaUnavailable && Kind == WallpaperRuntimeSurfaceKind.Official)
+            {
+                return true;
+            }
+        }
+
+        return settings.ResolveProfile(Region?.Applied ?? SemanticRegion.Global).MediaId == MediaId;
+    }
 
     public static WallpaperRuntimeSurface MediaActive(
         long generation,
@@ -301,6 +354,7 @@ public sealed class RuntimeActivationRequest
         SettingsSnapshot = settingsSnapshot;
         GlobalProfile = globalProfile;
         Media = media;
+        UsesRegionSwitching = RegionWallpaperPlan.IsActive(settingsSnapshot);
     }
 
     public long Revision { get; }
@@ -313,7 +367,9 @@ public sealed class RuntimeActivationRequest
 
     public MediaReference? Media { get; }
 
-    public bool IsOfficial => Media is null;
+    public bool UsesRegionSwitching { get; }
+
+    public bool IsOfficial => Media is null && !UsesRegionSwitching;
 
     public static RuntimeActivationRequest Create(
         long revision,
@@ -398,7 +454,7 @@ public sealed record RuntimeActivationResult
         ArgumentNullException.ThrowIfNull(activeSnapshot);
         ArgumentNullException.ThrowIfNull(surface);
         if (surface.Kind != WallpaperRuntimeSurfaceKind.MediaActive ||
-            surface.MediaId is not { } mediaId)
+            surface.MediaId is null)
         {
             throw new ArgumentException(
                 "A media-active result requires a media-active runtime surface.",
@@ -406,11 +462,10 @@ public sealed record RuntimeActivationResult
         }
 
         var snapshot = activeSnapshot.CreateSnapshot();
-        var globalProfile = snapshot.ResolveProfile(SemanticRegion.Global);
-        if (globalProfile.MediaId != mediaId)
+        if (!surface.MatchesSnapshot(snapshot))
         {
             throw new ArgumentException(
-                "The active snapshot Global media must match the runtime surface.",
+                "The active profile media must match the runtime surface.",
                 nameof(activeSnapshot));
         }
 
@@ -437,10 +492,10 @@ public sealed record RuntimeActivationResult
         }
 
         var snapshot = activeSnapshot.CreateSnapshot();
-        if (snapshot.ResolveProfile(SemanticRegion.Global).MediaId is not null)
+        if (!surface.MatchesSnapshot(snapshot))
         {
             throw new ArgumentException(
-                "An official active snapshot cannot select Global media.",
+                "An official active snapshot cannot select media.",
                 nameof(activeSnapshot));
         }
 

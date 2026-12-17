@@ -15,14 +15,13 @@ public sealed class WallpaperEditorViewModel : ObservableObject
 {
     public const double MaximumOverlay = 0.60;
 
-    private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".webp"];
-    private static readonly string[] VideoExtensions = [".mp4", ".webm"];
 
     private readonly IAppTextProvider _text;
     private readonly ISafeMediaPreviewService _previewMedia;
     private MediaReference? _selectedMediaReference;
     private string? _selectedMediaDisplayName;
     private WallpaperFit _fit = WallpaperFit.Cover;
+    private PerformancePolicy _sceneQuality;
     private double _focusX = 0.5;
     private double _focusY = 0.5;
     private double _panelOpacity = 0.78;
@@ -33,6 +32,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
     private bool _isMediaMissing;
     private bool _isEditingEnabled = true;
     private bool _isApplyingSettings;
+    private ReadabilityPreset? _currentPreset;
 
     public WallpaperEditorViewModel(
         IAppTextProvider text,
@@ -40,12 +40,37 @@ public sealed class WallpaperEditorViewModel : ObservableObject
     {
         _text = text ?? throw new ArgumentNullException(nameof(text));
         _previewMedia = previewMedia ?? AppWallpaperSources.Preview;
+        Presets = ReadabilityPreset.CreateChoices(text);
+        UpdateCurrentPreset();
     }
 
     /// <summary>
     /// Raised once after an editable value changes, including a batched settings hydration.
     /// </summary>
     public event EventHandler? DraftChanged;
+
+    public IReadOnlyList<ReadabilityPreset> Presets { get; }
+
+    public ReadabilityPreset? CurrentPreset => _currentPreset;
+
+    public string PresetLabel => CurrentPreset?.Name ?? _text.GetStringOrFallback("Preset_Custom", "Custom");
+
+    public void ApplyPreset(ReadabilityPreset preset)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        if (!IsEditingEnabled || !Presets.Contains(preset) || preset.Matches(this))
+        {
+            return;
+        }
+
+        RunBatch(() =>
+        {
+            PanelOpacity = preset.PanelOpacity;
+            BlurPx = preset.BlurPx;
+            DarkOverlay = preset.DarkOverlay;
+            LightOverlay = preset.LightOverlay;
+        });
+    }
 
     /// <summary>
     /// Canonical source identity for the current draft. A new immutable snapshot is returned so
@@ -77,10 +102,39 @@ public sealed class WallpaperEditorViewModel : ObservableObject
 
     public bool IsVideoSelected => SelectedMediaKind == MediaKind.Video;
 
+    public bool UsesSceneRenderer =>
+        _selectedMediaReference?.LastKnownContentKind is WallpaperContentKind.Scene or WallpaperContentKind.Web;
+
+    public PerformancePolicy SceneQuality
+    {
+        get => _sceneQuality;
+        set
+        {
+            if (SetProperty(ref _sceneQuality, value))
+            {
+                NotifyDraftChanged();
+            }
+        }
+    }
+
     public bool IsMediaMissing
     {
         get => _isMediaMissing;
         private set => SetProperty(ref _isMediaMissing, value);
+    }
+
+    public long MediaRevision { get; private set; }
+
+    internal void RefreshSelectedFile(string path, bool missing)
+    {
+        if (!string.Equals(path, SelectedMediaPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        IsMediaMissing = missing;
+        MediaRevision++;
+        OnPropertyChanged(nameof(MediaRevision));
     }
 
     public WallpaperFit Fit
@@ -91,6 +145,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             if (SetProperty(ref _fit, value))
             {
                 OnPropertyChanged(nameof(IsCoverFit));
+                OnPropertyChanged(nameof(ShowCropFocus));
                 OnPropertyChanged(nameof(CanAdjustFocus));
                 NotifyDraftChanged();
             }
@@ -98,6 +153,8 @@ public sealed class WallpaperEditorViewModel : ObservableObject
     }
 
     public bool IsCoverFit => Fit == WallpaperFit.Cover;
+
+    public bool ShowCropFocus => IsCoverFit && !UsesSceneRenderer;
 
     public bool CanAdjustFocus =>
         _isEditingEnabled &&
@@ -145,7 +202,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             if (SetProperty(ref _panelOpacity, value))
             {
                 OnPropertyChanged(nameof(PanelOpacityPercent));
-                NotifyDraftChanged();
+                NotifyDraftChanged(readabilityChanged: true);
             }
         }
     }
@@ -160,7 +217,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             if (SetProperty(ref _blurPx, value))
             {
                 OnPropertyChanged(nameof(BlurLabel));
-                NotifyDraftChanged();
+                NotifyDraftChanged(readabilityChanged: true);
             }
         }
     }
@@ -175,7 +232,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             if (SetProperty(ref _darkOverlay, ClampOverlay(value)))
             {
                 OnPropertyChanged(nameof(DarkOverlayPercent));
-                NotifyDraftChanged();
+                NotifyDraftChanged(readabilityChanged: true);
             }
         }
     }
@@ -190,7 +247,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             if (SetProperty(ref _lightOverlay, ClampOverlay(value)))
             {
                 OnPropertyChanged(nameof(LightOverlayPercent));
-                NotifyDraftChanged();
+                NotifyDraftChanged(readabilityChanged: true);
             }
         }
     }
@@ -287,7 +344,13 @@ public sealed class WallpaperEditorViewModel : ObservableObject
     public void ApplySettings(SettingsV3 settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        var snapshot = settings.CreateSnapshot();
+        ApplySnapshot(settings.CreateSnapshot());
+    }
+
+    internal void ApplyWorkspace(WallpaperWorkspaceState workspace) => ApplySnapshot(workspace.Draft);
+
+    private void ApplySnapshot(SettingsV3 snapshot)
+    {
         var profile = snapshot.ResolveProfile(SemanticRegion.Global);
         var media = profile.MediaId is { } mediaId
             ? snapshot.FindMedia(mediaId)
@@ -297,6 +360,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             () =>
             {
                 SetSelectedMediaReference(media, displayName: null);
+                SceneQuality = profile.PerformancePolicy;
                 Fit = profile.Fit;
                 FocusX = profile.FocusX;
                 FocusY = profile.FocusY;
@@ -315,14 +379,22 @@ public sealed class WallpaperEditorViewModel : ObservableObject
     public SettingsV3 ProjectOnto(SettingsV3 baseline)
     {
         ArgumentNullException.ThrowIfNull(baseline);
-        var snapshot = baseline.CreateSnapshot();
+        return ProjectCore(baseline.CreateSnapshot()).CreateSnapshot();
+    }
+
+    // The workspace owns both snapshot boundaries. ReplaceDraft validates and freezes
+    // the new candidate before publishing it, including on the high-frequency drag path.
+    internal SettingsV3 ProjectWorkspaceDraft(WallpaperWorkspaceState workspace) =>
+        ProjectCore(workspace.Draft);
+
+    private SettingsV3 ProjectCore(SettingsV3 snapshot)
+    {
         var selectedProfile = snapshot.ResolveProfile(SemanticRegion.Global);
-        var mediaCatalog = snapshot.MediaCatalog.ToList();
+        var mediaCatalog = snapshot.MediaCatalog;
         Guid? mediaId = null;
 
-        if (_selectedMediaReference is { } selectedReference)
+        if (_selectedMediaReference is { } selected)
         {
-            var selected = selectedReference.Snapshot();
             var existing = mediaCatalog.FirstOrDefault(
                 media =>
                     media.SourceKind == selected.SourceKind &&
@@ -330,7 +402,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             if (existing is null)
             {
                 existing = selected;
-                mediaCatalog.Add(existing);
+                mediaCatalog = [.. mediaCatalog, existing];
             }
             else if (existing.LastKnownKind != selected.LastKnownKind ||
                      existing.LastKnownContentKind != selected.LastKnownContentKind ||
@@ -339,14 +411,16 @@ public sealed class WallpaperEditorViewModel : ObservableObject
                          selected.LastKnownDisplayName,
                          StringComparison.Ordinal))
             {
-                var index = mediaCatalog.IndexOf(existing);
+                var updated = mediaCatalog.ToArray();
+                var index = Array.IndexOf(updated, existing);
                 existing = existing with
                 {
                     LastKnownKind = selected.LastKnownKind,
                     LastKnownContentKind = selected.LastKnownContentKind,
                     LastKnownDisplayName = selected.LastKnownDisplayName,
                 };
-                mediaCatalog[index] = existing;
+                updated[index] = existing;
+                mediaCatalog = updated;
             }
 
             mediaId = existing.MediaId;
@@ -355,6 +429,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
         var updatedProfile = selectedProfile with
         {
             MediaId = mediaId,
+            PerformancePolicy = SceneQuality,
             Fit = Fit,
             FocusX = FocusX,
             FocusY = FocusY,
@@ -363,18 +438,20 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             DarkOverlay = DarkOverlay,
             LightOverlay = LightOverlay,
         };
-        var candidate = snapshot with
+        if (updatedProfile == selectedProfile && ReferenceEquals(mediaCatalog, snapshot.MediaCatalog) &&
+            snapshot.AcceptedCdpRisk == AcceptedCdpRisk)
         {
-            Profiles = snapshot.Profiles
-                .Select(
-                    profile => profile.ProfileId == selectedProfile.ProfileId
-                        ? updatedProfile
-                        : profile)
-                .ToArray(),
-            MediaCatalog = mediaCatalog.ToArray(),
+            return snapshot;
+        }
+
+        var profiles = snapshot.Profiles.ToArray();
+        profiles[Array.IndexOf(profiles, selectedProfile)] = updatedProfile;
+        return snapshot with
+        {
+            Profiles = profiles,
+            MediaCatalog = mediaCatalog,
             AcceptedCdpRisk = AcceptedCdpRisk,
         };
-        return candidate.CreateSnapshot();
     }
 
     public void SetFocus(double focusX, double focusY)
@@ -396,7 +473,8 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             {
                 FocusX = normalizedX;
                 FocusY = normalizedY;
-            });
+            },
+            readabilityChanged: false);
     }
 
     public void ResetFocus() => SetFocus(0.5, 0.5);
@@ -418,18 +496,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(CanAdjustFocus));
     }
 
-    internal static MediaKind InferMediaKind(string path)
-    {
-        var extension = Path.GetExtension(path);
-        if (ImageExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
-        {
-            return MediaKind.Image;
-        }
-
-        return VideoExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase)
-            ? MediaKind.Video
-            : MediaKind.None;
-    }
+    internal static MediaKind InferMediaKind(string path) => LocalMediaCatalog.InferKind(path);
 
     private static double ClampOverlay(double value) =>
         Math.Clamp(value, 0, MaximumOverlay);
@@ -460,6 +527,8 @@ public sealed class WallpaperEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSelectedMedia));
         OnPropertyChanged(nameof(SelectedMediaKind));
         OnPropertyChanged(nameof(IsVideoSelected));
+        OnPropertyChanged(nameof(UsesSceneRenderer));
+        OnPropertyChanged(nameof(ShowCropFocus));
         OnPropertyChanged(nameof(IsPreviewUnavailable));
         OnPropertyChanged(nameof(CanAdjustFocus));
         OnPropertyChanged(nameof(RequiresCdpRisk));
@@ -500,7 +569,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal);
 
-    private void RunBatch(Action update)
+    private void RunBatch(Action update, bool readabilityChanged = true)
     {
         _isApplyingSettings = true;
         try
@@ -512,13 +581,27 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             _isApplyingSettings = false;
         }
 
-        DraftChanged?.Invoke(this, EventArgs.Empty);
+        NotifyDraftChanged(readabilityChanged);
     }
 
-    private void NotifyDraftChanged()
+    private void UpdateCurrentPreset()
+    {
+        var current = Presets.FirstOrDefault(preset => preset.Matches(this));
+        if (SetProperty(ref _currentPreset, current, nameof(CurrentPreset)))
+        {
+            OnPropertyChanged(nameof(PresetLabel));
+        }
+    }
+
+    private void NotifyDraftChanged(bool readabilityChanged = false)
     {
         if (!_isApplyingSettings)
         {
+            if (readabilityChanged)
+            {
+                UpdateCurrentPreset();
+            }
+
             DraftChanged?.Invoke(this, EventArgs.Empty);
         }
     }

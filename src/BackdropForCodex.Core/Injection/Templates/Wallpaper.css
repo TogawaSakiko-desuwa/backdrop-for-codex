@@ -121,23 +121,36 @@
        * 26.924 paints the page frame and display:contents workspace independently
        * of main. Clear only shell owners containing the reviewed default canvas;
        * this belongs to the base wallpaper, even without optional glass.
+       * Try the shallow 26.1212 paths first. The descendant fallbacks also match
+       * older shells but can walk an entire retained thread on a class change.
        */
       body > #root :is(
         [data-app-shell-frame="true"][data-app-shell-workspace-tab-chrome],
         [data-app-shell-frame="true"][data-app-shell-page-surface="true"],
         [data-app-shell-unified-tab-strip][data-app-shell-page-surface="true"]
       ):has(
+        > :where([data-app-shell-workspace="true"]) > *
+          > :where([data-app-shell-page-surface="true"]) > *
+          > main[data-app-shell-main-surface="default"] > * > __BFC_MAIN_VIEWPORT_SELECTOR__,
         main[data-app-shell-main-surface="default"] __BFC_MAIN_VIEWPORT_SELECTOR__
       ) {
         background: transparent !important;
       }
       /*
        * 26.1209 paints a separate backing behind the active page and its panes.
+       * 26.1212 can also move the active marker inside a shared main pane.
        * Clear the decorative layer even if optional effects are unavailable.
        * A retained inactive conversation must not affect a different active page.
        */
       body > #root [data-app-shell-workspace="true"]:has(
-        [data-app-shell-active-page="true"] main[data-app-shell-main-surface="default"]
+        > [data-app-shell-active-page="true"] > :where([data-app-shell-page-surface="true"])
+          > * > main[data-app-shell-main-surface="default"],
+        [data-app-shell-active-page="true"] main[data-app-shell-main-surface="default"],
+        main[data-app-shell-main-surface="default"] __BFC_MAIN_VIEWPORT_SELECTOR__
+          [data-app-shell-active-page="true"]:not(
+            [data-app-shell-active-page="false"] *, aside *, [role="tabpanel"] *,
+            [data-app-shell-focus-area="right-panel"] *
+          )
       ) > [data-app-shell-surface-backing="true"][aria-hidden="true"] {
         background: transparent !important;
       }
@@ -155,19 +168,22 @@
       /* 26.924 moved the underlay to main's direct workspace-content child. */
       body > #root [data-app-shell-unified-tab-strip="true"]
         main[data-app-shell-main-surface="default"]
-        > div[class~="relative"][class~="isolate"][class~="flex"][class~="min-h-0"][class~="flex-1"][class~="overflow-hidden"]:has(
+        > div.relative.isolate.flex.min-h-0.flex-1.overflow-hidden:has(
           > __BFC_MAIN_VIEWPORT_SELECTOR__
         )::before {
         background-color: transparent !important;
       }
       /* codex-wallpaper-glass:start */
+      /* After :has(), start the styled descendant with a distinctive class. A
+       * [class~=...] target or a common .flex can invalidate the entire thread
+       * on every status tick, even when the settings or tool page is absent. */
       /*
        * 26.1013 leaves page gutters outside the menu, sidebar and main surfaces.
        * Tint only those reserved strips; do not move or resize native chrome.
        */
       __BFC_GLASS_BODY_SELECTOR__ > #root
         [data-app-shell-frame="true"][data-app-shell-page-surface="true"][data-app-shell-application-menu-header]
-        > [data-app-shell-workspace-row="true"][class~="relative"]::before {
+        > [data-app-shell-workspace-row="true"].relative::before {
         content: "";
         position: absolute;
         inset-inline: 0;
@@ -208,44 +224,44 @@
        * Plugin browse keeps its search control surfaced, but the full-width
        * sticky shell and its 32px fade must not form a second dark band.
        */
-      __BFC_GLASS_BODY_SELECTOR__ [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="plugins-page-search"]) {
+      __BFC_GLASS_BODY_SELECTOR__ .sticky.z-30.bg-token-main-surface-primary:has([id="plugins-page-search"]) {
         background-color: transparent !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
         border-color: transparent;
       }
-      __BFC_GLASS_BODY_SELECTOR__ [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="plugins-page-search"])::after {
+      __BFC_GLASS_BODY_SELECTOR__ .sticky.z-30.bg-token-main-surface-primary:has([id="plugins-page-search"])::after {
         background-image: none !important;
       }
       /*
        * Scheduled tasks keeps its search control surfaced, but the full-width
        * sticky shell and its 32px fade must not form a second dark band.
        */
-      __BFC_GLASS_BODY_SELECTOR__ [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="scheduled-page-search"]) {
+      __BFC_GLASS_BODY_SELECTOR__ .sticky.z-30.bg-token-main-surface-primary:has([id="scheduled-page-search"]) {
         background-color: transparent !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
         border-color: transparent;
       }
-      __BFC_GLASS_BODY_SELECTOR__ [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="scheduled-page-search"])::after {
+      __BFC_GLASS_BODY_SELECTOR__ .sticky.z-30.bg-token-main-surface-primary:has([id="scheduled-page-search"])::after {
         background-image: none !important;
       }
       /*
        * Sites has an opaque route root around the shared page chrome. Glass
        * that root once, then clear only its nested search shell.
        */
-      __BFC_GLASS_BODY_SELECTOR__ [class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-token-main-surface-primary"]:has([id="appgen-site-search"]) {
+      __BFC_GLASS_BODY_SELECTOR__ .flex.h-full.min-h-0.flex-col.bg-token-main-surface-primary:has([id="appgen-site-search"]) {
         background-color: var(--codex-wallpaper-glass) !important;
         -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
         backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
         border-color: var(--codex-wallpaper-border);
       }
-      __BFC_GLASS_BODY_SELECTOR__ [class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-token-main-surface-primary"]:has([id="appgen-site-search"])
-        [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="appgen-site-search"]) {
+      __BFC_GLASS_BODY_SELECTOR__ .flex.h-full.min-h-0.flex-col.bg-token-main-surface-primary:has([id="appgen-site-search"])
+        .bg-token-main-surface-primary.sticky.z-30:has([id="appgen-site-search"]) {
         background-color: transparent !important;
       }
-      __BFC_GLASS_BODY_SELECTOR__ [class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-token-main-surface-primary"]:has([id="appgen-site-search"])
-        [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="appgen-site-search"])::after {
+      __BFC_GLASS_BODY_SELECTOR__ .flex.h-full.min-h-0.flex-col.bg-token-main-surface-primary:has([id="appgen-site-search"])
+        .bg-token-main-surface-primary.sticky.z-30:has([id="appgen-site-search"])::after {
         background-image: none !important;
       }
       /*
@@ -255,14 +271,14 @@
        * inner primary surfaces. Ordinary right-panel tabs fail the DetailPanel
        * presence guard; diff, editor, code, and review cards remain surfaced.
        */
-      __BFC_GLASS_BODY_SELECTOR__ [class~="flex"][class~="h-full"][class~="min-h-0"][class~="w-full"][class~="flex-col"][class~="bg-token-main-surface-primary"]:has([id="pull-request-inbox-search"]),
+      __BFC_GLASS_BODY_SELECTOR__ .flex.h-full.min-h-0.w-full.flex-col.bg-token-main-surface-primary:has([id="pull-request-inbox-search"]),
       __BFC_GLASS_BODY_SELECTOR__ main:has([id="pull-request-inbox-search"])
         aside[data-app-shell-focus-area="right-panel"]:has(
-          section[class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"]
-          > div[class~="@container/app-shell-detail-panel"][class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-token-main-surface-primary"]
+          section.h-full.min-h-0.min-w-0.bg-token-main-surface-primary
+          > div.\@container\/app-shell-detail-panel.flex.h-full.min-h-0.flex-col.bg-token-main-surface-primary
         )
-        > div[class~="absolute"][class~="inset-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > div[class~="absolute"][class~="top-0"][class~="bottom-0"][class~="left-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"] {
+        > div.absolute.inset-0.min-h-0.min-w-0.overflow-hidden
+        > div.bg-token-main-surface-primary.absolute.top-0.bottom-0.left-0.min-w-0 {
         background-color: var(--codex-wallpaper-glass) !important;
         -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
         backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
@@ -270,33 +286,33 @@
       }
       __BFC_GLASS_BODY_SELECTOR__ main:has([id="pull-request-inbox-search"])
         aside[data-app-shell-focus-area="right-panel"]:has(
-          section[class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"]
-          > div[class~="@container/app-shell-detail-panel"][class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-token-main-surface-primary"]
+          section.h-full.min-h-0.min-w-0.bg-token-main-surface-primary
+          > div.\@container\/app-shell-detail-panel.flex.h-full.min-h-0.flex-col.bg-token-main-surface-primary
         )
-        > div[class~="absolute"][class~="inset-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > div[class~="absolute"][class~="top-0"][class~="bottom-0"][class~="left-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"]
-        > div[class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > div[class~="h-full"]
-        > section[class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"],
+        > div.absolute.inset-0.min-h-0.min-w-0.overflow-hidden
+        > div.absolute.top-0.bottom-0.left-0.min-w-0.bg-token-main-surface-primary
+        > div.h-full.min-h-0.min-w-0.overflow-hidden
+        > div.h-full
+        > section.bg-token-main-surface-primary.h-full.min-h-0.min-w-0,
       __BFC_GLASS_BODY_SELECTOR__ main:has([id="pull-request-inbox-search"])
         aside[data-app-shell-focus-area="right-panel"]:has(
-          section[class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"]
-          > div[class~="@container/app-shell-detail-panel"][class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-token-main-surface-primary"]
+          section.h-full.min-h-0.min-w-0.bg-token-main-surface-primary
+          > div.\@container\/app-shell-detail-panel.flex.h-full.min-h-0.flex-col.bg-token-main-surface-primary
         )
-        > div[class~="absolute"][class~="inset-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > div[class~="absolute"][class~="top-0"][class~="bottom-0"][class~="left-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"]
-        > div[class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > div[class~="h-full"]
-        > section[class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="bg-token-main-surface-primary"]
-        > div[class~="@container/app-shell-detail-panel"][class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-token-main-surface-primary"] {
+        > div.absolute.inset-0.min-h-0.min-w-0.overflow-hidden
+        > div.absolute.top-0.bottom-0.left-0.min-w-0.bg-token-main-surface-primary
+        > div.h-full.min-h-0.min-w-0.overflow-hidden
+        > div.h-full
+        > section.h-full.min-h-0.min-w-0.bg-token-main-surface-primary
+        > div.bg-token-main-surface-primary.\@container\/app-shell-detail-panel.flex.h-full.min-h-0.flex-col {
         background-color: transparent !important;
       }
-      __BFC_GLASS_BODY_SELECTOR__ [class~="flex"][class~="h-full"][class~="min-h-0"][class~="w-full"][class~="flex-col"][class~="bg-token-main-surface-primary"]:has([id="pull-request-inbox-search"])
-        [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="pull-request-inbox-search"]) {
+      __BFC_GLASS_BODY_SELECTOR__ .flex.h-full.min-h-0.w-full.flex-col.bg-token-main-surface-primary:has([id="pull-request-inbox-search"])
+        .bg-token-main-surface-primary.sticky.z-30:has([id="pull-request-inbox-search"]) {
         background-color: transparent !important;
       }
-      __BFC_GLASS_BODY_SELECTOR__ [class~="flex"][class~="h-full"][class~="min-h-0"][class~="w-full"][class~="flex-col"][class~="bg-token-main-surface-primary"]:has([id="pull-request-inbox-search"])
-        [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has([id="pull-request-inbox-search"])::after {
+      __BFC_GLASS_BODY_SELECTOR__ .flex.h-full.min-h-0.w-full.flex-col.bg-token-main-surface-primary:has([id="pull-request-inbox-search"])
+        .bg-token-main-surface-primary.sticky.z-30:has([id="pull-request-inbox-search"])::after {
         background-image: none !important;
       }
       /*
@@ -304,15 +320,15 @@
        * app-shell viewport stack. Anchor through the settings navigation and
        * exact current wrappers so the outer main and nested cards stay native.
        */
-      __BFC_GLASS_BODY_SELECTOR__ [class~="relative"][class~="isolate"][class~="flex"][class~="max-h-full"][class~="min-h-0"][class~="w-full"][class~="flex-1"]:has([class~="app-shell-left-panel"] [data-settings-panel-slug])
+      __BFC_GLASS_BODY_SELECTOR__ .relative.isolate.flex.max-h-full.min-h-0.w-full.flex-1:has(.app-shell-left-panel [data-settings-panel-slug])
         main[data-app-shell-main-surface="default"]
-        > [class~="relative"][class~="isolate"][class~="flex"][class~="min-h-0"][class~="flex-1"][class~="overflow-hidden"]
+        > .relative.isolate.flex.min-h-0.flex-1.overflow-hidden
         > [data-app-shell-main-content-layout][data-app-shell-right-panel-full-width]
         > [data-app-shell-thread-edge-divider]
-        > [class~="relative"][class~="flex"][class~="min-h-0"][class~="flex-1"]
-        > [class~="h-full"][class~="min-h-0"][class~="min-w-0"][class~="flex-1"]
-        > [class~="h-full"][class~="min-w-0"][class~="overflow-visible"]
-        > div[class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="electron:overflow-hidden"][class~="windows:rounded-tl-lg"]:is(
+        > .relative.flex.min-h-0.flex-1
+        > .h-full.min-h-0.min-w-0.flex-1
+        > .h-full.min-w-0.overflow-visible
+        > div.electron\:overflow-hidden.flex.h-full.min-h-0.flex-col[class~="windows:rounded-tl-lg"]:is(
           [class~="electron:bg-token-main-surface-primary"],
           [class~="electron:bg-surface"]
         ) {
@@ -326,15 +342,15 @@
        * active settings route and its text search before clearing only that shell;
        * the search control, shortcut rows, and capture controls remain native.
        */
-      __BFC_GLASS_BODY_SELECTOR__:has([class~="app-shell-left-panel"] [data-settings-panel-slug="keyboard-shortcuts"][aria-current="page"])
-        [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has(input[type="text"]) {
+      __BFC_GLASS_BODY_SELECTOR__:has(.app-shell-left-panel [data-settings-panel-slug="keyboard-shortcuts"][aria-current="page"])
+        .bg-token-main-surface-primary.sticky.z-30:has(input[type="text"]) {
         background-color: transparent !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
         border-color: transparent;
       }
-      __BFC_GLASS_BODY_SELECTOR__:has([class~="app-shell-left-panel"] [data-settings-panel-slug="keyboard-shortcuts"][aria-current="page"])
-        [class~="sticky"][class~="z-30"][class~="bg-token-main-surface-primary"]:has(input[type="text"])::after {
+      __BFC_GLASS_BODY_SELECTOR__:has(.app-shell-left-panel [data-settings-panel-slug="keyboard-shortcuts"][aria-current="page"])
+        .bg-token-main-surface-primary.sticky.z-30:has(input[type="text"])::after {
         background-image: none !important;
       }
       /*
@@ -342,21 +358,21 @@
        * the settings panel itself (26.1209). Leave nested cards untouched.
        */
       __BFC_GLASS_BODY_SELECTOR__ [data-app-shell-frame="true"]:has(
-        [class~="app-shell-left-panel"] [data-settings-panel-slug]
+        .app-shell-left-panel [data-settings-panel-slug]
       ) main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"]
         :is([data-codex-history-swipe-page], [data-settings-panel])
-        > div[class~="electron:bg-surface"],
+        > div.electron\:bg-surface,
       /* Shared inline pages (including Sites) now own a sticky ::before fill. */
       __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"]
         [data-app-shell-inline-page-header="true"]:has(
-          > div[class~="flex"][class~="min-h-full"][class~="w-full"][class~="flex-col"] > [data-sticky]
+          > div.flex.min-h-full.w-full.flex-col > [data-sticky]
         ),
       /* The extension host is chrome; embedded plugin documents remain native. */
       __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"]
-        > [data-mcp-extension-surface][class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="bg-surface"] {
+        > [data-mcp-extension-surface].flex.h-full.min-h-0.flex-col.bg-surface {
         background-color: var(--codex-wallpaper-glass) !important;
         -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
         backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
@@ -364,17 +380,17 @@
       }
       __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"] [data-app-shell-inline-page-header="true"]
-        > div[class~="flex"][class~="min-h-full"][class~="w-full"][class~="flex-col"]
+        > div.flex.min-h-full.w-full.flex-col
         > [data-sticky]::before,
       __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"] [data-app-shell-inline-page-header="true"]
-        > div[class~="flex"][class~="min-h-full"][class~="w-full"][class~="flex-col"]
-        > div[class~="mx-auto"][class~="flex"][class~="min-h-0"][class~="w-full"][class~="flex-1"][class~="flex-col"][class~="bg-surface"],
+        > div.flex.min-h-full.w-full.flex-col
+        > div.mx-auto.flex.min-h-0.w-full.flex-1.flex-col.bg-surface,
       __BFC_GLASS_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         [data-app-shell-focus-area="main"] [data-app-shell-inline-page-header="true"]
-        > div[class~="flex"][class~="min-h-full"][class~="w-full"][class~="flex-col"]
-        > div[class~="mx-auto"][class~="flex"][class~="min-h-0"][class~="w-full"][class~="flex-1"][class~="flex-col"]
-        > div[class~="mx-auto"][class~="flex"][class~="min-h-full"][class~="w-full"][class~="flex-1"][class~="flex-col"][class~="bg-surface"] {
+        > div.flex.min-h-full.w-full.flex-col
+        > div.mx-auto.flex.min-h-0.w-full.flex-1.flex-col
+        > div.mx-auto.flex.min-h-full.w-full.flex-1.flex-col.bg-surface {
         background-color: transparent !important;
       }
       /* Dot has its own messaging renderer; preserve bubbles, inputs and media. */
@@ -422,16 +438,16 @@
        */
       /* codex-wallpaper-glass:start */
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
-        > div[class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-visible"]
-        > div[class~="absolute"][class~="inset-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > [data-app-shell-pane-frame="true"][class~="absolute"][class~="top-0"][class~="bottom-0"][class~="min-w-0"]:is([class~="left-0"], [class~="right-0"]),
+        > div.absolute.inset-x-0.bottom-0.min-h-0.min-w-0.overflow-visible
+        > div.absolute.inset-0.min-h-0.min-w-0.overflow-hidden
+        > [data-app-shell-pane-frame="true"].absolute.top-0.bottom-0.min-w-0:is(.left-0, .right-0),
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         > div:has([role="tabpanel"][data-app-shell-tab-panel-controller="right"])
-        > div[class~="bg-token-main-surface-primary"],
+        > div.bg-token-main-surface-primary,
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
-        > div[class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-visible"]
-        > div[class~="absolute"][class~="inset-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > div[class~="absolute"][class~="top-0"][class~="bottom-0"][class~="min-w-0"]:is([class~="left-0"], [class~="right-0"]):has(
+        > div.absolute.inset-x-0.bottom-0.min-h-0.min-w-0.overflow-visible
+        > div.absolute.inset-0.min-h-0.min-w-0.overflow-hidden
+        > div.absolute.top-0.bottom-0.min-w-0:is(.left-0, .right-0):has(
           [data-app-shell-tabs="true"] [role="tabpanel"][data-app-shell-tab-panel-controller="right"]
         ) {
         background-color: var(--codex-wallpaper-glass) !important;
@@ -447,50 +463,50 @@
        */
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]:not(:has([data-app-shell-tab-panel-controller]))
         > div
-        > div[class~="bg-token-main-surface-primary"]:has([data-app-shell-tabs="true"]),
+        > div.bg-token-main-surface-primary:has([data-app-shell-tabs="true"]),
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]:not(:has([data-app-shell-tab-panel-controller]))
-        > div[class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-visible"]
-        > div[class~="absolute"][class~="inset-0"][class~="min-h-0"][class~="min-w-0"][class~="overflow-hidden"]
-        > div[class~="absolute"][class~="top-0"][class~="bottom-0"][class~="min-w-0"]:is([class~="left-0"], [class~="right-0"]):has([data-app-shell-tabs="true"]) {
+        > div.absolute.inset-x-0.bottom-0.min-h-0.min-w-0.overflow-visible
+        > div.absolute.inset-0.min-h-0.min-w-0.overflow-hidden
+        > div.top-0.absolute.bottom-0.min-w-0:is(.left-0, .right-0):has([data-app-shell-tabs="true"]) {
         background-color: var(--codex-wallpaper-glass) !important;
         -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
         backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
         border-color: var(--codex-wallpaper-border);
       }
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
-        [data-app-shell-tabs="true"][class~="bg-token-main-surface-primary"]:has([role="tabpanel"][data-app-shell-tab-panel-controller="right"]),
+        [data-app-shell-tabs="true"].bg-token-main-surface-primary:has([role="tabpanel"][data-app-shell-tab-panel-controller="right"]),
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
-        [data-app-shell-tabs="true"][class~="bg-token-main-surface-primary"]:has([role="tabpanel"][data-app-shell-tab-panel-controller="right"])
-        > [class~="bg-token-main-surface-primary"]:has([data-app-shell-tab-strip-controller="right"]) {
+        [data-app-shell-tabs="true"].bg-token-main-surface-primary:has([role="tabpanel"][data-app-shell-tab-panel-controller="right"])
+        > .bg-token-main-surface-primary:has([data-app-shell-tab-strip-controller="right"]) {
         background-color: transparent !important;
       }
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"][class~="bg-[var(--app-shell-panel-background,var(--color-surface))]"]:has([role="tabpanel"][data-app-shell-tab-panel-controller="right"]),
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"]:has([role="tabpanel"][data-app-shell-tab-panel-controller="right"])
-        > [class~="bg-[var(--app-shell-panel-background,var(--color-surface))]"]:has([data-app-shell-tab-strip-controller="right"]),
+        > .bg-\[var\(--app-shell-panel-background\,var\(--color-surface\)\)\]:has([data-app-shell-tab-strip-controller="right"]),
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"]
-        > div[class~="relative"][class~="flex"][class~="min-h-0"][class~="flex-1"][class~="bg-[var(--app-shell-panel-background,var(--color-surface))]"]:is(
-          [class~="flex-col"],
-          [class~="min-w-0"][data-app-shell-compact-page-gutter]
+        > div.relative.flex.min-h-0.flex-1[class~="bg-[var(--app-shell-panel-background,var(--color-surface))]"]:is(
+          .flex-col,
+          .min-w-0[data-app-shell-compact-page-gutter]
         ):has(
           > [role="tabpanel"][data-app-shell-tab-panel-controller="right"]
         ) {
         background-color: transparent !important;
       }
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
-        [data-app-shell-tabs="true"][class~="bg-token-main-surface-primary"]:not(:has([data-app-shell-tab-panel-controller])),
+        [data-app-shell-tabs="true"].bg-token-main-surface-primary:not(:has([data-app-shell-tab-panel-controller])),
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"]:not(:has([data-app-shell-tab-panel-controller]))
-        [class~="bg-token-main-surface-primary"] {
+        .bg-token-main-surface-primary {
         background-color: transparent !important;
       }
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"][class~="bg-[var(--app-shell-panel-background,var(--color-surface))]"]:not(:has([data-app-shell-tab-panel-controller])),
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"]:not(:has([data-app-shell-tab-panel-controller]))
-        [class~="bg-[var(--app-shell-panel-background,var(--color-surface))]"] {
+        .bg-\[var\(--app-shell-panel-background\,var\(--color-surface\)\)\] {
         background-color: transparent !important;
       }
       /*
@@ -501,12 +517,12 @@
        */
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"]
-        [class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="overflow-x-hidden"][class~="overflow-y-auto"][class~="bg-surface"][class~="p-2"][class~="select-none"],
+        .flex.h-full.min-h-0.flex-col.overflow-x-hidden.overflow-y-auto.bg-surface.p-2.select-none,
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-tabs="true"]
-        [class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="overflow-x-hidden"][class~="overflow-y-auto"][class~="bg-surface"][class~="p-2"][class~="select-none"]
-        > [class~="flex"][class~="w-full"][class~="flex-1"][class~="flex-col"][class~="justify-center"]
-        > [class~="sticky"][class~="top-0"][class~="z-10"][class~="flex"][class~="flex-col"][class~="gap-6"][class~="bg-surface"] {
+        .flex.h-full.min-h-0.flex-col.overflow-x-hidden.overflow-y-auto.bg-surface.p-2.select-none
+        > .flex.w-full.flex-1.flex-col.justify-center
+        > .sticky.top-0.z-10.flex.flex-col.gap-6.bg-surface {
         background-color: transparent !important;
       }
       /*
@@ -525,7 +541,7 @@
       /* 26.1013's launcher is identified independently of tab-controller state. */
       __BFC_GLASS_BODY_SELECTOR__ aside[data-app-shell-focus-area="right-panel"]
         [data-app-shell-pane-frame="true"]
-        [data-new-tab-scroll-root="true"][class~="flex"][class~="h-full"][class~="min-h-0"][class~="flex-col"][class~="overflow-x-hidden"][class~="overflow-y-auto"][class~="bg-surface-canvas"] {
+        [data-new-tab-scroll-root="true"].flex.h-full.min-h-0.flex-col.overflow-x-hidden.overflow-y-auto.bg-surface-canvas {
         background-color: transparent !important;
       }
       /* codex-wallpaper-glass:end */
@@ -535,9 +551,9 @@
        */
       /* codex-wallpaper-advanced:start */
       __BFC_ADVANCED_BODY_SELECTOR__ [role="tabpanel"][data-app-shell-tab-panel-controller="right"]
-        > [class~="bg-token-main-surface-primary"],
+        > .bg-token-main-surface-primary,
       __BFC_ADVANCED_BODY_SELECTOR__ [role="tabpanel"][data-app-shell-tab-panel-controller="right"]
-        [class~="relative"][class~="rounded-lg"][class~="bg-token-main-surface-primary"]:has(:is(.markdown, [class^="_markdownContent_"], [class*=" _markdownContent_"])) {
+        .relative.rounded-lg.bg-token-main-surface-primary:has(:is(.markdown, [class^="_markdownContent_"], [class*=" _markdownContent_"])) {
         background-color: transparent !important;
       }
       /* codex-wallpaper-advanced:end */
@@ -573,12 +589,30 @@
        */
       __BFC_GLASS_BODY_SELECTOR__ > #root
         [data-app-shell-frame="true"][data-app-shell-page-surface="true"]
-        aside[class~="app-shell-left-panel"][data-app-shell-left-panel-appearance]
-        [class~="sidebar-navigation"]:is([class~="relative"], [data-slate-sidebar-content="true"])[class~="flex"][class~="min-h-0"][class~="min-w-0"][class~="flex-1"][class~="flex-col"][class~="overflow-hidden"]:not(.sidebar-navigation .sidebar-navigation),
+        aside.app-shell-left-panel[data-app-shell-left-panel-appearance]
+        .sidebar-navigation:is(.relative, [data-slate-sidebar-content="true"]).flex.min-h-0.min-w-0.flex-1.flex-col.overflow-hidden:not(.sidebar-navigation .sidebar-navigation),
       __BFC_GLASS_BODY_SELECTOR__ header[data-app-shell-application-menu-bar][data-app-shell-header-edge-scroll]
         [data-app-shell-main-titlebar][data-testid="app-shell-header-context-menu-surface"]
         > [data-app-shell-page-header][data-app-shell-titlebar-content]:has([data-app-shell-overlay-page-header]) {
         background-color: transparent !important;
+      }
+      /*
+       * While resizing, let the browser skip offscreen fixed-height rows.
+       * Keep :has() on the panel. Attaching the row selector to it also
+       * invalidates the thread as virtualized messages enter and leave.
+       */
+      __BFC_GLASS_BODY_SELECTOR__ > #root
+        [data-app-shell-frame="true"][data-app-shell-page-surface="true"]
+        [data-app-shell-workspace="true"]
+        aside.app-shell-left-panel:has([role="separator"][aria-orientation="vertical"]:active) {
+        --codex-wallpaper-sidebar-resizing: 1;
+      }
+      @container style(--codex-wallpaper-sidebar-resizing: 1) {
+        __BFC_GLASS_BODY_SELECTOR__ aside.app-shell-left-panel
+          .sidebar-navigation nav .overflow-y-auto section [role="list"] [role="listitem"]
+          div[role="group"].group.relative.text-sm.h-\[var\(--height-token-row\)\]:not(.flex):not(:focus-within) {
+          content-visibility: auto;
+        }
       }
       __BFC_GLASS_BODY_SELECTOR__ :is(
         aside:not([data-app-shell-focus-area="right-panel"]),
@@ -621,13 +655,13 @@
         background: transparent !important;
       }
       __BFC_ADVANCED_BODY_SELECTOR__ main .thread-scroll-container
-        [class~="bg-gradient-to-t"][class~="from-token-main-surface-primary"][class~="via-token-main-surface-primary"],
+        .bg-gradient-to-t.from-token-main-surface-primary.via-token-main-surface-primary,
       __BFC_ADVANCED_BODY_SELECTOR__ main
         .thread-scroll-container:has(> [data-thread-scroll-footer="true"])
-        [class~="sticky"][class~="bottom-0"][class~="z-10"][class~="w-full"][class~="mt-auto"][class~="shrink-0"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="z-0"][class~="bg-gradient-to-t"][class~="from-surface"][class~="via-surface"]:is(
-          [class~="h-full"],
-          [class~="-top-8"][class~="via-[calc(100%-var(--spacing)*8)]"]
+        .sticky.bottom-0.z-10.w-full.mt-auto.shrink-0
+        > [aria-hidden="true"].via-surface.pointer-events-none.absolute.inset-x-0.bottom-0.z-0.bg-gradient-to-t.from-surface:is(
+          .h-full,
+          .-top-8[class~="via-[calc(100%-var(--spacing)*8)]"]
         ) {
         background: transparent !important;
       }
@@ -639,17 +673,17 @@
       __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         .thread-scroll-container:has(> [data-thread-scroll-footer="true"])
         > [class~="[container-name:thread-content]"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="sticky"][class~="bottom-0"][class~="z-10"][class~="mt-auto"][class~="w-full"][class~="shrink-0"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="-top-8"][class~="z-0"][class~="h-8"][class~="bg-gradient-to-t"][class~="from-surface"],
+        > [aria-hidden="true"].pointer-events-none.sticky.bottom-0.z-10.mt-auto.w-full.shrink-0
+        > [aria-hidden="true"].from-surface.pointer-events-none.absolute.inset-x-0.-top-8.z-0.h-8.bg-gradient-to-t,
       __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         .thread-scroll-container
-        > [data-thread-scroll-footer="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="z-20"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="-top-8"][class~="z-0"][class~="bottom-0"][class~="mt-8"][class~="bg-surface"],
+        > [data-thread-scroll-footer="true"].pointer-events-none.absolute.inset-x-0.bottom-0.z-20
+        > [aria-hidden="true"].pointer-events-none.absolute.inset-x-0.-top-8.z-0.bottom-0.mt-8.bg-surface,
       __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         .thread-scroll-container
-        > [data-thread-scroll-footer="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="z-20"]
-        [class~="composer-disclaimer-above"][class~="relative"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="-top-8"][class~="z-0"][class~="bottom-0"][class~="mt-8"][class~="bg-surface"] {
+        > [data-thread-scroll-footer="true"].pointer-events-none.absolute.inset-x-0.bottom-0.z-20
+        .composer-disclaimer-above.relative
+        > [aria-hidden="true"].pointer-events-none.absolute.inset-x-0.-top-8.z-0.bottom-0.mt-8.bg-surface {
         background: transparent !important;
       }
       /*
@@ -659,17 +693,17 @@
       __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         .thread-scroll-container:has(> [data-thread-scroll-footer="true"])
         > [class~="[container-name:thread-content]"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="sticky"][class~="bottom-0"][class~="z-10"][class~="mt-auto"][class~="w-full"][class~="shrink-0"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="z-0"][class~="from-surface"]:is([class^="_background_"], [class*=" _background_"]):is([class^="_fade_"], [class*=" _fade_"]),
+        > [aria-hidden="true"].pointer-events-none.sticky.bottom-0.z-10.mt-auto.w-full.shrink-0
+        > [aria-hidden="true"].from-surface.pointer-events-none.absolute.inset-x-0.z-0:is([class^="_background_"], [class*=" _background_"]):is([class^="_fade_"], [class*=" _fade_"]),
       __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         .thread-scroll-container
-        > [data-thread-scroll-footer="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="z-20"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="z-0"][class~="bottom-0"][class~="bg-surface"]:is([class^="_background_"], [class*=" _background_"]):is([class^="_surface_"], [class*=" _surface_"]),
+        > [data-thread-scroll-footer="true"].pointer-events-none.absolute.inset-x-0.bottom-0.z-20
+        > [aria-hidden="true"].pointer-events-none.absolute.inset-x-0.z-0.bottom-0.bg-surface:is([class^="_background_"], [class*=" _background_"]):is([class^="_surface_"], [class*=" _surface_"]),
       __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         .thread-scroll-container
-        > [data-thread-scroll-footer="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="bottom-0"][class~="z-20"]
-        [class~="composer-disclaimer-above"][class~="relative"]
-        > [aria-hidden="true"][class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="z-0"][class~="bottom-0"][class~="bg-surface"]:is([class^="_background_"], [class*=" _background_"]):is([class^="_surface_"], [class*=" _surface_"]) {
+        > [data-thread-scroll-footer="true"].pointer-events-none.absolute.inset-x-0.bottom-0.z-20
+        .composer-disclaimer-above.relative
+        > [aria-hidden="true"].pointer-events-none.absolute.inset-x-0.z-0.bottom-0.bg-surface:is([class^="_background_"], [class*=" _background_"]):is([class^="_surface_"], [class*=" _surface_"]) {
         background: transparent !important;
       }
       /*
@@ -679,16 +713,16 @@
        */
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-codex-composer-root] [data-above-composer-portal]
         > [data-in-progress-fixed-content]
-        > [class~="absolute"][class~="inset-x-0"][class~="bottom-1"][class~="flex"][class~="min-h-7"][class~="items-center"][class~="justify-center"][class~="gap-2"][class~="pb-1"]
-        > [class~="pointer-events-none"][class~="absolute"][class~="inset-x-0"][class~="-bottom-1"][class~="h-7"][class~="bg-gradient-to-t"][class~="from-token-main-surface-primary"][class~="to-transparent"] {
+        > .absolute.inset-x-0.bottom-1.flex.min-h-7.items-center.justify-center.gap-2.pb-1
+        > .pointer-events-none.absolute.inset-x-0.-bottom-1.h-7.bg-gradient-to-t.from-token-main-surface-primary.to-transparent {
         background-image: none !important;
       }
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-response-annotation-conversation][data-response-annotation-target],
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > h4[class~="sr-only"][class~="select-none"]
-        + div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
+        > h4.sr-only.select-none
+        + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(
+        > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
           > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
         ),
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-user-message-bubble="true"] {
@@ -702,10 +736,10 @@
       }
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-response-annotation-conversation][data-response-annotation-target],
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > h4[class~="sr-only"][class~="select-none"]
-        + div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
+        > h4.sr-only.select-none
+        + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(
+        > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
           > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
         ) {
         padding: 12px var(--codex-wallpaper-conversation-inline-padding);
@@ -714,27 +748,29 @@
        * Markdown tables intentionally escape the normal thread column through
        * a centered wide-block scroller. Keep that native layout and scrollbar,
        * but let one assistant glass layer cover the reviewed wide-table span.
+       * Keep the two paths directly in :has(). Wrapping these chains in one
+       * :is() makes a class change above the thread invalidate every card.
+       * Check for a table first to skip both paths on ordinary messages
+       * during resize and scrolling. :where() preserves specificity.
        */
       __BFC_ADVANCED_BODY_SELECTOR__ main :is(
         [data-response-annotation-conversation][data-response-annotation-target],
         [data-content-search-unit-key]
-          > h4[class~="sr-only"][class~="select-none"]
-          + div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
+          > h4.sr-only.select-none
+          + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
         [data-content-search-unit-key]
-          > div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(
+          > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
             > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
           )
-      ):has(
-        :is(
-          :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
-            > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
-            > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
-            > table:is([class^="_table_"], [class*=" _table_"]),
-          [data-markdown-table="true"][data-wide-block]
-            > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
-            > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
-            > table:is([class^="_Table_"], [class*=" _Table_"])
-        )
+      ):where(:has(table)):has(
+        :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
+          > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
+          > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
+          > table:is([class^="_table_"], [class*=" _table_"]),
+        [data-markdown-table="true"][data-wide-block]
+          > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
+          > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
+          > table:is([class^="_Table_"], [class*=" _Table_"])
       ) {
         --codex-wallpaper-wide-table-glass-width: min(
           calc(
@@ -764,23 +800,21 @@
       __BFC_ADVANCED_BODY_SELECTOR__ main :is(
         [data-response-annotation-conversation][data-response-annotation-target],
         [data-content-search-unit-key]
-          > h4[class~="sr-only"][class~="select-none"]
-          + div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
+          > h4.sr-only.select-none
+          + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
         [data-content-search-unit-key]
-          > div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(
+          > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
             > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
           )
-      ):has(
-        :is(
-          :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
-            > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
-            > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
-            > table:is([class^="_table_"], [class*=" _table_"]),
-          [data-markdown-table="true"][data-wide-block]
-            > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
-            > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
-            > table:is([class^="_Table_"], [class*=" _Table_"])
-        )
+      ):where(:has(table)):has(
+        :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
+          > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
+          > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
+          > table:is([class^="_table_"], [class*=" _table_"]),
+        [data-markdown-table="true"][data-wide-block]
+          > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
+          > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
+          > table:is([class^="_Table_"], [class*=" _Table_"])
       )::before {
         content: "";
         position: absolute;
@@ -805,23 +839,21 @@
       __BFC_ADVANCED_BODY_SELECTOR__ main :is(
         [data-response-annotation-conversation][data-response-annotation-target],
         [data-content-search-unit-key]
-          > h4[class~="sr-only"][class~="select-none"]
-          + div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
+          > h4.sr-only.select-none
+          + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
         [data-content-search-unit-key]
-          > div[class~="group"][class~="flex"][class~="min-w-0"][class~="flex-col"]:not([data-response-annotation-target]):has(
+          > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
             > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
           )
-      ):has(
-        :is(
-          :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
-            > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
-            > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
-            > table:is([class^="_table_"], [class*=" _table_"]),
-          [data-markdown-table="true"][data-wide-block]
-            > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
-            > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
-            > table:is([class^="_Table_"], [class*=" _Table_"])
-        )
+      ):where(:has(table)):has(
+        :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
+          > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
+          > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
+          > table:is([class^="_table_"], [class*=" _table_"]),
+        [data-markdown-table="true"][data-wide-block]
+          > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
+          > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
+          > table:is([class^="_Table_"], [class*=" _Table_"])
       ):dir(rtl)::before {
         left: auto;
         right: calc(

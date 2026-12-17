@@ -102,7 +102,9 @@ internal static class InjectionStyleScriptModule
                 if (css === null) return false;
                 state.advancedSurfacesEnabled = false;
               }
+              state.stopModuleIndex?.();
               state.style.textContent = css;
+              ({{InjectionTemplateResources.SurfaceClassScript}})(state);
               return true;
             })()
             """;

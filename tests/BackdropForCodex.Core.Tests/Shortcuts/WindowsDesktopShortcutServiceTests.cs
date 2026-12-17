@@ -55,6 +55,40 @@ public sealed class WindowsDesktopShortcutServiceTests
     }
 
     [Fact]
+    public void LocalPreviewCreatesAndResetsOnlyItsOwnShortcut()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            return;
+        }
+
+        var folder = Directory.CreateTempSubdirectory("Backdrop-shortcut-");
+        try
+        {
+            var stable = DesktopShortcutPlan.ForCurrentProcess(
+                Path.Combine(folder.FullName, "Stable.exe"), folder.FullName);
+            var preview = DesktopShortcutPlan.ForCurrentProcess(
+                Path.Combine(folder.FullName, "Preview.exe"), folder.FullName, localPreview: true);
+            File.WriteAllBytes(stable.TargetPath, [0x4d, 0x5a]);
+            File.WriteAllBytes(preview.TargetPath, [0x4d, 0x5a]);
+            Assert.NotEqual(stable.ShortcutPath, preview.ShortcutPath);
+            Assert.Equal("Codex（动态背景预览）.lnk", Path.GetFileName(preview.ShortcutPath));
+            _ = WindowsDesktopShortcutService.CreateOrUpdate(stable);
+            var original = File.ReadAllBytes(stable.ShortcutPath);
+            _ = WindowsDesktopShortcutService.CreateOrUpdate(preview);
+            Assert.True(WindowsDesktopShortcutService.InspectOwnership(preview).IsOwnedByCurrentApp);
+            Assert.True(WindowsDesktopShortcutService.InspectOwnership(stable).IsOwnedByCurrentApp);
+            _ = WindowsDesktopShortcutService.DeleteIfOwned(preview);
+            Assert.False(File.Exists(preview.ShortcutPath));
+            Assert.Equal(original, File.ReadAllBytes(stable.ShortcutPath));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void DeleteIfOwned_PreservesShortcutThatTargetsAnotherExecutable()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))

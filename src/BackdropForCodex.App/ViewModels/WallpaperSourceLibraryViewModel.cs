@@ -103,7 +103,13 @@ public sealed class WallpaperSourceLibraryViewModel : ObservableObject, IDisposa
     public WallpaperSourceItemViewModel? SelectedItem
     {
         get => _selectedItem;
-        set => SetProperty(ref _selectedItem, value);
+        set
+        {
+            if (SetProperty(ref _selectedItem, value))
+            {
+                OnPropertyChanged(nameof(CanShuffle));
+            }
+        }
     }
 
     public string SearchText
@@ -152,6 +158,40 @@ public sealed class WallpaperSourceLibraryViewModel : ObservableObject, IDisposa
     public bool HasDiscoveryFailures => FailedSourceKinds.Count != 0;
 
     public bool IsRefreshing => _isRefreshing;
+
+    public bool CanShuffle => !IsRefreshing && VisibleItems.Any(item => item != SelectedItem && item.CanApply);
+
+    internal WallpaperSourceItemViewModel? PickRandom()
+    {
+        if (IsRefreshing)
+        {
+            return null;
+        }
+
+        // Sample in one pass without building a second list for large collections.
+        WallpaperSourceItemViewModel? candidate = null;
+        var count = 0;
+        foreach (var item in VisibleItems)
+        {
+            if (item == SelectedItem || !item.CanApply)
+            {
+                continue;
+            }
+
+            count++;
+            if (Random.Shared.Next(count) == 0)
+            {
+                candidate = item;
+            }
+        }
+
+        if (candidate is not null)
+        {
+            SelectedItem = candidate;
+        }
+
+        return candidate;
+    }
 
     /// <summary>
     /// Availability of the one durable reference resolved outside full library discovery.
@@ -527,7 +567,7 @@ public sealed class WallpaperSourceLibraryViewModel : ObservableObject, IDisposa
         resolvedReferenceItem?.Dispose();
         if (notifyRefreshing)
         {
-            NotifyPropertiesChanged(nameof(IsRefreshing));
+            NotifyPropertiesChanged(nameof(IsRefreshing), nameof(CanShuffle));
         }
 
         GC.SuppressFinalize(this);
@@ -700,7 +740,7 @@ public sealed class WallpaperSourceLibraryViewModel : ObservableObject, IDisposa
 
         if (changed)
         {
-            NotifyPropertiesChanged(nameof(IsRefreshing));
+            NotifyPropertiesChanged(nameof(IsRefreshing), nameof(CanShuffle));
         }
 
         if (availabilityChanged)
@@ -755,6 +795,7 @@ public sealed class WallpaperSourceLibraryViewModel : ObservableObject, IDisposa
                 }
             }
 
+            OnPropertyChanged(nameof(CanShuffle));
             OnPropertyChanged(nameof(DynamicCapability));
             OnPropertyChanged(nameof(ResolvedReferenceAvailability));
             if (integrationChanged)
@@ -794,19 +835,25 @@ public sealed class WallpaperSourceLibraryViewModel : ObservableObject, IDisposa
     private void RefreshVisibleItems()
     {
         var search = SearchText.Trim();
-        _visibleItems = new ReadOnlyCollection<WallpaperSourceItemViewModel>(
-            Items.Where(
-                    item =>
-                        MatchesSearch(item, search) &&
-                        MatchesContentFilter(item) &&
-                        MatchesOriginFilter(item))
-                .ToArray());
-        if (SelectedItem is not null && !VisibleItems.Contains(SelectedItem))
+        var matches = search.Length == 0 && ContentFilter == WallpaperSourceContentFilter.All &&
+            OriginFilter == WallpaperSourceOriginFilter.All
+            ? Items
+            : Array.AsReadOnly(Items.Where(item =>
+                MatchesContentFilter(item) && MatchesOriginFilter(item) && MatchesSearch(item, search)).ToArray());
+        if (SelectedItem is not null && !matches.Contains(SelectedItem))
         {
             SelectedItem = null;
         }
 
-        NotifyPropertiesChanged(nameof(VisibleItems));
+        // Avoid tearing down the virtualized grid when typing or toggling a filter
+        // leaves every visible item in place. Refreshed providers publish new objects.
+        if (ReferenceEquals(_visibleItems, matches) || _visibleItems.SequenceEqual(matches))
+        {
+            return;
+        }
+
+        _visibleItems = matches;
+        NotifyPropertiesChanged(nameof(VisibleItems), nameof(CanShuffle));
     }
 
     private static bool MatchesSearch(

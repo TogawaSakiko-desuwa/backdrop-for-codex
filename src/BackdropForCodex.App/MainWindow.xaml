@@ -39,11 +39,30 @@
 
     <ui:TitleBar Grid.Row="0"
                  Title="{localization:Loc App_Title, Fallback='Backdrop for Codex'}">
+      <ui:TitleBar.Resources>
+        <Style TargetType="{x:Type ui:TitleBarButton}"
+               BasedOn="{StaticResource {x:Type ui:TitleBarButton}}">
+          <Style.Triggers>
+            <Trigger Property="ButtonType" Value="Minimize">
+              <Setter Property="AutomationProperties.Name" Value="{localization:Loc Action_MinimizeWindow, Fallback=Minimize}" />
+            </Trigger>
+            <Trigger Property="ButtonType" Value="Maximize">
+              <Setter Property="AutomationProperties.Name" Value="{localization:Loc Action_MaximizeWindow, Fallback=Maximize}" />
+            </Trigger>
+            <Trigger Property="ButtonType" Value="Restore">
+              <Setter Property="AutomationProperties.Name" Value="{localization:Loc Action_RestoreWindow, Fallback=Restore}" />
+            </Trigger>
+            <Trigger Property="ButtonType" Value="Close">
+              <Setter Property="AutomationProperties.Name" Value="{localization:Loc Action_Close, Fallback=Close}" />
+            </Trigger>
+          </Style.Triggers>
+        </Style>
+      </ui:TitleBar.Resources>
       <ui:TitleBar.Icon>
         <ui:ImageIcon Source="{StaticResource AppIconImage}" />
       </ui:TitleBar.Icon>
       <ui:TitleBar.TrailingContent>
-        <ui:Button Width="38"
+        <ui:Button x:Name="SettingsButton" Width="38"
                    Height="34"
                    Margin="0,0,8,0"
                    Style="{DynamicResource WorkbenchIconButtonStyle}"
@@ -100,6 +119,7 @@
                 Background="{DynamicResource ControlFillColorSecondaryBrush}">
           <StackPanel Orientation="Horizontal">
             <ui:Button x:Name="PreviewModeButton"
+                       AutomationProperties.Name="{localization:Loc Section_Preview, Fallback=Preview}"
                        MinWidth="92"
                        MinHeight="32"
                        Padding="14,5"
@@ -119,6 +139,7 @@
               </Grid>
             </ui:Button>
             <ui:Button x:Name="AdjustModeButton"
+                       AutomationProperties.Name="{localization:Loc Action_Adjust, Fallback=Adjust}"
                        MinWidth="92"
                        MinHeight="32"
                        Margin="2,0,0,0"
@@ -176,6 +197,9 @@
                                   CanEditProfiles="{Binding CanEditDraft}"
                                   CanChooseMedia="{Binding CanEdit}"
                                   SelectedProfileChanged="Library_SelectedProfileChanged"
+                                  StudioRequested="Library_StudioRequested"
+                                  GalleryRequested="Library_GalleryRequested"
+                                  ProfileLibraryRequested="Library_ProfileLibraryRequested"
                                   WallpaperEngineLibraryRequested="Library_WallpaperEngineRequested"
                                   SelectedRecentMediaChanged="Library_SelectedRecentMediaChanged"
                                   ChooseLocalMediaRequested="Library_ChooseLocalMediaRequested"
@@ -225,7 +249,7 @@
         </Rectangle>
         <views:AspectRatioDecorator x:Name="PreviewAspectFrame"
                                     Margin="12"
-                                    Ratio="1.7777777777777777"
+                                    Ratio="{Binding ViewportRatio, ElementName=PreviewView}"
                                     ContentInset="1">
           <Grid>
             <!-- Depth against the ambient field. An empty surface so playback is not re-rendered through the effect. -->
@@ -256,9 +280,11 @@
                   Style="{DynamicResource WorkbenchCalibrationSurfaceStyle}">
             <views:WallpaperPreviewView x:Name="PreviewView"
                                         HorizontalAlignment="Stretch"
+                                        OpenFileRequested="ChooseMedia_Click"
                                         VerticalAlignment="Stretch"
                                         DataContext="{Binding Editor}"
                                         MediaReference="{Binding SelectedMediaReference}"
+                                        MediaRevision="{Binding MediaRevision}"
                                         Fit="{Binding Fit}"
                                         FocusX="{Binding FocusX}"
                                         FocusY="{Binding FocusY}"
@@ -270,6 +296,30 @@
           </Border>
           </Grid>
         </views:AspectRatioDecorator>
+        <views:PreviewToolbar x:Name="PreviewTools"
+                              DataContext="{Binding ElementName=PreviewView}"
+                              HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                              Visibility="{Binding HasMediaPreview, Converter={StaticResource BooleanToVisibilityConverter}}">
+          <views:PreviewToolbar.Style>
+            <Style TargetType="views:PreviewToolbar">
+              <Setter Property="Opacity" Value="0" />
+              <Style.Triggers>
+                <Trigger Property="IsDocked" Value="True">
+                  <Setter Property="Opacity" Value="1" />
+                </Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                  <Setter Property="Opacity" Value="1" />
+                </Trigger>
+                <DataTrigger Binding="{Binding IsMouseOver, ElementName=PreviewPane}" Value="True">
+                  <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsWorkbenchHighContrast, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                  <Setter Property="Opacity" Value="1" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </views:PreviewToolbar.Style>
+        </views:PreviewToolbar>
       </Grid>
 
       <Border x:Name="InspectorHost"
@@ -322,11 +372,15 @@
         <Grid x:Name="FooterStatusHost"
               Margin="0,0,16,0"
               VerticalAlignment="Center">
-          <StackPanel x:Name="PassiveWorkspaceStatus"
-                      Orientation="Horizontal"
-                      VerticalAlignment="Center">
-            <StackPanel.Style>
-              <Style TargetType="StackPanel">
+          <Grid x:Name="PassiveWorkspaceStatus" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" MinWidth="0" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.Style>
+              <Style TargetType="Grid">
                 <Setter Property="Visibility" Value="Visible" />
                 <Style.Triggers>
                   <DataTrigger Binding="{Binding IsStatusOpen}" Value="True">
@@ -334,29 +388,31 @@
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
-            </StackPanel.Style>
+            </Grid.Style>
             <ui:ProgressRing Width="22"
                              Height="22"
                              Margin="0,0,8,0"
                              IsIndeterminate="True"
                              Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" />
-            <TextBlock VerticalAlignment="Center"
+            <TextBlock Grid.Column="1"
+                       VerticalAlignment="Center"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                        Text="{Binding FooterStatusText}"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        TextTrimming="CharacterEllipsis" />
-            <ui:Button MinHeight="32"
+            <ui:Button Grid.Column="2" MinHeight="32"
                        Margin="10,0,0,0"
                        Appearance="Transparent"
                        Content="{localization:Loc Action_Cancel, Fallback=Cancel}"
                        Command="{Binding CancelCommand}"
                        Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" />
-            <ui:Button MinHeight="32"
+            <ui:Button Grid.Column="3" MinHeight="32"
                        Margin="10,0,0,0"
                        Appearance="Transparent"
                        Content="{localization:Loc Action_Retry, Fallback=Retry}"
                        Command="{Binding RetryShortcutCommand}"
                        Visibility="{Binding ShortcutNeedsRetry, Converter={StaticResource BooleanToVisibilityConverter}}" />
-          </StackPanel>
+          </Grid>
 
           <!-- Keep the status surface content-sized while allowing its message to shrink. -->
           <Border x:Name="ActiveStatusSurface"
@@ -412,7 +468,17 @@
                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                          Text="{Binding StatusMessage}"
                          TextTrimming="CharacterEllipsis"
-                         TextWrapping="NoWrap" />
+                         TextWrapping="NoWrap">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding StatusTone}" Value="{x:Static viewModels:UiStatusTone.Success}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
               <ui:Button Grid.Column="3"
                          Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
                          MinHeight="32"
@@ -457,8 +523,23 @@
                        Appearance="Transparent"
                        BorderThickness="0"
                        Margin="0,0,8,0"
+                       Visibility="{Binding HasPausableWallpaper, Converter={StaticResource BooleanToVisibilityConverter}}"
                        Content="{Binding PauseButtonText}"
                        Command="{Binding TogglePauseCommand}" />
+            <ui:Button x:Name="SaveActionButton"
+                       Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                       Appearance="Transparent"
+                       BorderThickness="0"
+                       Margin="0,0,8,0"
+                       ToolTip="{localization:Loc Action_SaveShortcut, Fallback='Save (Ctrl+S)'}"
+                       AutomationProperties.Name="{localization:Loc Action_Save, Fallback=Save}"
+                       AutomationProperties.AcceleratorKey="Ctrl+S"
+                       Command="{Binding SaveDraftCommand}">
+              <StackPanel Orientation="Horizontal">
+                <ui:SymbolIcon Symbol="Save24" FontSize="17" Margin="0,0,7,0" />
+                <TextBlock VerticalAlignment="Center" Text="{localization:Loc Action_Save, Fallback=Save}" />
+              </StackPanel>
+            </ui:Button>
             <ui:Button x:Name="RestoreActionButton"
                        Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
                        Appearance="Secondary"
@@ -477,6 +558,14 @@
         </StackPanel>
       </Grid>
     </Border>
+
+    <ContentControl x:Name="StudioHost" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="30"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    Focusable="False" Visibility="Collapsed" />
+
+    <ContentControl x:Name="GalleryHost" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="30"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    Focusable="False" Visibility="Collapsed" />
 
     <Grid x:Name="WallpaperEngineLibraryModalLayer"
           Grid.Row="0"

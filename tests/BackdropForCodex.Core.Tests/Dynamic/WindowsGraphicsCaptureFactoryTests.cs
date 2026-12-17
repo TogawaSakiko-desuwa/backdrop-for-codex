@@ -9,6 +9,8 @@ public sealed class WindowsGraphicsCaptureFactoryTests
     [Theory]
     [InlineData(15)]
     [InlineData(30)]
+    [InlineData(60)]
+    [InlineData(120)]
     public void CadenceGateAcceptsOnlyTheBoundedTimestampJitterWindow(double frameRate)
     {
         var targetInterval = TimeSpan.FromTicks(checked((long)Math.Ceiling(

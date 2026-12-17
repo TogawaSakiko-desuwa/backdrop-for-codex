@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Settings;
 
 namespace BackdropForCodex.Core.Runtime;
@@ -79,6 +80,18 @@ public sealed class ReviewedSemanticRegionResolver : ISemanticRegionResolver
 {
     private readonly IReadOnlyList<SemanticRegionRule> _rules;
 
+    // A shell match alone never chooses a page. Partial, conflicting or unknown page
+    // evidence selects the global binding without permanently disabling the next sample.
+    internal static SemanticRegion ResolvePage(PresentationEvidence evidence) =>
+        evidence is { GlobalStructure: true, ShellStructure: true, RegionProbeEnabled: true }
+            ? (evidence.HomeSurface, evidence.ConversationSurface) switch
+            {
+                (true, false) => SemanticRegion.Home,
+                (false, true) => SemanticRegion.Conversation,
+                _ => SemanticRegion.Global,
+            }
+            : SemanticRegion.Global;
+
     public ReviewedSemanticRegionResolver(IEnumerable<SemanticRegionRule> rules)
     {
         ArgumentNullException.ThrowIfNull(rules);
@@ -111,7 +124,7 @@ public sealed class ReviewedSemanticRegionResolver : ISemanticRegionResolver
 }
 
 /// <summary>
-/// The production policy for 1.3. Region-specific observation is deliberately not enabled yet.
+/// Default policy for sessions without the region preview.
 /// </summary>
 public sealed class GlobalSemanticRegionResolver : ISemanticRegionResolver
 {

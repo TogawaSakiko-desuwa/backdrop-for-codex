@@ -23,6 +23,14 @@ public interface ISafeMediaPreviewService
 
     ISafeMediaPreviewLease Acquire(string mediaPath);
 
+    ValueTask<ISafeMediaPreviewLease> AcquireAsync(
+        MediaReference reference,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(Acquire(reference));
+    }
+
     bool IsAvailable(MediaReference reference);
 
     bool IsAvailable(string mediaPath);
@@ -81,6 +89,11 @@ public sealed class SafeMediaPreviewService : ISafeMediaPreviewService
             .GetResult();
     }
 
+    async ValueTask<ISafeMediaPreviewLease> ISafeMediaPreviewService.AcquireAsync(
+        MediaReference reference,
+        CancellationToken cancellationToken) =>
+        await AcquireAsync(reference, cancellationToken).ConfigureAwait(false);
+
     public bool IsAvailable(string mediaPath)
     {
         try
@@ -107,11 +120,29 @@ public sealed class SafeMediaPreviewService : ISafeMediaPreviewService
         }
     }
 
-    private async Task<ISafeMediaPreviewLease> AcquireAsync(MediaReference reference)
+    internal async Task<MediaReference> InspectLocalAsync(string path, CancellationToken cancellationToken)
     {
-        var requestedReference = reference.Snapshot();
+        await using var lease = await AcquireAsync(new MediaReference
+        {
+            MediaId = Guid.CreateVersion7(),
+            SourceKind = MediaSourceKind.LocalFile,
+            SourceIdentifier = path,
+        }, cancellationToken).ConfigureAwait(false);
+        return lease.Reference;
+    }
+
+    private async ValueTask<(WallpaperSourceResolution Resolution, IDirectMediaLease Lease)>
+        ResolveAndAcquireAsync(MediaReference requestedReference, CancellationToken cancellationToken)
+    {
+        if (_sourceRegistry.TryGet(requestedReference.SourceKind, out var registered) &&
+            registered is LocalFileWallpaperSourceProvider local)
+        {
+            return await local.AcquireResolvedLeaseAsync(requestedReference, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         var resolution = await _sourceRegistry
-            .ResolveRequiredAsync(requestedReference)
+            .ResolveRequiredAsync(requestedReference, cancellationToken)
             .ConfigureAwait(false);
         var provider = resolution.Descriptor.DeliveryKind switch
         {
@@ -125,10 +156,21 @@ public sealed class SafeMediaPreviewService : ISafeMediaPreviewService
                 "The wallpaper source declared an unknown preview delivery path."),
         };
         var lease = await provider
-            .AcquireDirectMediaLeaseAsync(resolution.CanonicalReference)
+            .AcquireDirectMediaLeaseAsync(resolution.CanonicalReference, cancellationToken)
+            .ConfigureAwait(false);
+        return (resolution, lease);
+    }
+
+    private async Task<SafeMediaPreviewLease> AcquireAsync(
+        MediaReference reference,
+        CancellationToken cancellationToken = default)
+    {
+        var requestedReference = reference.Snapshot();
+        var (resolution, lease) = await ResolveAndAcquireAsync(requestedReference, cancellationToken)
             .ConfigureAwait(false);
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var acquiredResolution = new WallpaperSourceResolution(
                 lease.Reference,
                 resolution.Descriptor,
@@ -150,7 +192,7 @@ public sealed class SafeMediaPreviewService : ISafeMediaPreviewService
                     lease.ResolvedPath);
             }
 
-            return new SafeMediaPreviewLease(lease);
+            return new SafeMediaPreviewLease(lease, acquiredResolution.CanonicalReference);
         }
         catch
         {
@@ -201,11 +243,14 @@ public sealed class SafeMediaPreviewService : ISafeMediaPreviewService
         PlatformNotSupportedException or
         ArgumentException;
 
-    private sealed class SafeMediaPreviewLease(IDirectMediaLease lease) : ISafeMediaPreviewLease
+    private sealed class SafeMediaPreviewLease(IDirectMediaLease lease, MediaReference reference)
+        : ISafeMediaPreviewLease
     {
         private IDirectMediaLease? _lease = lease ?? throw new ArgumentNullException(nameof(lease));
 
         public MediaFileMetadata Metadata => GetLease().Metadata;
+
+        public MediaReference Reference { get; } = reference;
 
         public BitmapSource LoadBitmap(int decodePixelWidth)
         {
@@ -222,6 +267,9 @@ public sealed class SafeMediaPreviewService : ISafeMediaPreviewService
                 decodePixelWidth);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
+            // WPF's URI cache can outlive a write at the same path, even after the
+            // validated source generation has advanced. Only our generation cache is current.
+            bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.DecodePixelWidth = decodeSize.Width;
             bitmap.DecodePixelHeight = decodeSize.Height;

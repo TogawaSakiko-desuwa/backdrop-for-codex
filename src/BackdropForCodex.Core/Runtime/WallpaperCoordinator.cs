@@ -164,7 +164,7 @@ public interface IWallpaperRuntimeCapabilitySource
 /// Owns the complete enhanced-launch lifecycle. It never terminates Codex and never attaches to a
 /// Codex process that predates this coordinator instance.
 /// </summary>
-public sealed class WallpaperCoordinator :
+public sealed partial class WallpaperCoordinator :
     IWallpaperRuntime,
     IWallpaperRuntimeCapabilitySource,
     IDynamicWallpaperCapabilitySource
@@ -296,6 +296,7 @@ public sealed class WallpaperCoordinator :
     {
         DirectMediaActiveWallpaperLease => _injectionSession.IsActive,
         { DeliveryKind: ActiveWallpaperDeliveryKind.DynamicStream } => true,
+        null when Surface.Region is not null => _injectionSession.IsActive,
         _ => false,
     };
 
@@ -383,7 +384,7 @@ public sealed class WallpaperCoordinator :
             await ReleaseRetainedAttemptCleanupAsync().ConfigureAwait(false);
             _activeRevision = request.Revision;
 
-            if (request.Media is null)
+            if (request.IsOfficial)
             {
                 return await ApplyOfficialAsync(request, cancellationToken)
                     .ConfigureAwait(false);
@@ -399,6 +400,11 @@ public sealed class WallpaperCoordinator :
                     attempt.PreviousSurface,
                     attempt.PreviousActiveSnapshot,
                     riskError);
+            }
+
+            if (request.UsesRegionSwitching)
+            {
+                return await StartRegionSwitchingAsync(attempt).ConfigureAwait(false);
             }
 
             var preparationFailure = await PrepareMediaAttemptAsync(attempt)
@@ -434,6 +440,32 @@ public sealed class WallpaperCoordinator :
         }
     }
 
+    private async ValueTask<WallpaperSourceResolution> ResolveActivationSourceAsync(
+        ActivationAttemptContext attempt, MediaReference media, CancellationToken cancellationToken)
+    {
+        // For a local file, resolution *is* an inspection through a read lease. Keep
+        // that exact handle for playback. Projects still need independent resolution
+        // before their delivery path and lease provider can be selected.
+        if (!_sourceRegistry.TryGet(media.SourceKind, out var provider) ||
+            provider is not LocalFileWallpaperSourceProvider local)
+        {
+            return await _sourceRegistry.ResolveRequiredAsync(media, cancellationToken).ConfigureAwait(false);
+        }
+
+        var (resolution, lease) = await local.AcquireResolvedLeaseAsync(media, cancellationToken)
+            .ConfigureAwait(false);
+        try
+        {
+            attempt.AcceptPendingLease(lease);
+            return resolution;
+        }
+        catch
+        {
+            await lease.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
     private async Task<RuntimeActivationResult?> PrepareMediaAttemptAsync(
         ActivationAttemptContext attempt)
     {
@@ -452,14 +484,15 @@ public sealed class WallpaperCoordinator :
         WallpaperSourceResolution resolution;
         try
         {
-            resolution = await _sourceRegistry
-                .ResolveRequiredAsync(media, attempt.CallerCancellation)
+            resolution = await ResolveActivationSourceAsync(attempt, media, attempt.CallerCancellation)
                 .ConfigureAwait(false);
             switch (resolution.Descriptor.DeliveryKind)
             {
                 case WallpaperDeliveryKind.DirectMedia:
-                    directMediaProvider =
-                        _sourceRegistry.GetRequiredDirectMediaProvider(resolution);
+                    if (attempt.PendingLease is null)
+                    {
+                        directMediaProvider = _sourceRegistry.GetRequiredDirectMediaProvider(resolution);
+                    }
                     break;
                 case WallpaperDeliveryKind.WallpaperEngineWindow:
                     if (_dynamicActivationFactory is null)
@@ -495,6 +528,11 @@ public sealed class WallpaperCoordinator :
 
         var (_, security) = LocateVerifiedPackage();
         attempt.SetIdentity(security.Identity!);
+        if (attempt.PendingLease is not null)
+        {
+            return null;
+        }
+
         try
         {
             if (projectProvider is not null)
@@ -562,13 +600,15 @@ public sealed class WallpaperCoordinator :
         Exception exception)
     {
         var error = RuntimeError("media-lease-unavailable", exception);
-        var fallbackSurface =
-            attempt.PreviousSurface.Kind == WallpaperRuntimeSurfaceKind.MediaActive
-                ? attempt.PreviousSurface
-                : WallpaperRuntimeSurface.Disconnected(error);
+        var stillActive = attempt.PreviousSurface.Kind == WallpaperRuntimeSurfaceKind.MediaActive ||
+            attempt.PreviousSurface.Region is not null;
+        var fallbackSurface = stillActive
+            ? attempt.PreviousSurface
+            : WallpaperRuntimeSurface.Disconnected(error);
+        _injectionMonitor.ResumeActiveObservation();
         Volatile.Write(ref _surface, fallbackSurface);
         Publish(
-            fallbackSurface.Kind == WallpaperRuntimeSurfaceKind.MediaActive
+            stillActive
                 ? (_paused
                     ? WallpaperRuntimePhase.Paused
                     : WallpaperRuntimePhase.Active)
@@ -723,6 +763,7 @@ public sealed class WallpaperCoordinator :
             request.GlobalProfile);
         _injectionMonitor.BeginCapabilityObservation(injectionOptions.Generation);
         attempt.MarkRuntimeMutationStarted();
+        StopRegionSwitching();
         await _injectionSession
             .ApplyAsync(endpoint, injectionOptions, attempt.CallerCancellation)
             .ConfigureAwait(false);
@@ -818,6 +859,15 @@ public sealed class WallpaperCoordinator :
             identity,
             CodexSecurityStage.TargetValidation,
             "The package, process, endpoint and unique Codex target passed security validation."));
+        // The stream owns a new page generation. The previous direct heartbeat would
+        // otherwise keep probing the page and trying to reinstall its obsolete upload.
+        // Keep it alive through dynamic preparation so a pre-publication failure is safe.
+        if (_injectionSession.IsActive || _regionRun is not null)
+        {
+            StopRegionSwitching();
+            await _injectionSession.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
         var ownership = await TransferPlaybackOwnershipAsync(attempt, prepared)
             .ConfigureAwait(false);
         ObserveActiveDynamicCompatibility(prepared, activation, generation);
@@ -960,11 +1010,12 @@ public sealed class WallpaperCoordinator :
         var canceledActive = cleanup.RuntimeCleanupCompleted
             ? null
             : attempt.PreviousActiveSnapshot;
+        _injectionMonitor.ResumeActiveObservation();
         Volatile.Write(ref _activeSnapshot, canceledActive);
         Volatile.Write(ref _surface, canceledSurface);
         Publish(
             cleanup.RuntimeCleanupCompleted ||
-            canceledSurface.Kind != WallpaperRuntimeSurfaceKind.MediaActive
+            canceledSurface.Kind != WallpaperRuntimeSurfaceKind.MediaActive && canceledSurface.Region is null
                 ? WallpaperRuntimePhase.Idle
                 : (_paused
                     ? WallpaperRuntimePhase.Paused
@@ -1025,6 +1076,7 @@ public sealed class WallpaperCoordinator :
             var currentSnapshot = ActiveSnapshot;
             var currentSurface = Surface;
             if (currentSnapshot is null ||
+                (!request.IsOfficial && !request.SettingsSnapshot.AcceptedCdpRisk) ||
                 !SettingsV3Comparer.RuntimeEquivalent(
                     currentSnapshot,
                     request.SettingsSnapshot))
@@ -1032,11 +1084,17 @@ public sealed class WallpaperCoordinator :
                 return null;
             }
 
+            if (request.UsesRegionSwitching)
+            {
+                return TryPromoteRegionSnapshot(request, currentSurface);
+            }
+
             var promotedSnapshot = request.SettingsSnapshot.CreateSnapshot();
             RuntimeActivationResult result;
             if (request.IsOfficial)
             {
-                if (currentSurface.Kind != WallpaperRuntimeSurfaceKind.Official)
+                if (currentSurface.Kind != WallpaperRuntimeSurfaceKind.Official ||
+                    request.LaunchMode == RuntimeLaunchMode.EnhancedShortcut)
                 {
                     return null;
                 }
@@ -1059,6 +1117,14 @@ public sealed class WallpaperCoordinator :
                     currentSurface.PlaybackOwnership is not { } ownership ||
                     _activePlaybackOwnership != ownership ||
                     !IsActive)
+                {
+                    return null;
+                }
+
+                // Apply lets the user retry after a load spike. A shortcut or a
+                // paused stream must keep its existing playback state.
+                if (request.LaunchMode == RuntimeLaunchMode.ManualApply && !_paused &&
+                    _playbackPool.ActiveLease is IDynamicWallpaperQualityStatus { IsBelowRequestedQuality: true })
                 {
                     return null;
                 }
@@ -1215,7 +1281,7 @@ public sealed class WallpaperCoordinator :
     {
         ThrowIfDisposed();
         ArgumentOutOfRangeException.ThrowIfNegative(revision);
-        await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await EnterStopAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ThrowIfDisposed();
@@ -1295,7 +1361,7 @@ public sealed class WallpaperCoordinator :
             }
         }
 
-        await _operationGate.WaitAsync().ConfigureAwait(false);
+        await EnterStopAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             Publish(WallpaperRuntimePhase.Stopping, "Removing owned wallpaper content.");
@@ -1566,6 +1632,7 @@ public sealed class WallpaperCoordinator :
     private async Task StopInjectedContentAndMediaAsync(CancellationToken cancellationToken)
     {
         var failures = new List<Exception>();
+        StopRegionSwitching();
         StopObservingActiveDynamicCompatibility();
         _injectionMonitor.ClearActive();
         _endpoint = null;
@@ -1618,6 +1685,11 @@ public sealed class WallpaperCoordinator :
         var gateAcquired = false;
         try
         {
+            if (_regionRun is { } run && run.Generation == generation)
+            {
+                run.Interrupt(targetLost: true);
+            }
+
             await _operationGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             gateAcquired = true;
             if (Volatile.Read(ref _disposed) != 0 ||

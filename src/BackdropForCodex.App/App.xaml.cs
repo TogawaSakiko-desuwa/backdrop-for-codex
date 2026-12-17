@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using System.Threading;
 using System.Windows;
 using BackdropForCodex.App.Services.Diagnostics;
@@ -35,7 +34,7 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
         try
         {
-            var identity = SingleInstanceIdentity.ForCurrentUserSession();
+            var identity = SingleInstanceIdentity.ForCurrentUserSession(AppStoragePaths.IsLocalPreview);
             _instanceMutex = new Mutex(initiallyOwned: true, identity.MutexName, out var createdNew);
             if (!createdNew)
             {
@@ -51,7 +50,7 @@ public partial class App : System.Windows.Application
                     ShowMessageSafely(
                         _text.GetStringOrFallback(
                             "Error_InstanceAlreadyRunning_Message",
-                            "Backdrop for Codex is already running, but its notification-area instance could not be reached. Open it from the notification area and retry."),
+                            "Exit Backdrop from the notification area and try again."),
                         MessageBoxImage.Warning);
                 }
 
@@ -63,16 +62,11 @@ public partial class App : System.Windows.Application
                 identity.PipeName,
                 ReceiveSingleInstanceCommand);
 
-            // This storage identity predates the display-name change and remains stable so
-            // existing local settings continue to load after upgrading.
-            var settingsPath = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CodexWallpaper",
-                "settings.json");
+            var paths = AppStoragePaths.ForCurrentUser();
             _errorMapper = new UserFacingErrorMapper(_text);
-            _preferencesStore = AppPreferencesStore.CreateForCurrentUser();
+            _preferencesStore = new AppPreferencesStore(paths.Preferences);
             _wallpaperService = WallpaperApplicationService.CreateDefault(
-                settingsPath,
+                paths.Settings,
                 AppWallpaperSources.Registry);
             var viewModel = new MainWindowViewModel(
                 _wallpaperService,
@@ -85,21 +79,28 @@ public partial class App : System.Windows.Application
             _mainWindow = new MainWindow(
                 viewModel,
                 _text,
-                new DiagnosticReportService());
+                new DiagnosticReportService())
+            {
+                StableImportPath = paths.StableImport,
+            };
             _trayController = new TrayController(
                 _mainWindow,
-                viewModel.DisableAsync,
+                viewModel,
                 () => _mainWindow.RequestShutdownAsync(ShutdownSafelyAsync),
                 _text);
 
-            if (HasLaunchArgument(e.Args))
+            MainWindow = _mainWindow;
+            var launch = HasLaunchArgument(e.Args);
+            if (!launch)
             {
-                _mainWindow.ContentRendered += AutoLaunchAfterRender;
+                _mainWindow.Show();
             }
 
-            MainWindow = _mainWindow;
-            _mainWindow.Show();
             _trayController.Register();
+            if (launch)
+            {
+                StartAutoLaunchCommand(_mainWindow);
+            }
         }
         catch (Exception exception)
         {
@@ -110,15 +111,6 @@ public partial class App : System.Windows.Application
 
     private static bool HasLaunchArgument(IEnumerable<string> arguments) =>
         arguments.Contains("--launch", StringComparer.OrdinalIgnoreCase);
-
-    private void AutoLaunchAfterRender(object? sender, EventArgs eventArgs)
-    {
-        if (sender is MainWindow window)
-        {
-            window.ContentRendered -= AutoLaunchAfterRender;
-            StartAutoLaunchCommand(window);
-        }
-    }
 
     private void ReceiveSingleInstanceCommand(SingleInstanceCommand command)
     {
@@ -139,11 +131,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _trayController?.ShowWindow();
         if (command == SingleInstanceCommand.Launch)
         {
             StartAutoLaunchCommand(_mainWindow);
+            return;
         }
+
+        _trayController?.ShowWindow();
     }
 
     private void StartAutoLaunchCommand(MainWindow window)

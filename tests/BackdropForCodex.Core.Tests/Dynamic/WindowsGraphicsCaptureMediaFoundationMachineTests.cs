@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using BackdropForCodex.Core.Dynamic;
 using BackdropForCodex.Core.Media;
+using BackdropForCodex.Core.Settings;
 using BackdropForCodex.Core.Tests.Infrastructure;
 using Xunit;
 using Xunit.Abstractions;
@@ -10,11 +11,14 @@ using Windows.Graphics.Capture;
 
 namespace BackdropForCodex.Core.Tests.Dynamic;
 
-public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
+public sealed partial class WindowsGraphicsCaptureMediaFoundationMachineTests
 {
     private const long MaximumManagedBytesForSixtyFrames = 64L * 1024 * 1024;
     private const long MaximumSoakPrivateBytesGrowth = 256L * 1024 * 1024;
     private const long MaximumSoakManagedBytesGrowth = 64L * 1024 * 1024;
+    // Ignore initial GPU, COM and thread pool setup. Even one new handle per published
+    // fragment would exceed this budget in both the 650-fragment replay and the long soak.
+    private const int MaximumHandleGrowthAfterWarmup = 192;
 
     private readonly ITestOutputHelper _output;
 
@@ -143,35 +147,25 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
             descriptor,
             timeout.Token);
         var sink = new DiscardingSegmentSink(descriptor);
-        var initialFramesPerFragment =
-            MediaFoundationFragmentCadence.GetInitialFrameCount(descriptor.FrameRate);
-        var steadyStateFramesPerFragment =
-            MediaFoundationFragmentCadence.GetSteadyStateFrameCount(
-                descriptor.FrameRate,
-                isPrimary: true);
         var fragmentStartDurations = new List<TimeSpan>();
-        var encodedFrames = 0;
+        var followsPublication = false;
 
         await foreach (var frame in capture.ReadFramesAsync(timeout.Token))
         {
             await using (frame)
             {
+                var before = sink.MediaBatches;
                 var encodeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 await encoder.EncodeAsync(frame, sink, timeout.Token);
-                // The first fragment builds its writer inline; every later fragment must adopt
-                // the writer prepared while the previous fragment was written.
-                if (encodedFrames > 0 &&
-                    MediaFoundationFragmentCadence.IsFragmentBoundary(
-                        encodedFrames,
-                        initialFramesPerFragment,
-                        steadyStateFramesPerFragment))
+                if (followsPublication)
                 {
                     fragmentStartDurations.Add(
                         System.Diagnostics.Stopwatch.GetElapsedTime(encodeStarted));
                 }
+
+                followsPublication = before != sink.MediaBatches;
             }
 
-            encodedFrames++;
             if (fragmentStartDurations.Count >= measuredFragmentStarts)
             {
                 break;
@@ -295,13 +289,123 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
 
     [RealDynamicWallpaperFact]
     [Trait("Category", "RealDynamicWallpaper")]
-    public async Task CompatibilityTierProducesAFragmentDecodedByRealEdgeMse()
+    public Task LiveGroupsDecodeThroughACapturePauseAndATerminalPartialInRealEdgeMse() =>
+        DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode.FixedGop);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task RequestedKeyFramesDecodeThroughACapturePauseInRealEdgeMse() =>
+        DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode.RequestKeyFrames);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task SystemEncoderDecodesThroughACapturePauseInRealEdgeMse() =>
+        DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode.SystemEncoder);
+
+    private static MediaFoundationFragmentedMp4EncoderFactory CreateFactoryInMode(
+        MediaFoundationEncodingMode mode)
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        if (mode != MediaFoundationEncodingMode.FixedGop)
+        {
+            _ = factory.RejectMode(MediaFoundationEncodingMode.FixedGop);
+        }
+
+        if (mode == MediaFoundationEncodingMode.SystemEncoder)
+        {
+            _ = factory.RejectMode(MediaFoundationEncodingMode.RequestKeyFrames);
+        }
+
+        Assert.Equal(mode, factory.Mode);
+        return factory;
+    }
+
+    private async Task DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode mode)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(75));
+        var profile = DynamicWallpaperRenderProfiles.Fallback;
+        var descriptor = new EncodedWallpaperStreamDescriptor(
+            generation: 71,
+            "video/mp4; codecs=\"avc1.640028\"",
+            profile.Width,
+            profile.Height,
+            profile.FrameRate);
+        var captureFactory = new WindowsGraphicsCaptureFactory();
+        var encoderFactory = CreateFactoryInMode(mode);
+        using var window = new SyntheticCaptureWindow(descriptor.Width, descriptor.Height);
+        await using var encoder = await encoderFactory.StartAsync(descriptor, timeout.Token);
+        await using var stream = new EncodedWallpaperStreamBuffer(descriptor);
+        var received = ReadAllSegmentsAsync(stream, timeout.Token);
+
+        // 15 + 30 + 30 frames are ready. The next 8 belong to the old device and must
+        // never leak across the pause. The second capture contributes 81 frames including
+        // a six-frame tail that may only be available on finalize.
+        _ = await EncodeFramesFromFreshSessionAsync(
+            captureFactory, window.Handle, descriptor, encoder, stream, 83, timeout.Token);
+        var pause = Assert.IsAssignableFrom<ICapturePauseBoundaryFragmentedMp4WallpaperEncoder>(
+            encoder);
+        await pause.DiscardPendingFragmentForCapturePauseAsync(timeout.Token);
+        _ = await EncodeFramesFromFreshSessionAsync(
+            captureFactory, window.Handle, descriptor, encoder, stream, 81, timeout.Token);
+        await encoder.CompleteAsync(stream, timeout.Token);
+        var segments = await received;
+        Assert.Equal(mode, encoderFactory.Mode);
+        Assert.Equal(
+            Enumerable.Range(0, segments.Count).Select(static index => (long)index),
+            segments.Select(static item => item.Sequence));
+        var initialization = Assert.Single(
+            segments, segment => segment.Kind == EncodedWallpaperSegmentKind.Initialization);
+        var media = segments.Where(segment => segment.Kind == EncodedWallpaperSegmentKind.Media)
+            .ToArray();
+        Assert.True(media.Count(segment => segment.IsKeyFrame) >= 6);
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await page.SetContentAsync(
+                "<!doctype html><html><body><video id=wallpaper muted playsinline></video></body></html>");
+            var receipt = await page.EvaluateExpressionAsync<DecodeReceipt>(
+                CreateDecodeExpression(descriptor, initialization, media, playThroughSeconds: 10.2));
+            Assert.True(receipt.Decoded, receipt.Error);
+            Assert.Equal(1, receipt.BufferedRanges);
+            Assert.InRange(receipt.BufferedSeconds, 10.36, 10.44);
+            Assert.True(receipt.MediaTime >= 10.2);
+            _output.WriteLine(
+                "fallback=live-resume mode={0} media={1} bufferedSeconds={2:F3} decodedThrough={3:F3}",
+                mode,
+                media.Length,
+                receipt.BufferedSeconds,
+                receipt.MediaTime);
+        }, protocolTimeoutMs: 25_000); // Observe playback through 10.2 s in one browser call.
+    }
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task CompatibilityTierProducesAFragmentDecodedByRealEdgeMse() =>
+        AssertSingleFragmentDecodedAsync(DynamicWallpaperRenderProfiles.Compatibility);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task QuadHd60ProducesAFragmentDecodedByRealEdgeMse() =>
+        AssertSingleFragmentDecodedAsync(
+            DynamicWallpaperRenderProfiles.ForPolicy(PerformancePolicy.PreferQuality)[0]);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task QuadHd30ProducesAFragmentDecodedByRealEdgeMse() =>
+        AssertSingleFragmentDecodedAsync(
+            DynamicWallpaperRenderProfiles.ForPolicy(PerformancePolicy.PreferQuality)[1]);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task FullHd60ProducesAFragmentDecodedByRealEdgeMse() =>
+        AssertSingleFragmentDecodedAsync(
+            DynamicWallpaperRenderProfiles.ForPolicy(PerformancePolicy.Balanced)[0]);
+
+    private static async Task AssertSingleFragmentDecodedAsync(DynamicWallpaperRenderProfile profile)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        var profile = DynamicWallpaperRenderProfiles.Compatibility;
         var descriptor = new EncodedWallpaperStreamDescriptor(
             generation: 60,
-            "video/mp4; codecs=\"avc1.640028\"",
+            H264StreamFormat.For(profile.Width, profile.Height, profile.FrameRate).MimeType,
             profile.Width,
             profile.Height,
             profile.FrameRate);
@@ -322,8 +426,9 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
             descriptor,
             encoder,
             stream,
-            frameCount: 5,
-            timeout.Token);
+            frameCount: checked((int)profile.FrameRate),
+            timeout.Token,
+            profile.CaptureFrameRate);
         await encoder.CompleteAsync(stream, timeout.Token);
         var segments = await receivedSegments;
         var initialization = Assert.Single(
@@ -614,9 +719,18 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
 
     [RealDynamicWallpaperFact]
     [Trait("Category", "RealDynamicWallpaper")]
-    public async Task RepeatedFragmentFinalizeDoesNotReleaseADeadManagedComShadow()
+    public Task RepeatedFragmentPublicationKeepsHandlesBoundedAndTheManagedComShadowAlive() =>
+        ExerciseHandleChurnAsync(650, MediaFoundationEncodingMode.FixedGop);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task RequestedKeyFramesAlsoBoundHandleGrowth() =>
+        ExerciseHandleChurnAsync(125, MediaFoundationEncodingMode.RequestKeyFrames);
+
+    private async Task ExerciseHandleChurnAsync(
+        int fragmentCount,
+        MediaFoundationEncodingMode mode)
     {
-        const int fragmentCount = 650;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         var descriptor = new EncodedWallpaperStreamDescriptor(
             generation: 62,
@@ -625,7 +739,7 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
             DynamicWallpaperRenderProfiles.Fallback.Height,
             DynamicWallpaperRenderProfiles.Fallback.FrameRate);
         var captureFactory = new WindowsGraphicsCaptureFactory();
-        var encoderFactory = new MediaFoundationFragmentedMp4EncoderFactory();
+        var encoderFactory = CreateFactoryInMode(mode);
         var captureCapability = await captureFactory.ProbeAsync(timeout.Token);
         var encoderCapability = await encoderFactory.ProbeAsync(timeout.Token);
         Assert.True(
@@ -659,7 +773,9 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
         var baselineManagedBytes = GC.GetTotalMemory(forceFullCollection: false);
         var peakPrivateBytes = baselinePrivateBytes;
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var finalizedFragments = 0;
+        var submittedGroups = 0;
+        int? warmHandles = null;
+        var peakHandles = 0;
 
         await foreach (var frame in capture.ReadFramesAsync(timeout.Token))
         {
@@ -694,12 +810,14 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
                         initialFramesPerFragment,
                         steadyStateFramesPerFragment))
                     {
-                        finalizedFragments++;
-                        if (finalizedFragments % 25 == 0)
+                        submittedGroups++;
+                        if (submittedGroups % 25 == 0)
                         {
                             GC.Collect();
                             GC.WaitForPendingFinalizers();
                             process.Refresh();
+                            warmHandles ??= process.HandleCount;
+                            peakHandles = Math.Max(peakHandles, process.HandleCount);
                             peakPrivateBytes = Math.Max(
                                 peakPrivateBytes,
                                 process.PrivateMemorySize64);
@@ -722,13 +840,18 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
         var managedBytesGrowth =
             GC.GetTotalMemory(forceFullCollection: false) - baselineManagedBytes;
         _output.WriteLine(
-            "fallback=fragment-finalize-churn finalizedFragments={0} elapsed={1} " +
-            "peakPrivateGrowth={2} managedGrowth={3}",
-            finalizedFragments,
+            "fallback=fragment-replay publishedGroups={0} elapsed={1} " +
+            "peakPrivateGrowth={2} managedGrowth={3} mode={4}",
+            sink.MediaBatches,
             stopwatch.Elapsed,
             privateBytesGrowth,
-            managedBytesGrowth);
-        Assert.Equal(fragmentCount, finalizedFragments);
+            managedBytesGrowth,
+            mode);
+        Assert.Equal(mode, encoderFactory.Mode);
+        Assert.Equal(fragmentCount, submittedGroups);
+        Assert.Equal(fragmentCount, sink.MediaBatches);
+        Assert.Equal(1, sink.Initializations);
+        AssertBoundedHandles(warmHandles, peakHandles, process.HandleCount);
         Assert.True(
             privateBytesGrowth <= MaximumSoakPrivateBytesGrowth,
             $"Private memory grew by {privateBytesGrowth:N0} bytes during fragment churn.");
@@ -802,37 +925,34 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
         var peakPrivateBytes = baselinePrivateBytes;
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
         var encodedFrames = 0;
-        var initialFramesPerFragment =
-            MediaFoundationFragmentCadence.GetInitialFrameCount(descriptor.FrameRate);
-        var steadyStateFramesPerFragment =
-            MediaFoundationFragmentCadence.GetSteadyStateFrameCount(
-                descriptor.FrameRate,
-                isPrimary: false);
-        var fragmentFinalizeDurations = new List<TimeSpan>();
+        var publicationDurations = new List<TimeSpan>();
+        int? warmHandles = null;
+        var peakHandles = 0;
 
         await foreach (var frame in capture.ReadFramesAsync(timeout.Token))
         {
+            var before = sink.MediaBatches;
             await using (frame)
             {
                 var encodeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 await encoder.EncodeAsync(frame, sink, timeout.Token);
-                if (MediaFoundationFragmentCadence.IsFragmentBoundary(
-                    encodedFrames + 1,
-                    initialFramesPerFragment,
-                    steadyStateFramesPerFragment))
+                if (sink.MediaBatches != before)
                 {
-                    fragmentFinalizeDurations.Add(
+                    publicationDurations.Add(
                         System.Diagnostics.Stopwatch.GetElapsedTime(encodeStarted));
                 }
             }
 
             encodedFrames++;
-            if (MediaFoundationFragmentCadence.IsFragmentBoundary(
-                encodedFrames,
-                initialFramesPerFragment,
-                steadyStateFramesPerFragment))
+            if (sink.MediaBatches != before)
             {
                 process.Refresh();
+                if (publicationDurations.Count >= 25)
+                {
+                    warmHandles ??= process.HandleCount;
+                    peakHandles = Math.Max(peakHandles, process.HandleCount);
+                }
+
                 peakPrivateBytes = Math.Max(
                     peakPrivateBytes,
                     process.PrivateMemorySize64);
@@ -855,30 +975,48 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
         var privateBytesGrowth = peakPrivateBytes - baselinePrivateBytes;
         var managedBytesGrowth = finalManagedBytes - baselineManagedBytes;
         var effectiveFramesPerSecond = encodedFrames / stopwatch.Elapsed.TotalSeconds;
-        var orderedFinalizeDurations = fragmentFinalizeDurations.Order().ToArray();
-        var finalizeP95 = orderedFinalizeDurations[
-            checked((int)Math.Floor((orderedFinalizeDurations.Length - 1) * 0.95))];
-        var finalizeMaximum = orderedFinalizeDurations[^1];
+        Assert.NotEmpty(publicationDurations);
+        var ordered = publicationDurations.Order().ToArray();
+        var publishP95 = ordered[checked((int)Math.Floor((ordered.Length - 1) * 0.95))];
         _output.WriteLine(
             "fallback={0}-soak frames={1} elapsed={2} fps={3:F3} " +
-            "finalizeP95Ms={4:F3} finalizeMaxMs={5:F3} " +
-            "peakPrivateGrowth={6} managedGrowth={7}",
+            "publishP95Ms={4:F3} publishMaxMs={5:F3} " +
+            "peakPrivateGrowth={6} managedGrowth={7} groups={8}",
             label,
             encodedFrames,
             stopwatch.Elapsed,
             effectiveFramesPerSecond,
-            finalizeP95.TotalMilliseconds,
-            finalizeMaximum.TotalMilliseconds,
+            publishP95.TotalMilliseconds,
+            ordered[^1].TotalMilliseconds,
             privateBytesGrowth,
-            managedBytesGrowth);
+            managedBytesGrowth,
+            sink.MediaBatches);
 
         Assert.True(stopwatch.Elapsed >= soakDuration);
+        Assert.Equal(1, sink.Initializations);
+        Assert.InRange(sink.MediaBatches, encodedFrames / 30, (encodedFrames / 30) + 2);
+        AssertBoundedHandles(warmHandles, peakHandles, process.HandleCount);
         Assert.True(
             privateBytesGrowth <= MaximumSoakPrivateBytesGrowth,
             $"Private memory grew by {privateBytesGrowth:N0} bytes.");
         Assert.True(
             managedBytesGrowth <= MaximumSoakManagedBytesGrowth,
             $"Managed memory grew by {managedBytesGrowth:N0} bytes.");
+    }
+
+    private void AssertBoundedHandles(int? warmHandles, int peakHandles, int finalHandles)
+    {
+        Assert.NotNull(warmHandles);
+        var growth = Math.Max(finalHandles, peakHandles) - warmHandles.Value;
+        _output.WriteLine(
+            "handles warm={0} peak={1} final={2} growth={3}",
+            warmHandles.Value,
+            peakHandles,
+            finalHandles,
+            growth);
+        Assert.True(
+            growth <= MaximumHandleGrowthAfterWarmup,
+            $"Process handle count grew by {growth} after encoder warmup.");
     }
 
     private static async Task<long> EncodeFramesFromFreshSessionAsync(
@@ -888,7 +1026,8 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
         IFragmentedMp4WallpaperEncoder encoder,
         IEncodedWallpaperSegmentSink stream,
         int frameCount,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        double? captureRate = null)
     {
         await using var capture = await captureFactory.StartAsync(
             new WallpaperWindowCaptureRequest(
@@ -896,7 +1035,7 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
                 CreateCaptureTarget(windowHandle),
                 descriptor.Width,
                 descriptor.Height,
-                descriptor.FrameRate),
+                captureRate ?? descriptor.FrameRate),
             cancellationToken);
         long firstSequence = -1;
         var encodedFrames = 0;
@@ -957,7 +1096,8 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
     private static string CreateDecodeExpression(
         EncodedWallpaperStreamDescriptor descriptor,
         EncodedWallpaperSegment initialization,
-        IReadOnlyList<EncodedWallpaperSegment> media) =>
+        IReadOnlyList<EncodedWallpaperSegment> media,
+        double playThroughSeconds = 0) =>
         $$"""
         (async () => {
           const mimeType = {{JsonSerializer.Serialize(descriptor.MimeType)}};
@@ -999,13 +1139,20 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
               await append(buffer, segment);
             }
             source.endOfStream();
-            await video.play();
-            await Promise.race([
-              new Promise(resolve => video.requestVideoFrameCallback(() => resolve())),
+            const target = {{JsonSerializer.Serialize(playThroughSeconds)}};
+            const mediaTime = await Promise.race([
+              video.play().then(() => new Promise(resolve => {
+                const frame = (_, info) => {
+                  if (info.mediaTime >= target) resolve(info.mediaTime);
+                  else video.requestVideoFrameCallback(frame);
+                };
+                video.requestVideoFrameCallback(frame);
+              })),
               new Promise((_, reject) => setTimeout(
-                () => reject(new Error("decode-timeout")), 8000))
+                () => reject(new Error("decode-timeout")), 8000 + target * 1000))
             ]);
             return { typeSupported: true, decoded: true, readyState: video.readyState,
+              bufferedRanges: video.buffered.length, bufferedSeconds: video.buffered.end(0), mediaTime,
               videoWidth: video.videoWidth, videoHeight: video.videoHeight, error: "" };
           } catch (error) {
             return { typeSupported: true, decoded: false, readyState: video.readyState,
@@ -1026,13 +1173,20 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
         int ReadyState,
         int VideoWidth,
         int VideoHeight,
-        string Error);
+        string Error,
+        int BufferedRanges,
+        double BufferedSeconds,
+        double MediaTime);
 
     private sealed class DiscardingSegmentSink(
         EncodedWallpaperStreamDescriptor descriptor)
         : IEncodedWallpaperSegmentSink
     {
         public EncodedWallpaperStreamDescriptor Descriptor { get; } = descriptor;
+
+        internal int Initializations { get; private set; }
+
+        internal int MediaBatches { get; private set; }
 
         public EncodedWallpaperWriteResult TryWrite(EncodedWallpaperSegment segment)
         {
@@ -1052,9 +1206,21 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
                     nameof(segments));
             }
 
+            var mediaStarted = false;
             foreach (var segment in segments)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (segment.Kind == EncodedWallpaperSegmentKind.Initialization)
+                {
+                    Initializations++;
+                }
+                else if (!mediaStarted)
+                {
+                    Assert.True(segment.IsKeyFrame);
+                    MediaBatches++;
+                    mediaStarted = true;
+                }
+
                 _ = TryWrite(segment);
             }
 
@@ -1167,13 +1333,17 @@ public sealed class WindowsGraphicsCaptureMediaFoundationMachineTests
                     throw new InvalidOperationException("RegisterClassEx failed.");
                 }
 
+                // Exercise the same edge placement as the actual pop-out. A long
+                // opt-in capture test must not cover the operator's workspace.
+                var placement = new WindowsWallpaperEnginePopOutPlacement().GetInitialPlacement(
+                    new WallpaperEngineWindowOptions(_width, _height));
                 _handle = NativeMethods.CreateWindowEx(
                     WindowExStyleNoActivate | WindowExStyleToolWindow,
                     className,
                     "Backdrop synthetic capture target",
                     WindowStylePopup,
-                    0,
-                    0,
+                    placement.X,
+                    placement.Y,
                     _width,
                     _height,
                     nint.Zero,

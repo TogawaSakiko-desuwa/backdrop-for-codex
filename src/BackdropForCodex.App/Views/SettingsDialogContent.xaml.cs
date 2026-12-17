@@ -1,9 +1,9 @@
 using System.ComponentModel;
 using System.Globalization;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using BackdropForCodex.App.Services.Localization;
+using BackdropForCodex.App.Services.Preferences;
 using BackdropForCodex.App.ViewModels;
 
 namespace BackdropForCodex.App.Views;
@@ -16,14 +16,16 @@ public partial class SettingsDialogContent : UserControl
 
     public SettingsDialogContent(
         MainWindowViewModel viewModel,
-        IAppTextProvider text)
+        IAppTextProvider text,
+        bool offerStableImport = false)
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _text = text ?? throw new ArgumentNullException(nameof(text));
         InitializeComponent();
+        ProfileBackupBar.DataContext = viewModel;
+        ImportProfilesButton.Visibility = offerStableImport ? Visibility.Visible : Visibility.Collapsed;
         RefreshPreferencesProtectionState();
-        VersionText.Text =
-            $"v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0"}";
+        VersionText.Text = $"v{AppStoragePaths.ProductVersion}";
         RefreshRiskState();
         RecoveryCard.Visibility = _viewModel.HasVersion1Backup
             ? Visibility.Visible
@@ -38,6 +40,12 @@ public partial class SettingsDialogContent : UserControl
     public event EventHandler? DiagnosticExportRequested;
 
     public event EventHandler? RestoreBackupRequested;
+
+    internal event EventHandler? BackupProfilesRequested;
+
+    internal event EventHandler? RestoreProfilesRequested;
+
+    internal event EventHandler? ImportProfilesRequested;
 
     public event EventHandler? ResetRequested;
 
@@ -100,14 +108,12 @@ public partial class SettingsDialogContent : UserControl
 
     public void RefreshRiskState()
     {
-        RiskStateText.Text = _viewModel.Editor.AcceptedCdpRisk
-            ? _text.GetStringOrFallback("Risk_AcknowledgementSaved", "Acknowledgement saved")
-            : _text.GetStringOrFallback(
-                "Risk_NotAcknowledged",
-                "Not confirmed. You will be asked before enhanced launch.");
-        RevokeRiskButton.IsEnabled =
-            _viewModel.Editor.AcceptedCdpRisk &&
-            _viewModel.CanEdit;
+        var accepted = _viewModel.Editor.AcceptedCdpRisk;
+        RiskStateText.Text = accepted
+            ? _text.GetStringOrFallback("Risk_AcknowledgementSaved", "Confirmed")
+            : _text.GetStringOrFallback("Risk_NotAcknowledged", "Unconfirmed");
+        RevokeRiskButton.Visibility = accepted ? Visibility.Visible : Visibility.Collapsed;
+        RevokeRiskButton.IsEnabled = accepted && _viewModel.CanEdit;
     }
 
     private void RevokeRiskButton_Click(object sender, RoutedEventArgs e)
@@ -121,6 +127,15 @@ public partial class SettingsDialogContent : UserControl
 
     private void RestoreBackupButton_Click(object sender, RoutedEventArgs e) =>
         RestoreBackupRequested?.Invoke(this, EventArgs.Empty);
+
+    private void BackupProfilesButton_Click(object sender, RoutedEventArgs e) =>
+        BackupProfilesRequested?.Invoke(this, EventArgs.Empty);
+
+    private void RestoreProfilesButton_Click(object sender, RoutedEventArgs e) =>
+        RestoreProfilesRequested?.Invoke(this, EventArgs.Empty);
+
+    private void ImportProfilesButton_Click(object sender, RoutedEventArgs e) =>
+        ImportProfilesRequested?.Invoke(this, EventArgs.Empty);
 
     private void DiagnosticExportButton_Click(object sender, RoutedEventArgs e) =>
         DiagnosticExportRequested?.Invoke(this, EventArgs.Empty);

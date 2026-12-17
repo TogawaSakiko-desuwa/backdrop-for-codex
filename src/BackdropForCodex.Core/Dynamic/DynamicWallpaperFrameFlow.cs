@@ -55,6 +55,7 @@ internal sealed class FixedPointWallpaperFramePacer
     internal static readonly TimeSpan DefaultMaximumCatchUp = TimeSpan.FromSeconds(1);
 
     private readonly decimal _frameRate;
+    private readonly decimal _captureWindowTicks;
     private readonly long _maximumCatchUpSamples;
     private long _anchorTicks;
     private long _nextSampleIndex;
@@ -76,6 +77,10 @@ internal sealed class FixedPointWallpaperFramePacer
             TimeSpan.Zero,
             nameof(maximumCatchUp));
         _frameRate = (decimal)frameRate;
+        // A 60 fps scene on a 90 Hz display can arrive at alternating 11 and 22 ms
+        // intervals. Accept a fresh surface up to half a slot early and wait as long
+        // past the deadline before replaying. The media timestamps remain fixed.
+        _captureWindowTicks = frameRate >= 60 ? TimeSpan.TicksPerSecond / (2 * _frameRate) : 0;
         _maximumCatchUpSamples = checked((long)decimal.Ceiling(
             resolvedMaximumCatchUp.Ticks * _frameRate / TimeSpan.TicksPerSecond));
     }
@@ -96,7 +101,8 @@ internal sealed class FixedPointWallpaperFramePacer
     internal bool TryTakeDueSample(
         TimeSpan monotonicNow,
         out TimeSpan wait,
-        out bool reanchored)
+        out bool reanchored,
+        bool hasNewFrame = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(monotonicNow, TimeSpan.Zero);
         if (!_started)
@@ -105,7 +111,8 @@ internal sealed class FixedPointWallpaperFramePacer
         }
 
         var nowTicks = (decimal)monotonicNow.Ticks;
-        var nextDueTicks = GetDueTicks(_nextSampleIndex);
+        var nextDueTicks = GetDueTicks(_nextSampleIndex) +
+            (hasNewFrame ? -_captureWindowTicks : _captureWindowTicks);
         if (nowTicks < nextDueTicks)
         {
             wait = TimeSpan.FromTicks(checked(

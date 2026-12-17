@@ -9,7 +9,7 @@ public sealed class DynamicWallpaperRenderProfileTests
     public void SupportedProfilesEndWithALowCostCompatibilityTier()
     {
         Assert.Equal(
-            new DynamicWallpaperRenderProfile(width: 1920, height: 1080, frameRate: 30),
+            new DynamicWallpaperRenderProfile(width: 1920, height: 1080, frameRate: 30, captureFrameRate: 60),
             DynamicWallpaperRenderProfiles.Primary);
         Assert.Equal(
             new DynamicWallpaperRenderProfile(
@@ -18,7 +18,7 @@ public sealed class DynamicWallpaperRenderProfileTests
                 frameRate: 15,
                 captureFrameRate: 30),
             DynamicWallpaperRenderProfiles.Fallback);
-        Assert.Equal(30, DynamicWallpaperRenderProfiles.Primary.CaptureFrameRate);
+        Assert.Equal(60, DynamicWallpaperRenderProfiles.Primary.CaptureFrameRate);
         Assert.Equal(30, DynamicWallpaperRenderProfiles.Fallback.CaptureFrameRate);
         Assert.Equal(
             [

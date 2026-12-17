@@ -16,7 +16,10 @@ public sealed record EncodedWallpaperAppendReceipt(
     bool Appended,
     bool Published,
     string Reason,
-    long Sequence);
+    long Sequence)
+{
+    public bool PageHidden { get; init; }
+}
 
 /// <summary>
 /// Page boundary for a single encoded wallpaper generation. Each append completes only after the
@@ -49,6 +52,10 @@ public interface IEncodedWallpaperPageSink : IAsyncDisposable
 /// </summary>
 public sealed class PuppeteerEncodedWallpaperPageSink : IEncodedWallpaperPageSink
 {
+    // Keep each CDP message small enough for the renderer to process input between
+    // calls. Whole triples of bytes have no Base64 padding before the final part.
+    private const int TransferPartBytes = 144 * 1024;
+
     private readonly IPage _page;
     private readonly CompatibilityCapabilities? _capabilities;
 
@@ -78,11 +85,47 @@ public sealed class PuppeteerEncodedWallpaperPageSink : IEncodedWallpaperPageSin
 
     public Task<EncodedWallpaperAppendReceipt> AppendAsync(
         EncodedWallpaperSegment segment,
-        CancellationToken cancellationToken = default) =>
-        _page
-            .EvaluateExpressionAsync<EncodedWallpaperAppendReceipt>(
-                InjectionScriptBuilder.BuildAppendEncodedStream(segment))
-            .WaitAsync(cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var payload = EncodedStreamInjectionScriptModule.CreateAppendPayload(segment);
+        var append = payload.PayloadBase64.Length <= TransferPartBytes
+            ? _page.EvaluateFunctionAsync<EncodedWallpaperAppendReceipt>(
+                EncodedStreamInjectionScriptModule.AppendFunction, payload)
+            : AppendInPartsAsync(payload, cancellationToken);
+        return append.WaitAsync(cancellationToken);
+    }
+
+    private async Task<EncodedWallpaperAppendReceipt> AppendInPartsAsync(
+        EncodedStreamInjectionScriptModule.AppendPayload payload,
+        CancellationToken cancellationToken)
+    {
+        var remaining = payload.PayloadBase64;
+        var parts = await _page.EvaluateFunctionHandleAsync(
+                EncodedStreamInjectionScriptModule.StartTransferFunction,
+                remaining[..TransferPartBytes])
+            .ConfigureAwait(false);
+        await using (parts.ConfigureAwait(false))
+        {
+            remaining = remaining[TransferPartBytes..];
+            while (remaining.Length > TransferPartBytes)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await parts.EvaluateFunctionAsync<int>(
+                        EncodedStreamInjectionScriptModule.ContinueTransferFunction,
+                        remaining[..TransferPartBytes])
+                    .ConfigureAwait(false);
+                remaining = remaining[TransferPartBytes..];
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            return await _page.EvaluateFunctionAsync<EncodedWallpaperAppendReceipt>(
+                    EncodedStreamInjectionScriptModule.AppendFunction,
+                    payload with { PayloadBase64 = remaining },
+                    parts)
+                .ConfigureAwait(false);
+        }
+    }
 
     public Task<bool> SetPausedAsync(
         long generation,
@@ -160,6 +203,15 @@ public sealed class EncodedWallpaperPageStreamLease :
         ActiveWallpaperDeliveryKind.DynamicStream;
 
     public Task Completion => _completion;
+
+    internal DynamicWallpaperQualityRecovery QualityRecovery { get; } = new(TimeProvider.System);
+
+    DynamicWallpaperQualityRecovery IDynamicWallpaperPagePlaybackLease.QualityRecovery =>
+        QualityRecovery;
+
+    internal DynamicWallpaperVisibility Visibility { get; } = new(TimeProvider.System);
+
+    DynamicWallpaperVisibility IDynamicWallpaperPagePlaybackLease.Visibility => Visibility;
 
     public long LastAcknowledgedKeyFrameSequence
     {
@@ -404,6 +456,8 @@ public sealed class EncodedWallpaperPageStreamLease :
                 throw new DynamicWallpaperPageSessionException(
                     "The verified Codex page rejected the playback state change.");
             }
+
+            QualityRecovery.Observe(pageHidden: false);
         }
         finally
         {
@@ -472,6 +526,7 @@ public sealed class EncodedWallpaperPageStreamLease :
                             _stop.Token)
                         .ConfigureAwait(false);
                     ValidateReceipt(receipt, segment.Sequence, expectedPublished: true);
+                    QualityRecovery.Observe(receipt.PageHidden);
                     RecordAcknowledgedSegment(segment.Sequence);
                     if (segment.IsKeyFrame)
                     {

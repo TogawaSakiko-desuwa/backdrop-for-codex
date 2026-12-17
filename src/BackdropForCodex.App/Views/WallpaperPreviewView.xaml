@@ -11,6 +11,34 @@
   <UserControl.Resources>
     <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
 
+    <Style x:Key="StudioSampleStyle" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
+      <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Artwork" CornerRadius="10" BorderThickness="1" BorderBrush="#60FFFFFF"
+                    Background="{TemplateBinding Background}">
+              <Border.Effect>
+                <DropShadowEffect BlurRadius="14" ShadowDepth="5" Opacity="0.4" />
+              </Border.Effect>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Artwork" Property="BorderBrush" Value="White" />
+                <Setter TargetName="Artwork" Property="RenderTransform">
+                  <Setter.Value>
+                    <TranslateTransform Y="-5" />
+                  </Setter.Value>
+                </Setter>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- Translucent Codex surfaces. Opacity follows the panel setting; the stroke keeps them legible without media. -->
     <Style x:Key="GlassSurfaceStyle" TargetType="Border">
       <Setter Property="Background" Value="{DynamicResource ApplicationBackgroundBrush}" />
@@ -127,12 +155,12 @@
           <Grid x:Name="PreviewChromeLayer"
                 Margin="14">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="200" />
-              <ColumnDefinition Width="8" />
+              <ColumnDefinition x:Name="PreviewRailColumn" Width="200" />
+              <ColumnDefinition x:Name="PreviewRailGutter" Width="8" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <Grid Grid.Column="0">
+            <Grid x:Name="PreviewRail" Grid.Column="0">
               <Border x:Name="LeftGlassSurface"
                       CornerRadius="10"
                       Style="{StaticResource GlassSurfaceStyle}" />
@@ -218,7 +246,19 @@
                         Background="{DynamicResource ControlFillColorDefaultBrush}" />
               </Grid>
 
-              <Grid Grid.Row="1" Margin="40,0,40,0">
+              <Grid x:Name="PreviewExchange" Grid.Row="1" Margin="40,0,40,0">
+                <Grid.Style>
+                  <Style TargetType="Grid">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Visibility, ElementName=EmptyPreview}" Value="Visible">
+                        <Setter Property="Visibility" Value="Hidden" />
+                      </DataTrigger>
+                      <DataTrigger Binding="{Binding Visibility, ElementName=UnavailablePreview}" Value="Visible">
+                        <Setter Property="Visibility" Value="Hidden" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Grid.Style>
                 <Grid.RowDefinitions>
                   <RowDefinition Height="*" />
                   <RowDefinition Height="Auto" />
@@ -270,46 +310,6 @@
             </Grid>
           </Grid>
 
-          <Border x:Name="EmptyPreview"
-                  Margin="32"
-                  Background="Transparent">
-            <StackPanel HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        MaxWidth="360">
-              <TextBlock Text="{localization:Loc Hint_NoMedia, Fallback='Choose an image or video as the background'}"
-                         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                         FontSize="18"
-                         FontWeight="SemiBold"
-                         TextAlignment="Center"
-                         TextWrapping="Wrap" />
-              <TextBlock Margin="0,8,0,0"
-                         Text="{localization:Loc Hint_DropMedia, Fallback='or drop one here'}"
-                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                         TextAlignment="Center" />
-            </StackPanel>
-          </Border>
-
-          <Border x:Name="UnavailablePreview"
-                  Margin="32"
-                  Background="Transparent"
-                  Visibility="Collapsed">
-            <StackPanel HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        MaxWidth="380">
-              <TextBlock Text="{localization:Loc Preview_Unavailable_Title, Fallback='Preview unavailable'}"
-                         Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                         FontSize="18"
-                         FontWeight="SemiBold"
-                         TextAlignment="Center"
-                         TextWrapping="Wrap" />
-              <TextBlock Margin="0,8,0,0"
-                         Text="{localization:Loc Preview_Unavailable_Message, Fallback='This source cannot be previewed here. It can still be applied.'}"
-                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                         TextAlignment="Center"
-                         TextWrapping="Wrap" />
-            </StackPanel>
-          </Border>
-
           <!-- Rule-of-thirds guide. Hidden until the crop focus is adjustable and the pointer is over the preview. -->
           <Grid x:Name="FocusGuideOverlay"
                 IsHitTestVisible="False"
@@ -329,6 +329,9 @@
                   <DataTrigger Binding="{Binding IsWorkbenchHighContrast, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
                                Value="True">
                     <Setter Property="Opacity" Value="1" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding IsComparing, RelativeSource={RelativeSource AncestorType=views:WallpaperPreviewView}}" Value="True">
+                    <Setter Property="Opacity" Value="0" />
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
@@ -436,21 +439,48 @@
             </Canvas>
           </Border>
 
-          <Border x:Name="MediaNamePill"
-                  HorizontalAlignment="Left"
-                  VerticalAlignment="Bottom"
-                  Margin="16"
-                  Padding="10,6"
-                  CornerRadius="7"
-                  BorderThickness="0"
-                  Background="#B020242B"
-                  Visibility="{Binding HasSelectedMedia, Converter={StaticResource BooleanToVisibilityConverter}}">
-            <TextBlock MaxWidth="300"
-                       VerticalAlignment="Center"
-                       Foreground="White"
-                       Text="{Binding SelectedMediaName}"
-                       TextTrimming="CharacterEllipsis" />
-          </Border>
+          <Slider x:Name="ComparisonSlider" Minimum="0" Maximum="1" Value="0.5"
+                  SmallChange="0.01" LargeChange="0.1" Margin="-24,0"
+                  IsMoveToPointEnabled="True" Visibility="Collapsed"
+                  FocusVisualStyle="{DynamicResource WorkbenchFocusVisualStyle}"
+                  ValueChanged="ComparisonSlider_ValueChanged"
+                  AutomationProperties.Name="{localization:Loc Preview_Split, Fallback='Comparison divider'}">
+            <Slider.Template>
+              <ControlTemplate TargetType="Slider">
+                <Grid Background="Transparent" Cursor="SizeWE">
+                  <Track x:Name="PART_Track" Orientation="Horizontal">
+                    <Track.Thumb>
+                      <Thumb Width="48" Focusable="False" Cursor="SizeWE">
+                        <Thumb.Template>
+                          <ControlTemplate TargetType="Thumb">
+                            <Grid Background="Transparent">
+                              <Border Width="4" Background="#68000000" />
+                              <Border Width="2" Background="White" />
+                              <Border x:Name="Handle" Width="46" Height="46" CornerRadius="23" Background="#FB181B21"
+                                      BorderThickness="2" BorderBrush="White" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                  <ui:SymbolIcon Symbol="ChevronLeft24" Foreground="White" FontSize="17" />
+                                  <ui:SymbolIcon Symbol="ChevronRight24" Foreground="White" FontSize="17" />
+                                </StackPanel>
+                              </Border>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                              <Trigger Property="IsDragging" Value="True">
+                                <Setter TargetName="Handle" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                              </Trigger>
+                              <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+                                <Setter TargetName="Handle" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                              </DataTrigger>
+                            </ControlTemplate.Triggers>
+                          </ControlTemplate>
+                        </Thumb.Template>
+                      </Thumb>
+                    </Track.Thumb>
+                  </Track>
+                </Grid>
+              </ControlTemplate>
+            </Slider.Template>
+          </Slider>
 
           <Border x:Name="StaticPreviewPill"
                   HorizontalAlignment="Right"
@@ -487,5 +517,94 @@
         </Grid>
       </Border>
     </Viewbox>
+    <!-- Only the visible empty state handles input. Artwork scales independently of
+         its buttons so that the file and studio actions stay readable. -->
+    <Grid>
+      <Grid.Style>
+        <Style TargetType="Grid">
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Visibility, ElementName=DropOverlay}" Value="Visible">
+              <Setter Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Grid.Style>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="222*" />
+        <ColumnDefinition Width="724*" />
+        <ColumnDefinition Width="14*" />
+      </Grid.ColumnDefinitions>
+      <Border x:Name="EmptyPreview"
+              Grid.Column="1" Margin="16,4"
+              Background="Transparent"
+              IsVisibleChanged="EmptyPreview_IsVisibleChanged">
+        <Grid MaxWidth="392" MaxHeight="230" VerticalAlignment="Center">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <Viewbox MaxHeight="150" StretchDirection="DownOnly" VerticalAlignment="Bottom">
+            <Canvas Width="356" Height="150">
+              <Button x:Name="AuroraSample" Canvas.Left="16" Canvas.Top="31" Width="152" Height="90"
+                      Style="{StaticResource StudioSampleStyle}"
+                      ToolTip="{localization:Loc Studio_Pattern_Aurora, Fallback=Aurora}"
+                      AutomationProperties.Name="{localization:Loc Studio_Pattern_Aurora, Fallback=Aurora}"
+                      Click="Sample_Click">
+                <Button.RenderTransform><RotateTransform Angle="-14" /></Button.RenderTransform>
+                <Button.Background><ImageBrush x:Name="AuroraArt" Stretch="UniformToFill" /></Button.Background>
+              </Button>
+              <Button x:Name="SilkSample" Canvas.Right="16" Canvas.Top="31" Width="152" Height="90"
+                      Style="{StaticResource StudioSampleStyle}"
+                      ToolTip="{localization:Loc Studio_Pattern_Silk, Fallback=Silk}"
+                      AutomationProperties.Name="{localization:Loc Studio_Pattern_Silk, Fallback=Silk}"
+                      Click="Sample_Click">
+                <Button.RenderTransform><RotateTransform Angle="14" /></Button.RenderTransform>
+                <Button.Background><ImageBrush x:Name="SilkArt" Stretch="UniformToFill" /></Button.Background>
+              </Button>
+              <Button x:Name="RidgesSample" Canvas.Left="83" Canvas.Top="16" Width="190" Height="112"
+                      Style="{StaticResource StudioSampleStyle}"
+                      ToolTip="{localization:Loc Studio_Pattern_Ridges, Fallback=Dawn}"
+                      AutomationProperties.Name="{localization:Loc Studio_Pattern_Ridges, Fallback=Dawn}"
+                      Click="Sample_Click">
+                <Button.Background><ImageBrush x:Name="RidgesArt" Stretch="UniformToFill" /></Button.Background>
+              </Button>
+            </Canvas>
+          </Viewbox>
+          <WrapPanel Grid.Row="1" Margin="0,4,0,0" HorizontalAlignment="Center">
+            <ui:Button x:Name="OpenFileButton" Margin="4" Padding="14,8"
+                       Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                       ToolTip="{localization:Loc Hint_SupportedFormats, Fallback='PNG, JPEG, WebP, MP4, or WebM'}"
+                       Content="{localization:Loc Studio_OpenFile, Fallback='Open file'}"
+                       Click="OpenFile_Click" />
+            <ui:Button x:Name="OpenStudioButton" Margin="4" Padding="14,8"
+                       Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                       AutomationProperties.Name="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}"
+                       Click="OpenStudio_Click">
+              <StackPanel Orientation="Horizontal">
+                <ui:SymbolIcon Symbol="Sparkle24" FontSize="16" Margin="0,0,7,0" />
+                <TextBlock Text="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}" />
+              </StackPanel>
+            </ui:Button>
+          </WrapPanel>
+        </Grid>
+      </Border>
+
+      <Border x:Name="UnavailablePreview"
+              IsHitTestVisible="False"
+              Grid.Column="1" Margin="16,4"
+              Background="Transparent"
+              Visibility="Collapsed">
+        <StackPanel HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MaxWidth="380">
+          <TextBlock Text="{localization:Loc Preview_Unavailable_Title, Fallback='Preview unavailable'}"
+                     Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                     FontSize="16"
+                     FontWeight="SemiBold"
+                     TextAlignment="Center"
+                     TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </Grid>
   </Grid>
 </UserControl>

@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using BackdropForCodex.App.Services.Media;
 using BackdropForCodex.App.Views;
 using BackdropForCodex.Core.Media;
@@ -12,6 +14,29 @@ namespace BackdropForCodex.Core.Tests.AppSupport;
 [Collection("Wpf")]
 public sealed class WallpaperPreviewViewLayoutTests
 {
+    [Fact]
+    public void EmptyAndUnavailableHintsDoNotOverlapTheMockConversation()
+    {
+        StaTest.Run(() =>
+        {
+            var view = new WallpaperPreviewView();
+            view.Measure(new Size(512, 288));
+            view.Arrange(new Rect(0, 0, 512, 288));
+            view.UpdateLayout();
+            var empty = FindElement(view, "EmptyPreview");
+            var unavailable = FindElement(view, "UnavailablePreview");
+            var exchange = FindElement(view, "PreviewExchange");
+            Assert.Equal(Visibility.Visible, empty.Visibility);
+            Assert.NotEqual(Visibility.Visible, exchange.Visibility);
+            empty.Visibility = Visibility.Collapsed;
+            Assert.Equal(Visibility.Visible, exchange.Visibility);
+            unavailable.Visibility = Visibility.Visible;
+            Assert.NotEqual(Visibility.Visible, exchange.Visibility);
+            Assert.Equal(1, empty.TransformToAncestor(view).Transform(new Point(1, 0)).X -
+                empty.TransformToAncestor(view).Transform(new Point(0, 0)).X, 4);
+        });
+    }
+
     [Fact]
     public void WorkshopVideoUsesReferencePreviewBoundaryAndReleasesLease()
     {
@@ -33,6 +58,7 @@ public sealed class WallpaperPreviewViewLayoutTests
                 view.RaiseEvent(
                     new RoutedEventArgs(FrameworkElement.LoadedEvent, view));
 
+                WaitForVideoPublication(view);
                 var acquired = Assert.Single(preview.AcquiredReferences);
                 Assert.Equal(
                     MediaSourceKind.WallpaperEngineWorkshopProject,
@@ -40,11 +66,66 @@ public sealed class WallpaperPreviewViewLayoutTests
                 Assert.Equal("123456", acquired.SourceIdentifier);
                 Assert.Equal(0, preview.PathAcquireCount);
                 Assert.False(preview.LeaseDisposed);
+                Assert.True(view.HasMediaPreview);
+                var video = view.VideoPreview.Source;
+                for (var i = 0; i < 30; i++)
+                {
+                    view.IsComparing = i % 3 != 0;
+                    view.IsLightPreview = i % 2 == 0;
+                    view.ComparisonSlider.Value = i / 30d;
+                }
+
+                Assert.Same(video, view.VideoPreview.Source);
+                Assert.Single(preview.AcquiredReferences);
+                Assert.False(preview.LeaseDisposed);
 
                 view.ReleaseMedia();
 
+                Assert.False(view.HasMediaPreview);
+                Assert.False(view.IsComparing);
                 Assert.True(preview.LeaseDisposed);
             });
+    }
+
+    [Fact]
+    public void MissingVideoCannotClearANewerImage()
+    {
+        StaTest.Run(() =>
+        {
+            var view = new WallpaperPreviewView(new RecordingPreviewService());
+            var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+            view.ImagePreview.Source = image;
+            view.VideoPreview.RaiseEvent(new RoutedEventArgs(MediaElement.MediaEndedEvent, view.VideoPreview));
+            Assert.Same(image, view.ImagePreview.Source);
+            view.ReleaseMedia();
+        });
+    }
+
+    private static void WaitForVideoPublication(WallpaperPreviewView view)
+    {
+        // This test provider returns a synthetic URI. Stop at publication, before
+        // the platform asynchronously reports that the mock file does not exist.
+        var frame = new DispatcherFrame();
+        var change = DependencyPropertyDescriptor.FromProperty(
+            WallpaperPreviewView.HasMediaPreviewProperty, typeof(WallpaperPreviewView));
+        var timer = new DispatcherTimer(
+            TimeSpan.FromSeconds(5), DispatcherPriority.Send, Stop, view.Dispatcher);
+        change.AddValueChanged(view, Stop);
+        try
+        {
+            if (!view.HasMediaPreview)
+            {
+                Dispatcher.PushFrame(frame);
+            }
+        }
+        finally
+        {
+            change.RemoveValueChanged(view, Stop);
+            timer.Stop();
+        }
+
+        Assert.True(view.HasMediaPreview);
+        void Stop(object? sender, EventArgs args) => frame.Continue = false;
     }
 
     [Fact]
@@ -111,6 +192,7 @@ public sealed class WallpaperPreviewViewLayoutTests
                 view.RaiseEvent(
                     new RoutedEventArgs(FrameworkElement.LoadedEvent, view));
 
+                StaTest.PumpUntil(() => FindElement(view, "UnavailablePreview").Visibility == Visibility.Visible);
                 Assert.Equal(
                     Visibility.Visible,
                     FindElement(view, "UnavailablePreview").Visibility);

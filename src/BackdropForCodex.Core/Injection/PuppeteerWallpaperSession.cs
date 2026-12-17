@@ -1,5 +1,7 @@
 using PuppeteerSharp;
 using BackdropForCodex.Core.Codex;
+using BackdropForCodex.Core.Runtime;
+using BackdropForCodex.Core.Settings;
 
 namespace BackdropForCodex.Core.Injection;
 
@@ -102,7 +104,7 @@ public sealed class WallpaperInjectionCapabilitiesChangedEventArgs : EventArgs
 /// Connects to a previously verified CDP endpoint. Disconnecting this controller never closes
 /// Codex; <see cref="IBrowser.Disconnect"/> is used instead of CloseAsync/DisposeAsync.
 /// </summary>
-public sealed class PuppeteerWallpaperSession :
+public sealed partial class PuppeteerWallpaperSession :
     IWallpaperInjectionSession,
     IWallpaperInjectionHealthSource,
     IWallpaperInjectionCapabilitySource
@@ -136,10 +138,11 @@ public sealed class PuppeteerWallpaperSession :
 
     public bool IsActive =>
         _browser?.IsConnected == true &&
-        _options is not null &&
+        (_options is not null || _observation is not null) &&
         _heartbeatTask is { IsCompleted: false };
 
-    public long Generation => _options?.Generation ?? Interlocked.Read(ref _faultedGeneration);
+    public long Generation => _options?.Generation ?? _observation?.Generation ??
+        Interlocked.Read(ref _faultedGeneration);
 
     public CompatibilityCapabilities Capabilities => _capabilityState.Current;
 
@@ -162,7 +165,15 @@ public sealed class PuppeteerWallpaperSession :
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         ArgumentNullException.ThrowIfNull(endpoint);
         ArgumentNullException.ThrowIfNull(options);
+        await StartCoreAsync(endpoint, options, null, cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task StartCoreAsync(
+        VerifiedCdpEndpoint endpoint,
+        WallpaperInjectionOptions? options,
+        RegionObservation? observation,
+        CancellationToken cancellationToken)
+    {
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var continuesCurrentGeneration = false;
         try
@@ -170,8 +181,10 @@ public sealed class PuppeteerWallpaperSession :
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             // Endpoint changes are transport events. Only a generation change may release the
             // selected presentation contract or allow a downgraded capability to recover.
-            continuesCurrentGeneration = ContinuesCompatibilityGeneration(_options, options);
-            if (_browser is null || !_browser.IsConnected || _endpoint != endpoint)
+            continuesCurrentGeneration = options is not null && _observation is null &&
+                ContinuesCompatibilityGeneration(_options, options);
+            if (_browser is null || !_browser.IsConnected || _endpoint != endpoint ||
+                _observation is not null || observation is not null)
             {
                 var heartbeatTask = continuesCurrentGeneration
                     ? await StopCorePreservingCompatibilityAsync().ConfigureAwait(false)
@@ -193,11 +206,13 @@ public sealed class PuppeteerWallpaperSession :
 
             if (!continuesCurrentGeneration)
             {
+                _paused = false;
                 _capabilityState.Reset();
                 _presentationContractState.Reset();
             }
 
             _options = options;
+            _observation = observation;
             Interlocked.Exchange(ref _faultedGeneration, 0);
             var applyResult = await _readinessGate
                 .WaitAsync(
@@ -221,7 +236,7 @@ public sealed class PuppeteerWallpaperSession :
                     .ConfigureAwait(false);
             }
 
-            if (applyResult.AppliedCount != 0)
+            if (applyResult.AppliedCount != 0 && options is not null)
             {
                 // Loading starts with its own budget, even if Codex used most of the shell
                 // readiness interval. Every attempt still revalidates the selected document.
@@ -397,9 +412,21 @@ public sealed class PuppeteerWallpaperSession :
         _heartbeatTask = RunHeartbeatLoopAsync(_heartbeatCancellation.Token);
     }
 
+    internal static TimeSpan GetHeartbeatInterval(
+        bool observingRegions, int consecutiveFailures, bool cleanedSurface)
+    {
+        // A reload can remove just the player while the verified work page remains
+        // responsive. Keep sampling while its first replacement runs. Still count
+        // the miss, and back off for repeated losses or an unresponsive page.
+        return observingRegions && (consecutiveFailures == 0 || (consecutiveFailures == 1 && cleanedSurface))
+            ? RegionSampleInterval
+            : InjectionScriptBuilder.HeartbeatInterval;
+    }
+
     private async Task RunHeartbeatLoopAsync(CancellationToken cancellationToken)
     {
         var consecutiveFailures = 0;
+        var cleanedSurface = false;
         var failureGeneration = 0L;
         try
         {
@@ -408,19 +435,25 @@ public sealed class PuppeteerWallpaperSession :
                 var observedGeneration = 0L;
                 try
                 {
-                    await Task.Delay(InjectionScriptBuilder.HeartbeatInterval, cancellationToken)
-                        .ConfigureAwait(false);
+                    var interval = GetHeartbeatInterval(_observation is not null, consecutiveFailures, cleanedSurface);
+                    cleanedSurface = false;
+                    await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
                     var healthyPageAvailable = false;
                     await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                     try
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        if (_browser?.IsConnected != true || _options is null)
+                        if (_options is null && _observation is null)
                         {
                             return;
                         }
 
-                        observedGeneration = _options.Generation;
+                        observedGeneration = Generation;
+                        if (_browser?.IsConnected != true)
+                        {
+                            PublishHealthFault(observedGeneration, "The Codex debugging connection closed.");
+                            return;
+                        }
                         ResetHeartbeatFailureWindow(
                             observedGeneration,
                             ref failureGeneration,
@@ -440,9 +473,17 @@ public sealed class PuppeteerWallpaperSession :
                             return;
                         }
 
-                        if (applyResult.AppliedCount != 0)
+                        if (applyResult.AppliedCount != 0 && _observation is not null &&
+                            (_options is null || _observation.Current != _observation.Applied ||
+                             _observation.RequiresSurfaceRefresh))
                         {
-                            var heartbeat = InjectionScriptBuilder.BuildHeartbeat(_options.Generation);
+                            // An official background has no media graph to renew. A pending
+                            // route change must never reinstall the previous page's media.
+                            healthyPageAvailable = true;
+                        }
+                        else if (applyResult.AppliedCount != 0)
+                        {
+                            var heartbeat = InjectionScriptBuilder.BuildHeartbeat(observedGeneration);
                             foreach (var page in _pageRegistry.GetMutatedPages())
                             {
                                 var alive = await PuppeteerPageScriptExecutor
@@ -464,12 +505,13 @@ public sealed class PuppeteerWallpaperSession :
                                             mutatedGeneration);
                                     }
 
-                                    await _pageRegistry
+                                    cleanedSurface = await _pageRegistry
                                         .CleanupOrTrackPendingAsync(
                                             page,
                                             cleanupGeneration,
                                             cancellationToken)
                                         .ConfigureAwait(false);
+                                    _observation?.RequestRefresh();
                                 }
                             }
                         }
@@ -535,11 +577,12 @@ public sealed class PuppeteerWallpaperSession :
         bool finalizeBaselineFallback = false,
         bool readinessOnly = false)
     {
-        if (_browser is null || _endpoint is null || _options is null)
+        if (_browser is null || _endpoint is null || (_options is null && _observation is null))
         {
             return default;
         }
 
+        var generation = Generation;
         var scan = await _pageSelector.ScanAsync(_browser, _endpoint, cancellationToken)
             .ConfigureAwait(false);
         _endpoint = scan.Endpoint;
@@ -578,13 +621,14 @@ public sealed class PuppeteerWallpaperSession :
         }
 
         var evidence = await PuppeteerPageScriptExecutor
-            .ObservePresentationEvidenceAsync(selectedPage, cancellationToken)
+            .ObservePresentationEvidenceAsync(selectedPage, cancellationToken, _observation is not null)
             .ConfigureAwait(false);
         var wasFinalized = _presentationContractState.IsFinalized;
         var contractDecision = _presentationContractState.Select(
             evidence,
             finalizeBaselineFallback);
-        if (!contractDecision.IsFinalized)
+        if (!contractDecision.IsFinalized ||
+            (_observation is not null && wasFinalized && readinessOnly && !evidence.GlobalStructure))
         {
             return new PageApplyResult(
                 EligibleCount: 1,
@@ -616,17 +660,17 @@ public sealed class PuppeteerWallpaperSession :
                 .CleanupTrackedPageAsync(selectedPage, cancellationToken)
                 .ConfigureAwait(false);
             PublishCapabilitiesChanged(
-                _options.Generation,
+                generation,
                 capabilityTransition.Previous,
                 capabilityTransition.Current);
             return new PageApplyResult(
                 EligibleCount: 1,
                 AppliedCount: 0,
                 IsAmbiguous: false,
-            AmbiguousTargetsObserved: false);
+                AmbiguousTargetsObserved: false);
         }
 
-        if (_pageRegistry.IsMutatedForGeneration(selectedPage, _options.Generation) &&
+        if (_pageRegistry.IsMutatedForGeneration(selectedPage, generation) &&
             InjectionCapabilityState.RequiresOwnedStyleDowngrade(
                 capabilityTransition.Previous,
                 capabilityTransition.Current))
@@ -634,7 +678,7 @@ public sealed class PuppeteerWallpaperSession :
             var updated = await PuppeteerPageScriptExecutor.TryEvaluateAsync(
                     selectedPage,
                     InjectionScriptBuilder.BuildCapabilityDowngrade(
-                        _options.Generation,
+                        generation,
                         capabilityTransition.Current),
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -644,7 +688,7 @@ public sealed class PuppeteerWallpaperSession :
                     .CleanupTrackedPageAsync(selectedPage, cancellationToken)
                     .ConfigureAwait(false);
                 PublishCapabilitiesChanged(
-                    _options.Generation,
+                    generation,
                     capabilityTransition.Previous,
                     capabilityTransition.Current);
                 return new PageApplyResult(
@@ -656,12 +700,33 @@ public sealed class PuppeteerWallpaperSession :
         }
 
         PublishCapabilitiesChanged(
-            _options.Generation,
+            generation,
             capabilityTransition.Previous,
             capabilityTransition.Current);
 
-        if (!readinessOnly && !_pageRegistry.IsMutatedForGeneration(selectedPage, _options.Generation))
+        // Capability loss needs repeated evidence, but an earlier successful sample
+        // never authorizes a fresh upload to a document that has no work surface yet.
+        if (_observation is not null && !evidence.GlobalStructure)
         {
+            return new PageApplyResult(1, 0, false, false, evidence.AwaitingMain);
+        }
+
+        _observation?.Sample(selectedPage, capabilityTransition.Current.Regions.IsAvailable
+            ? ReviewedSemanticRegionResolver.ResolvePage(evidence)
+            : SemanticRegion.Global);
+
+        if (!readinessOnly && _options is not null &&
+            (_observation is null || _observation.Applied == _observation.Current) &&
+            !_pageRegistry.IsMutatedForGeneration(selectedPage, generation))
+        {
+            // The same worker owns both navigation and reload. A decoder failure after
+            // a reload must follow the same fallback rules as the initial selection.
+            if (_observation is not null)
+            {
+                _observation.RequestRefresh();
+                return new PageApplyResult(1, 1, false, false);
+            }
+
             var installed = await TryInstallMediaAsync(selectedPage, _options, cancellationToken)
                 .ConfigureAwait(false);
             if (!installed)
@@ -713,12 +778,14 @@ public sealed class PuppeteerWallpaperSession :
         _pageRegistry.TrackPendingCleanup(page, options.Generation);
         try
         {
+            var session = page.Client;
             preparedHandle = await page
                 .EvaluateExpressionHandleAsync(
                     InjectionScriptBuilder.BuildInstall(options, _capabilityState.Current))
                 .WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
-            if (preparedHandle is not IElementHandle fileInput)
+            if (preparedHandle is not PuppeteerSharp.Cdp.CdpElementHandle fileInput ||
+                string.IsNullOrWhiteSpace(fileInput.RemoteObject.ObjectId))
             {
                 return false;
             }
@@ -733,13 +800,43 @@ public sealed class PuppeteerWallpaperSession :
                 return false;
             }
 
-            await fileInput.UploadFileAsync(resolveFilePaths: false, [options.LocalMediaPath])
+            // UploadFileAsync adopts a second handle in an isolated world. In PuppeteerSharp
+            // 25.3.4 that copy outlives DisposeAsync and keeps every detached input alive
+            // until disconnect. Use the original handle on its owning page session only.
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(session, page.Client))
+            {
+                return false;
+            }
+            await session.SendAsync(
+                    "DOM.setFileInputFiles",
+                    new { objectId = fileInput.RemoteObject.ObjectId, files = new[] { options.LocalMediaPath } })
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
-            activated = await PuppeteerPageScriptExecutor.TryEvaluateAsync(
-                page,
-                WrapActivateExpression(
-                    InjectionScriptBuilder.BuildActivateMedia(options.Generation)),
-                cancellationToken).ConfigureAwait(false);
+            var activation = InjectionScriptBuilder.BuildActivateMedia(options.Generation);
+            if (_observation is null)
+            {
+                activated = await PuppeteerPageScriptExecutor.TryEvaluateAsync(
+                    page, WrapActivateExpression(activation), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // Only an explicit decoder failure may trigger a regional media fallback.
+                // An invalid document, handle, ownership graph or transport is terminal.
+                var result = await page.EvaluateExpressionAsync<int>($$"""
+                    (async () => {
+                      const result = await ({{activation}});
+                      if (result?.applied === true) return 1;
+                      return ["media-load-error", "media-load-timeout", "media-dimensions-invalid"]
+                        .includes(result?.reason) ? 2 : 0;
+                    })()
+                    """).WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (result == 2)
+                {
+                    throw new WallpaperMediaLoadException("The regional media could not be decoded.");
+                }
+
+                activated = result == 1;
+            }
             return activated;
         }
         catch (PuppeteerException)
@@ -879,6 +976,7 @@ public sealed class PuppeteerWallpaperSession :
             _pageRegistry.Reset();
             _pageSelector.Reset();
             _endpoint = null;
+            _observation = null;
             _paused = false;
             if (!preserveCompatibilityState)
             {

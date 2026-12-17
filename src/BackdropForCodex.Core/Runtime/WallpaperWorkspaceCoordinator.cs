@@ -197,7 +197,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         var revision = Interlocked.Increment(ref _nextRevision);
         var command = new ApplyCommand(
             revision,
-            _workspace.CaptureDraft(),
+            launchMode == RuntimeLaunchMode.EnhancedShortcut ? State.SavedDesired : _workspace.CaptureDraft(),
             launchMode,
             expectedSourceResolution,
             cancellationToken);
@@ -244,6 +244,38 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         }
 
         runningCancellation?.Cancel();
+    }
+
+    /// <summary>
+    /// Persists the edits visible when Save was pressed. Independent settings are read
+    /// on the actor, after earlier consent and recent-media changes have committed.
+    /// This action neither resolves a source nor changes the current presentation.
+    /// </summary>
+    public Task<SettingsV3> SaveDraftAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureInitialized();
+        var submitted = State;
+        return EnqueueControlAsync(
+            async token =>
+            {
+                token.ThrowIfCancellationRequested();
+                var current = State.SavedDesired;
+                if (!SettingsV3Comparer.UiDirtyEquals(submitted.SavedDesired, current))
+                {
+                    throw new InvalidOperationException("The saved wallpaper changed before saving.");
+                }
+
+                var candidate = current.WithEditorValuesFrom(submitted.Draft);
+                var saved = await _settingsRepository
+                    .SaveAsync(candidate, token)
+                    .ConfigureAwait(false);
+                _workspace.CommitIndependentSettings(
+                    saved,
+                    latest => SettingsV3Comparer.UiDirtyEquals(latest, submitted.Draft) ? saved : latest);
+                PublishState();
+                return saved;
+            },
+            cancellationToken);
     }
 
     public Task<SettingsV3> SetRiskAcceptanceAsync(
@@ -641,6 +673,13 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
 
             if (command is RuntimeStateSyncCommand runtimeSync)
             {
+                // The initial Active event can already have been committed by Apply
+                // before its queued notification is drained.
+                if (_runtime.Surface is { Region: not null } surface && State.RuntimeSurface == surface)
+                {
+                    continue;
+                }
+
                 ReconcileRuntimeTruth(
                     runtimeSync.ObservedRevision,
                     WallpaperWorkspacePhase.Idle,
@@ -698,8 +737,16 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
                 WallpaperWorkspacePhase.Preflighting);
             PublishState();
 
+            // A forwarded shortcut may arrive while the user edits or a prior save is
+            // completing. Never overwrite that later save with the preflight snapshot.
+            if (command.LaunchMode == RuntimeLaunchMode.EnhancedShortcut &&
+                !SettingsV3Comparer.DurableEquals(command.RequestedSnapshot, State.SavedDesired))
+            {
+                throw new InvalidOperationException("The saved wallpaper changed before launch.");
+            }
+
             var canonical = await CanonicalizeAsync(
-                    command.DraftSnapshot,
+                    command.RequestedSnapshot,
                     command.ExpectedSourceResolution,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -719,7 +766,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
             if (isLatest)
             {
                 _ = _workspace.ReplaceDraftIfUnchanged(
-                    command.DraftSnapshot,
+                    command.RequestedSnapshot,
                     saved);
             }
 
@@ -909,23 +956,41 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
     {
         var snapshot = draft.CreateSnapshot();
         var global = snapshot.ResolveProfile(SemanticRegion.Global);
+        var switching = RegionWallpaperPlan.IsActive(snapshot);
+        if ((global.MediaId.HasValue || switching) && !snapshot.AcceptedCdpRisk)
+        {
+            throw new CdpRiskNotAcceptedException();
+        }
+
         if (global.MediaId is not { } mediaId)
         {
             return snapshot;
         }
 
-        if (!snapshot.AcceptedCdpRisk)
-        {
-            throw new CdpRiskNotAcceptedException();
-        }
-
         var media = snapshot.FindMedia(mediaId) ??
             throw new SettingsValidationException(
                 ["The Global profile media is missing from MediaCatalog."]);
-        var resolution = await _sourceRegistry
-            .ResolveRequiredAsync(media, cancellationToken)
-            .ConfigureAwait(false);
+        WallpaperSourceResolution resolution;
+        try
+        {
+            resolution = await _sourceRegistry
+                .ResolveRequiredAsync(media, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (switching && RegionWallpaperPlan.IsUnavailable(exception))
+        {
+            // The selected region can still work without Global. Re-check its lease
+            // on the verified page, leaving unavailable catalog entries untouched.
+            return snapshot;
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
+        if (switching && resolution.Descriptor.DeliveryKind != WallpaperDeliveryKind.DirectMedia)
+        {
+            throw new WallpaperSourceCapabilityException(
+                "A region preview cannot authorize a dynamic wallpaper project.");
+        }
+
         if (expectedSourceResolution is not null &&
             !MatchesExpectedSourceResolution(resolution, expectedSourceResolution))
         {
@@ -1162,7 +1227,9 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         object? sender,
         WallpaperRuntimeStatusChangedEventArgs eventArgs)
     {
-        var requiresRuntimeSync = eventArgs.Phase is (
+        var regionChanged = eventArgs.Phase is WallpaperRuntimePhase.Active or WallpaperRuntimePhase.Paused &&
+            _runtime.Surface.Region is not null && _runtime.Surface != State.RuntimeSurface;
+        var requiresRuntimeSync = regionChanged || eventArgs.Phase is (
                 WallpaperRuntimePhase.Faulted or
                 WallpaperRuntimePhase.Disposed) &&
             _runtime.Surface.Kind is (
@@ -1208,14 +1275,14 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
 
     private sealed class ApplyCommand(
         long revision,
-        SettingsV3 draftSnapshot,
+        SettingsV3 requestedSnapshot,
         RuntimeLaunchMode launchMode,
         WallpaperSourceResolution? expectedSourceResolution,
         CancellationToken cancellationToken) : ActorCommand
     {
         internal long Revision { get; } = revision;
 
-        internal SettingsV3 DraftSnapshot { get; } = draftSnapshot;
+        internal SettingsV3 RequestedSnapshot { get; } = requestedSnapshot;
 
         internal RuntimeLaunchMode LaunchMode { get; } = launchMode;
 

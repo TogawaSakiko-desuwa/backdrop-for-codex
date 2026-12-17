@@ -25,6 +25,16 @@ public sealed class SingleInstanceIpcTests
     }
 
     [Fact]
+    public void LocalPreviewKeepsTheSameMutexButNeverForwardsLaunchToTheStablePipe()
+    {
+        var release = SingleInstanceIdentity.ForCurrentUserSession();
+        var preview = SingleInstanceIdentity.ForCurrentUserSession(localPreview: true);
+        Assert.Equal(release.MutexName, preview.MutexName);
+        Assert.NotEqual(release.PipeName, preview.PipeName);
+        Assert.Equal(preview, SingleInstanceIdentity.ForCurrentUserSession(localPreview: true));
+    }
+
+    [Fact]
     public void IdentityIsStableAndScopedToCurrentSession()
     {
         var first = SingleInstanceIdentity.ForCurrentUserSession();

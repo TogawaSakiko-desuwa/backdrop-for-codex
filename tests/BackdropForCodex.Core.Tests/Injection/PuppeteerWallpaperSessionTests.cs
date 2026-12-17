@@ -331,6 +331,19 @@ public sealed class PuppeteerWallpaperSessionTests
     }
 
     [Fact]
+    public void RegionHeartbeatKeepsNormalCadenceOnlyForTheFirstCleanedSurfaceRefresh()
+    {
+        var normal = PuppeteerWallpaperSession.GetHeartbeatInterval(true, 0, false);
+        var recovery = InjectionScriptBuilder.HeartbeatInterval;
+        Assert.True(normal < recovery);
+        Assert.Equal(normal, PuppeteerWallpaperSession.GetHeartbeatInterval(true, 1, true));
+        Assert.Equal(recovery, PuppeteerWallpaperSession.GetHeartbeatInterval(true, 1, false));
+        Assert.Equal(recovery, PuppeteerWallpaperSession.GetHeartbeatInterval(true, 2, true));
+        Assert.Equal(recovery, PuppeteerWallpaperSession.GetHeartbeatInterval(false, 0, false));
+        Assert.Equal(recovery, PuppeteerWallpaperSession.GetHeartbeatInterval(false, 1, true));
+    }
+
+    [Fact]
     public void ResetHeartbeatFailureWindow_ClearsOnlyWhenGenerationChanges()
     {
         var failureGeneration = 7L;

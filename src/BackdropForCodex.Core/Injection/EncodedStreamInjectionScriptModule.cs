@@ -42,6 +42,8 @@ internal static class EncodedStreamInjectionScriptModule
                 descriptor.FrameRate,
                 checked((int)InjectionLifecycleScriptModule.HeartbeatInterval.TotalMilliseconds),
                 checked((int)InjectionLifecycleScriptModule.LeaseTimeout.TotalMilliseconds),
+                capabilities.Glass.IsAvailable,
+                capabilities.Advanced.IsAvailable,
                 InjectionInstallScriptModule.BuildStyleSheet(options, capabilities)),
             SerializerOptions);
 
@@ -96,10 +98,13 @@ internal static class EncodedStreamInjectionScriptModule
               root.setAttribute("aria-hidden", "true");
               root.dataset.codexWallpaperStreamReady = "false";
               markOwned(root);
+              if (!cfg.glassEnabled) {
+                root.dataset.codexWallpaperContrastFallback = "true";
+              }
 
               const media = document.createElement("video");
               markOwned(media);
-              media.autoplay = true;
+              media.autoplay = false;
               media.loop = false;
               media.muted = true;
               media.playsInline = true;
@@ -122,8 +127,11 @@ internal static class EncodedStreamInjectionScriptModule
                 width: cfg.width,
                 height: cfg.height,
                 frameRate: cfg.frameRate,
+                glassEnabled: cfg.glassEnabled,
+                advancedSurfacesEnabled: cfg.advancedSurfacesEnabled,
                 lastHeartbeat: 0,
                 watchdog: 0,
+                prerollTimer: 0,
                 hostPaused: false,
                 mediaReady: false,
                 blobUrl,
@@ -132,6 +140,7 @@ internal static class EncodedStreamInjectionScriptModule
                 initializationAppended: false,
                 firstKeyFrameAppended: false,
                 lastSequence: -1,
+                lastAppendAt: 0,
                 media,
                 mediaSource,
                 sourceBuffer: null,
@@ -142,14 +151,48 @@ internal static class EncodedStreamInjectionScriptModule
                 onPlaybackPolicyChanged: null,
                 onMediaError: null,
                 cleanupReason: null,
+                resumeAtLiveEdge: false,
+                catchUpAfterSuspension() {
+                  if (!state.resumeAtLiveEdge || state.cleaned || document.hidden ||
+                      state.hostPaused || state.motionQuery?.matches || state.sourceBuffer?.updating) {
+                    return;
+                  }
+                  const buffered = state.sourceBuffer?.buffered;
+                  if (!buffered?.length) return;
+                  const index = buffered.length - 1;
+                  const start = buffered.start(index);
+                  const end = buffered.end(index);
+                  if (media.currentTime < start || end - media.currentTime > 4) {
+                    // If capture went to sleep, leave enough buffered video for the
+                    // next verified heartbeat, window creation and first key frame.
+                    const lead = performance.now() - state.lastAppendAt > 2000 ? 5 : 1.5;
+                    media.currentTime = Math.max(start, end - lead);
+                  }
+                  state.resumeAtLiveEdge = false;
+                },
+                cancelPreroll() {
+                  if (!state.prerollTimer) return;
+                  clearTimeout(state.prerollTimer);
+                  state.prerollTimer = 0;
+                },
                 updatePlayback() {
                   if (!state.mediaReady) return;
                   const shouldPause = state.hostPaused || state.motionQuery?.matches;
                   if (shouldPause) {
+                    state.cancelPreroll();
                     media.pause();
-                  } else {
-                    media.play().catch(() => {});
+                    return;
                   }
+                  // Background tabs throttle timers. Start immediately there so the
+                  // browser can apply its own visibility and playback policy.
+                  if (state.prerollTimer && !document.hidden) {
+                    const ranges = state.sourceBuffer.buffered;
+                    if (!ranges.length ||
+                        ranges.end(0) - Math.max(ranges.start(0), media.currentTime) < 1.5) return;
+                  }
+                  state.cancelPreroll();
+                  state.catchUpAfterSuspension();
+                  media.play().catch(() => {});
                 },
                 startRuntime() {
                   if (!state.onPlaybackPolicyChanged) {
@@ -169,13 +212,21 @@ internal static class EncodedStreamInjectionScriptModule
                       state.cleanup("lease-expired");
                     }
                   }, cfg.heartbeatIntervalMs);
+                  // Display the first frame immediately. The encoder may split its first
+                  // second into tiny fragments, then deliver one fragment per second.
+                  state.prerollTimer = setTimeout(() => {
+                    state.prerollTimer = 0;
+                    state.updatePlayback();
+                  }, 850);
                   state.updatePlayback();
                 },
                 cleanup(reason) {
                   if (state.cleaned) return false;
                   state.cleaned = true;
+                  state.stopModuleIndex?.();
                   state.mediaReady = false;
                   state.cleanupReason = reason || "requested";
+                  state.cancelPreroll();
                   if (state.watchdog) {
                     clearInterval(state.watchdog);
                     state.watchdog = 0;
@@ -251,6 +302,7 @@ internal static class EncodedStreamInjectionScriptModule
                   if (globalObject[cfg.pendingStateProperty] === state) {
                     delete globalObject[cfg.pendingStateProperty];
                   }
+                  ({{InjectionTemplateResources.SurfaceClassScript}})(state);
                   state.startRuntime();
                   return true;
                 }
@@ -301,177 +353,224 @@ internal static class EncodedStreamInjectionScriptModule
 
     internal static string BuildAppend(EncodedWallpaperSegment segment)
     {
-        ArgumentNullException.ThrowIfNull(segment);
-        var payload = JsonSerializer.Serialize(
-            new AppendPayload(
-                InjectionOwnershipContract.StateProperty,
-                InjectionOwnershipContract.PendingStreamStateProperty,
-                segment.Generation,
-                segment.Sequence,
-                segment.Kind == EncodedWallpaperSegmentKind.Initialization
-                    ? "initialization"
-                    : "media",
-                segment.IsKeyFrame,
-                Convert.ToBase64String(segment.Payload.Span),
-                checked((int)InjectionLifecycleScriptModule.LeaseTimeout.TotalMilliseconds),
-                RetainedHistorySeconds),
-            SerializerOptions);
+        var payload = JsonSerializer.Serialize(CreateAppendPayload(segment), SerializerOptions);
+        return $"({AppendFunction})({payload})";
+    }
 
-        return $$"""
-            (async () => {
-              "use strict";
-              const cfg = {{payload}};
-              const pending = globalThis[cfg.pendingStateProperty];
-              const active = globalThis[cfg.stateProperty];
-              const state = pending?.generation === cfg.generation
-                ? pending
-                : active?.generation === cfg.generation
-                  ? active
-                  : null;
-              if (!state || state.cleaned) {
-                return {
-                  appended: false,
-                  published: false,
-                  reason: "generation-not-owned",
-                  sequence: cfg.sequence
-                };
+    internal static AppendPayload CreateAppendPayload(EncodedWallpaperSegment segment)
+    {
+        ArgumentNullException.ThrowIfNull(segment);
+        return new AppendPayload(
+            InjectionOwnershipContract.StateProperty,
+            InjectionOwnershipContract.PendingStreamStateProperty,
+            segment.Generation,
+            segment.Sequence,
+            segment.Kind == EncodedWallpaperSegmentKind.Initialization
+                ? "initialization"
+                : "media",
+            segment.IsKeyFrame,
+            segment.Payload,
+            checked((int)InjectionLifecycleScriptModule.LeaseTimeout.TotalMilliseconds),
+            RetainedHistorySeconds);
+    }
+
+    // The array lives only for the lifetime of a single remote handle. No partial
+    // segment is published to the page, even if the transfer is cancelled.
+    internal const string StartTransferFunction = "part => [part]";
+    internal const string ContinueTransferFunction = "(parts, part) => parts.push(part)";
+
+    // A stable function lets V8 reuse the script. Send the segment as a separate
+    // argument so the JSON writer can encode its bytes directly into the CDP message.
+    internal const string AppendFunction =
+        """
+        async (cfg, parts) => {
+          "use strict";
+          const pending = globalThis[cfg.pendingStateProperty];
+          const active = globalThis[cfg.stateProperty];
+          const state = pending?.generation === cfg.generation
+            ? pending
+            : active?.generation === cfg.generation
+              ? active
+              : null;
+          if (!state || state.cleaned) {
+            return {
+              appended: false,
+              published: false,
+              reason: "generation-not-owned",
+              sequence: cfg.sequence
+            };
+          }
+
+          try {
+            if (!state.sourceBuffer || state.sourceBuffer.updating ||
+                cfg.sequence <= state.lastSequence) {
+              throw new DOMException(
+                "The encoded segment cannot be appended in the current state.",
+                "InvalidStateError");
+            }
+            if (cfg.kind === "initialization") {
+              if (state.initializationAppended || cfg.sequence !== 0 || cfg.isKeyFrame) {
+                throw new DOMException(
+                  "The initialization segment violates the stream contract.",
+                  "DataError");
+              }
+            } else if (!state.initializationAppended ||
+                       (!state.firstKeyFrameAppended && !cfg.isKeyFrame)) {
+              throw new DOMException(
+                "A key frame is required before media publication.",
+                "DataError");
+            }
+
+            if (parts) {
+              parts.push(cfg.payloadBase64);
+              cfg.payloadBase64 = parts.join("");
+            }
+            let bytes;
+            if (typeof Uint8Array.fromBase64 === "function") {
+              bytes = Uint8Array.fromBase64(cfg.payloadBase64);
+            } else {
+              const binary = atob(cfg.payloadBase64);
+              bytes = new Uint8Array(binary.length);
+              for (let index = 0; index < binary.length; index += 1) {
+                bytes[index] = binary.charCodeAt(index);
+              }
+            }
+            const mutateSourceBuffer = (mutation, timeoutMessage) =>
+              new Promise((resolve, reject) => {
+              const sourceBuffer = state.sourceBuffer;
+              const timeout = setTimeout(() => {
+                cleanup();
+                reject(new DOMException(
+                  timeoutMessage,
+                  "TimeoutError"));
+              }, cfg.appendTimeoutMs);
+              const cleanup = () => {
+                clearTimeout(timeout);
+                sourceBuffer.removeEventListener("updateend", onUpdateEnd);
+                sourceBuffer.removeEventListener("error", onError);
+                sourceBuffer.removeEventListener("abort", onAbort);
+              };
+              const onUpdateEnd = () => { cleanup(); resolve(); };
+              const onError = () => {
+                cleanup();
+                reject(new DOMException(
+                  "SourceBuffer rejected the encoded segment.",
+                  "DataError"));
+              };
+              const onAbort = () => {
+                cleanup();
+                reject(new DOMException(
+                  "SourceBuffer append was aborted.",
+                  "AbortError"));
+              };
+              sourceBuffer.addEventListener("updateend", onUpdateEnd, { once: true });
+              sourceBuffer.addEventListener("error", onError, { once: true });
+              sourceBuffer.addEventListener("abort", onAbort, { once: true });
+              try {
+                mutation(sourceBuffer);
+              } catch (error) {
+                cleanup();
+                reject(error);
+              }
+            });
+
+            const trimBufferedHistory = async () => {
+              const sourceBuffer = state.sourceBuffer;
+              const currentTime = Number(state.media.currentTime);
+              if (!sourceBuffer || sourceBuffer.updating ||
+                  !Number.isFinite(currentTime)) {
+                return false;
               }
 
-              try {
-                if (!state.sourceBuffer || state.sourceBuffer.updating ||
-                    cfg.sequence <= state.lastSequence) {
-                  throw new DOMException(
-                    "The encoded segment cannot be appended in the current state.",
-                    "InvalidStateError");
+              const buffered = sourceBuffer.buffered;
+              if (!buffered.length) return false;
+              // Chromium may freeze video playback in an occluded window while the
+              // producer continues. A frozen playback clock cannot bound the queue.
+              let horizon = currentTime;
+              if (document.hidden || state.motionQuery?.matches) {
+                const end = buffered.end(buffered.length - 1);
+                if (end - currentTime > 4) {
+                  state.resumeAtLiveEdge = true;
+                  horizon = end;
                 }
-                if (cfg.kind === "initialization") {
-                  if (state.initializationAppended || cfg.sequence !== 0 || cfg.isKeyFrame) {
-                    throw new DOMException(
-                      "The initialization segment violates the stream contract.",
-                      "DataError");
-                  }
-                } else if (!state.initializationAppended ||
-                           (!state.firstKeyFrameAppended && !cfg.isKeyFrame)) {
-                  throw new DOMException(
-                    "A key frame is required before media publication.",
-                    "DataError");
-                }
+              }
+              const earliestStart = buffered.start(0);
+              const removeBefore = horizon - cfg.retainedHistorySeconds;
+              if (!Number.isFinite(earliestStart) ||
+                  removeBefore <= earliestStart + 0.05) {
+                return false;
+              }
 
-                const binary = atob(cfg.payloadBase64);
-                const bytes = new Uint8Array(binary.length);
-                for (let index = 0; index < binary.length; index += 1) {
-                  bytes[index] = binary.charCodeAt(index);
-                }
-                const mutateSourceBuffer = (mutation, timeoutMessage) =>
-                  new Promise((resolve, reject) => {
-                  const sourceBuffer = state.sourceBuffer;
-                  const timeout = setTimeout(() => {
-                    cleanup();
-                    reject(new DOMException(
-                      timeoutMessage,
-                      "TimeoutError"));
-                  }, cfg.appendTimeoutMs);
-                  const cleanup = () => {
-                    clearTimeout(timeout);
-                    sourceBuffer.removeEventListener("updateend", onUpdateEnd);
-                    sourceBuffer.removeEventListener("error", onError);
-                    sourceBuffer.removeEventListener("abort", onAbort);
-                  };
-                  const onUpdateEnd = () => { cleanup(); resolve(); };
-                  const onError = () => {
-                    cleanup();
-                    reject(new DOMException(
-                      "SourceBuffer rejected the encoded segment.",
-                      "DataError"));
-                  };
-                  const onAbort = () => {
-                    cleanup();
-                    reject(new DOMException(
-                      "SourceBuffer append was aborted.",
-                      "AbortError"));
-                  };
-                  sourceBuffer.addEventListener("updateend", onUpdateEnd, { once: true });
-                  sourceBuffer.addEventListener("error", onError, { once: true });
-                  sourceBuffer.addEventListener("abort", onAbort, { once: true });
-                  try {
-                    mutation(sourceBuffer);
-                  } catch (error) {
-                    cleanup();
-                    reject(error);
-                  }
-                });
+              await mutateSourceBuffer(
+                buffer => buffer.remove(earliestStart, removeBefore),
+                "SourceBuffer did not acknowledge history removal in time.");
+              return true;
+            };
 
-                const trimBufferedHistory = async () => {
-                  const sourceBuffer = state.sourceBuffer;
-                  const currentTime = Number(state.media.currentTime);
-                  if (!sourceBuffer || sourceBuffer.updating ||
-                      !Number.isFinite(currentTime) ||
-                      currentTime <= cfg.retainedHistorySeconds ||
-                      sourceBuffer.buffered.length === 0) {
-                    return false;
-                  }
-
-                  let earliestStart = Number.POSITIVE_INFINITY;
-                  for (let index = 0; index < sourceBuffer.buffered.length; index += 1) {
-                    earliestStart = Math.min(
-                      earliestStart,
-                      sourceBuffer.buffered.start(index));
-                  }
-                  const removeBefore = currentTime - cfg.retainedHistorySeconds;
-                  if (!Number.isFinite(earliestStart) ||
-                      removeBefore <= earliestStart + 0.05) {
-                    return false;
-                  }
-
-                  await mutateSourceBuffer(
-                    buffer => buffer.remove(earliestStart, removeBefore),
-                    "SourceBuffer did not acknowledge history removal in time.");
-                  return true;
-                };
-
-                await trimBufferedHistory();
-                try {
-                  await mutateSourceBuffer(
-                    sourceBuffer => sourceBuffer.appendBuffer(bytes),
-                    "SourceBuffer did not acknowledge the segment in time.");
-                } catch (error) {
-                  if (error?.name !== "QuotaExceededError" ||
-                      !await trimBufferedHistory()) {
-                    throw error;
-                  }
-                  await mutateSourceBuffer(
-                    sourceBuffer => sourceBuffer.appendBuffer(bytes),
-                    "SourceBuffer did not acknowledge the retried segment in time.");
-                }
-                await trimBufferedHistory();
-
-                if (state.cleaned ||
-                    (globalThis[cfg.pendingStateProperty] !== state &&
-                     globalThis[cfg.stateProperty] !== state)) {
-                  return {
-                    appended: false,
-                    published: false,
-                    reason: "generation-not-owned",
-                    sequence: cfg.sequence
-                  };
-                }
-                state.lastSequence = cfg.sequence;
-                if (cfg.kind === "initialization") {
-                  state.initializationAppended = true;
-                } else if (cfg.isKeyFrame) {
-                  state.firstKeyFrameAppended = true;
-                }
-                const publishedNow = state.publish();
-                return {
-                  appended: true,
-                  published: state.published,
-                  reason: publishedNow ? "published" : "appended",
-                  sequence: cfg.sequence
-                };
-              } catch (error) {
-                state.cleanup("stream-append-failed");
+            await trimBufferedHistory();
+            try {
+              await mutateSourceBuffer(
+                sourceBuffer => sourceBuffer.appendBuffer(bytes),
+                "SourceBuffer did not acknowledge the segment in time.");
+            } catch (error) {
+              if (error?.name !== "QuotaExceededError" ||
+                  !await trimBufferedHistory()) {
                 throw error;
               }
+              await mutateSourceBuffer(
+                sourceBuffer => sourceBuffer.appendBuffer(bytes),
+                "SourceBuffer did not acknowledge the retried segment in time.");
+            }
+            await trimBufferedHistory();
+
+            if (state.cleaned ||
+                (globalThis[cfg.pendingStateProperty] !== state &&
+                 globalThis[cfg.stateProperty] !== state)) {
+              return {
+                appended: false,
+                published: false,
+                reason: "generation-not-owned",
+                sequence: cfg.sequence
+              };
+            }
+            state.lastSequence = cfg.sequence;
+            state.lastAppendAt = performance.now();
+            if (state.prerollTimer) {
+              state.updatePlayback();
+            } else {
+              state.catchUpAfterSuspension();
+            }
+            if (cfg.kind === "initialization") {
+              state.initializationAppended = true;
+            } else if (cfg.isKeyFrame) {
+              state.firstKeyFrameAppended = true;
+            }
+            const publishedNow = state.publish();
+            return {
+              appended: true,
+              published: state.published,
+              pageHidden: document.hidden && !state.hostPaused && !state.motionQuery?.matches,
+              reason: publishedNow ? "published" : "appended",
+              sequence: cfg.sequence
+            };
+          } catch (error) {
+            state.cleanup("stream-append-failed");
+            throw error;
+          }
+        }
+        """;
+
+    internal static string BuildPlaybackHeartbeat(long generation)
+    {
+        var heartbeat = InjectionLifecycleScriptModule.BuildHeartbeat(generation);
+        var stateKey = JsonSerializer.Serialize(InjectionOwnershipContract.StateProperty);
+        return $$"""
+            (() => {
+              if (!({{heartbeat}})) return {{(int)DynamicWallpaperHeartbeat.Rejected}};
+              const media = globalThis[{{stateKey}}].media;
+              return document.hidden && media.paused
+                ? {{(int)DynamicWallpaperHeartbeat.HiddenAndPaused}}
+                : {{(int)DynamicWallpaperHeartbeat.Active}};
             })()
             """;
     }
@@ -557,16 +656,18 @@ internal static class EncodedStreamInjectionScriptModule
         double FrameRate,
         int HeartbeatIntervalMs,
         int LeaseTimeoutMs,
+        bool GlassEnabled,
+        bool AdvancedSurfacesEnabled,
         string StyleSheet);
 
-    private sealed record AppendPayload(
+    internal sealed record AppendPayload(
         string StateProperty,
         string PendingStateProperty,
         long Generation,
         long Sequence,
         string Kind,
         bool IsKeyFrame,
-        string PayloadBase64,
+        ReadOnlyMemory<byte> PayloadBase64,
         int AppendTimeoutMs,
         double RetainedHistorySeconds);
 }

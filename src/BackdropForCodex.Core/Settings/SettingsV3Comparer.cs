@@ -21,6 +21,7 @@ public static class SettingsV3Comparer
         if (left is null || right is null ||
             left.SchemaVersion != right.SchemaVersion ||
             left.AcceptedCdpRisk != right.AcceptedCdpRisk ||
+            left.RegionSwitchingEnabled != right.RegionSwitchingEnabled ||
             !string.Equals(
                 GetLastCompatibilityProfileId(left),
                 GetLastCompatibilityProfileId(right),
@@ -49,6 +50,7 @@ public static class SettingsV3Comparer
 
         if (left is null || right is null ||
             left.SchemaVersion != right.SchemaVersion ||
+            left.RegionSwitchingEnabled != right.RegionSwitchingEnabled ||
             !ProfilesEqual(left.Profiles, right.Profiles) ||
             !MediaCatalogEqual(left.MediaCatalog, right.MediaCatalog))
         {
@@ -59,9 +61,8 @@ public static class SettingsV3Comparer
     }
 
     /// <summary>
-    /// Compares only the currently implemented Global runtime surface. Profile/media
-    /// identifiers and future-facing settings are deliberately excluded. Any two empty
-    /// Global profiles are equivalent because both produce the official Codex background.
+    /// Only compare surfaces that the runtime can display. Empty profiles always show
+    /// the official background, independent of their visual settings.
     /// </summary>
     public static bool RuntimeEquivalent(SettingsV3? left, SettingsV3? right)
     {
@@ -81,13 +82,41 @@ public static class SettingsV3Comparer
             return false;
         }
 
+        if (!SurfaceEquals(leftProfile!, leftMedia, rightProfile!, rightMedia))
+        {
+            return false;
+        }
+
+        var switching = RegionWallpaperPlan.IsActive(left);
+        return switching == RegionWallpaperPlan.IsActive(right) &&
+            (!switching ||
+             (RegionEquals(left, right, SemanticRegion.Home) &&
+              RegionEquals(left, right, SemanticRegion.Conversation)));
+    }
+
+    private static bool RegionEquals(SettingsV3 left, SettingsV3 right, SemanticRegion region)
+    {
+        var first = RegionWallpaperPlan.Resolve(left, region);
+        var second = RegionWallpaperPlan.Resolve(right, region);
+        return first.Applied == second.Applied &&
+            SurfaceEquals(first.Profile, first.Media, second.Profile, second.Media);
+    }
+
+    private static bool SurfaceEquals(
+        WallpaperProfile leftProfile,
+        MediaReference? leftMedia,
+        WallpaperProfile rightProfile,
+        MediaReference? rightMedia)
+    {
         if (leftMedia is null || rightMedia is null)
         {
             return leftMedia is null && rightMedia is null;
         }
 
         return MediaRuntimeEquals(leftMedia, rightMedia) &&
-               leftProfile!.Fit == rightProfile!.Fit &&
+               (leftMedia.LastKnownContentKind is not (WallpaperContentKind.Scene or WallpaperContentKind.Web) ||
+                leftProfile.PerformancePolicy == rightProfile.PerformancePolicy) &&
+               leftProfile.Fit == rightProfile.Fit &&
                leftProfile.FocusX.Equals(rightProfile.FocusX) &&
                leftProfile.FocusY.Equals(rightProfile.FocusY) &&
                leftProfile.PanelOpacity.Equals(rightProfile.PanelOpacity) &&

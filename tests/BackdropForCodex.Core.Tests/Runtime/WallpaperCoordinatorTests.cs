@@ -8,7 +8,7 @@ using Xunit;
 
 namespace BackdropForCodex.Core.Tests.Runtime;
 
-public sealed class WallpaperCoordinatorTests
+public sealed partial class WallpaperCoordinatorTests
 {
     [Fact]
     public async Task DefaultCompositionWiresTheWallpaperEnginePreflight()
@@ -177,6 +177,39 @@ public sealed class WallpaperCoordinatorTests
 
         Assert.Equal([true, false], dynamicFactory.ActiveLease?.PauseStates);
         Assert.Equal(0, fixture.Injection.SetPausedCount);
+    }
+
+    [Fact]
+    public async Task ManualApplyRetriesDegradedScenesButShortcutsAndPauseKeepThePlayer()
+    {
+        var fixture = new CoordinatorFixture();
+        var provider = new FakeProjectSourceProvider(WallpaperContentKind.Scene, allowAcquire: true);
+        var factory = new FakeDynamicWallpaperActivationFactory();
+        var media = new MediaReference
+        {
+            MediaId = Guid.CreateVersion7(),
+            SourceKind = MediaSourceKind.WallpaperEngineLocalProject,
+            SourceIdentifier = @"C:\WallpaperEngine\projects\wallpaper\project.json",
+            LastKnownContentKind = WallpaperContentKind.Scene,
+        };
+        var settings = CoordinatorFixture.CreateSettings(media);
+        await using var coordinator = fixture.CreateCoordinator(
+            sourceRegistry: new WallpaperSourceProviderRegistry([fixture.SourceProvider, provider]),
+            dynamicActivationFactory: factory);
+        await fixture.ActivateAsync(coordinator, settings);
+        var lease = Assert.IsType<FakeDynamicActiveLease>(factory.ActiveLease);
+        Assert.NotNull(await coordinator.TryPromoteActiveSnapshotAsync(
+            RuntimeActivationRequest.Create(fixture.NextRevision(), settings)));
+        lease.IsBelowRequestedQuality = true;
+        Assert.Null(await coordinator.TryPromoteActiveSnapshotAsync(
+            RuntimeActivationRequest.Create(fixture.NextRevision(), settings)));
+        Assert.NotNull(await coordinator.TryPromoteActiveSnapshotAsync(
+            RuntimeActivationRequest.Create(fixture.NextRevision(), settings, RuntimeLaunchMode.EnhancedShortcut)));
+        await coordinator.SetPausedAsync(true);
+        Assert.NotNull(await coordinator.TryPromoteActiveSnapshotAsync(
+            RuntimeActivationRequest.Create(fixture.NextRevision(), settings)));
+        Assert.True(coordinator.IsPaused);
+        Assert.Equal(1, factory.ActivateCount);
     }
 
     [Fact]
@@ -1770,7 +1803,7 @@ public sealed class WallpaperCoordinatorTests
             CompatibilityCapabilityReasonCode.AvailableFromGlobalBaseline,
             coordinator.Capabilities.Global.ReasonCode);
         Assert.Equal(
-            CompatibilityCapabilityReasonCode.NotImplementedInCurrentRelease,
+            CompatibilityCapabilityReasonCode.DisabledForGeneration,
             coordinator.Capabilities.Regions.ReasonCode);
         Assert.Equal(
             CompatibilityCapabilityReasonCode.AvailableFromPresentationContract,
@@ -1984,14 +2017,16 @@ public sealed class WallpaperCoordinatorTests
         public WallpaperCoordinator CreateCoordinator(
             WallpaperCoordinatorOptions? options = null,
             IWallpaperSourceProviderRegistry? sourceRegistry = null,
-            IDynamicWallpaperActivationFactory? dynamicActivationFactory = null) => new(
+            IDynamicWallpaperActivationFactory? dynamicActivationFactory = null,
+            IWallpaperInjectionSession? injection = null,
+            IActiveWallpaperPool? pool = null) => new(
             new FakePackageLocator(() => Package),
             ProcessSource,
             Activation,
             Discovery,
             sourceRegistry ?? SourceRegistry,
-            PlaybackPool,
-            Injection,
+            pool ?? PlaybackPool,
+            injection ?? Injection,
             options ?? new WallpaperCoordinatorOptions
             {
                 DiscoveryTimeout = TimeSpan.FromSeconds(1),
@@ -2418,11 +2453,14 @@ public sealed class WallpaperCoordinatorTests
         Guid mediaId,
         IAsyncDisposable project)
         : IActiveWallpaperLease,
+          IDynamicWallpaperQualityStatus,
           IPausableActiveWallpaperLease,
           IActiveWallpaperHealthSource,
           IWallpaperInjectionCapabilitySource
     {
         private readonly IAsyncDisposable _project = project;
+
+        public bool IsBelowRequestedQuality { get; set; }
         private readonly TaskCompletionSource _completion =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -2682,6 +2720,7 @@ public sealed class WallpaperCoordinatorTests
 
     private sealed class FakeInjectionSession :
         IWallpaperInjectionSession,
+        IRegionWallpaperSession,
         IWallpaperInjectionHealthSource,
         IWallpaperInjectionCapabilitySource
     {
@@ -2698,7 +2737,80 @@ public sealed class WallpaperCoordinatorTests
 
         public bool IsActive { get; private set; }
 
-        public long Generation => LastOptions?.Generation ?? 0;
+        public long Generation => LastOptions?.Generation ?? ObservationGeneration;
+
+        public long ObservationGeneration { get; private set; }
+
+        public Action<SemanticRegion>? OnRegionChanged { get; private set; }
+
+        public SemanticRegion CurrentRegion { get; set; } = SemanticRegion.Home;
+
+        public int SurfaceClears { get; private set; }
+
+        public bool RequiresSurfaceRefresh { get; set; }
+
+        public Task<SemanticRegion> StartObservingAsync(
+            VerifiedCdpEndpoint endpoint,
+            long generation,
+            Action<SemanticRegion> changed,
+            CancellationToken cancellationToken)
+        {
+            LastEndpoint = endpoint;
+            LastOptions = null;
+            ObservationGeneration = generation;
+            OnRegionChanged = changed;
+            var previous = Capabilities;
+            var shell = PresentationContractCatalog.Match(
+                PresentationEvidence.FullySupported with { RegionProbeEnabled = true },
+                finalizeBaselineFallback: true);
+            Capabilities = shell.Capabilities;
+            PresentationContract = shell.Snapshot;
+            CapabilitiesChanged?.Invoke(this, new WallpaperInjectionCapabilitiesChangedEventArgs(
+                generation, previous, Capabilities, PresentationContract));
+            IsActive = true;
+            return Task.FromResult(CurrentRegion);
+        }
+
+        public async Task<SemanticRegion> ApplySurfaceAsync(
+            SemanticRegion expected,
+            WallpaperInjectionOptions options,
+            CancellationToken cancellationToken)
+        {
+            Assert.Equal(ObservationGeneration, options.Generation);
+            if (CurrentRegion == expected)
+            {
+                if (RequiresSurfaceRefresh || options != LastOptions)
+                {
+                    await ApplyAsync(LastEndpoint!, options, cancellationToken);
+                }
+
+                RequiresSurfaceRefresh = false;
+            }
+
+            return CurrentRegion;
+        }
+
+        public Task<SemanticRegion> ClearSurfaceAsync(
+            long generation,
+            SemanticRegion expected,
+            CancellationToken cancellationToken)
+        {
+            Assert.Equal(ObservationGeneration, generation);
+            if (CurrentRegion == expected)
+            {
+                SurfaceClears++;
+                LastOptions = null;
+                RequiresSurfaceRefresh = false;
+            }
+
+            return Task.FromResult(CurrentRegion);
+        }
+
+        public void SwitchTo(SemanticRegion region)
+        {
+            CurrentRegion = region;
+            OnRegionChanged!(region);
+        }
 
         public int ApplyCount { get; private set; }
 
@@ -2743,7 +2855,9 @@ public sealed class WallpaperCoordinatorTests
             LastEndpoint = endpoint;
             LastOptions = options;
             var previous = Capabilities;
-            var baseline = PresentationContractCatalog.CreateFullySupportedCapabilities();
+            var baseline = ObservationGeneration == options.Generation
+                ? Capabilities
+                : PresentationContractCatalog.CreateFullySupportedCapabilities();
             Capabilities = ApplyCapabilities is null
                 ? baseline
                 : baseline.DowngradeWith(ApplyCapabilities);
@@ -2783,6 +2897,8 @@ public sealed class WallpaperCoordinatorTests
             cancellationToken.ThrowIfCancellationRequested();
             Events.Add("injection-stop");
             IsActive = false;
+            OnRegionChanged = null;
+            ObservationGeneration = 0;
             LastOptions = null;
             Capabilities = CompatibilityCapabilities.AllUnavailable(
                 CompatibilityCapabilityReasonCode.DisabledForGeneration);

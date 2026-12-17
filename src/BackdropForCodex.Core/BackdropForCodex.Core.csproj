@@ -14,6 +14,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Injection/Templates/Install.js"
                       LogicalName="BackdropForCodex.Core.Injection.Templates.Install.js" />
+    <EmbeddedResource Include="Injection/Templates/IndexSurfaceClasses.js"
+                      LogicalName="BackdropForCodex.Core.Injection.Templates.IndexSurfaceClasses.js" />
     <EmbeddedResource Include="Injection/Templates/Wallpaper.css"
                       LogicalName="BackdropForCodex.Core.Injection.Templates.Wallpaper.css" />
   </ItemGroup>

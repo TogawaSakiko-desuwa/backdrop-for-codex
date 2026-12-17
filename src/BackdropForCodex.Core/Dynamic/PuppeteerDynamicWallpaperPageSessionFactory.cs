@@ -851,6 +851,11 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
         public long LastAcknowledgedKeyFrameSequence =>
             RequirePageStream().LastAcknowledgedKeyFrameSequence;
 
+        public DynamicWallpaperQualityRecovery QualityRecovery =>
+            RequirePageStream().QualityRecovery;
+
+        public DynamicWallpaperVisibility Visibility => RequirePageStream().Visibility;
+
         public ValueTask SetPausedAsync(
             bool paused,
             CancellationToken cancellationToken = default) =>
@@ -951,7 +956,7 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
 
                 await heartbeatWait.ConfigureAwait(false);
                 Exception? transportFailure = null;
-                var heartbeatAccepted = false;
+                var heartbeat = DynamicWallpaperHeartbeat.Rejected;
                 try
                 {
                     var verification = await connection
@@ -973,7 +978,7 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
                                 DynamicWallpaperPageSessionFailureKind.PageOwnershipNotProven);
                         }
 
-                        heartbeatAccepted = await _page
+                        heartbeat = await _page
                             .HeartbeatAsync(Generation, _stop.Token)
                             .ConfigureAwait(false);
                     }
@@ -985,7 +990,8 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
                     transportFailure = exception;
                 }
 
-                if (!heartbeatAccepted)
+                pageStream.Visibility.Observe(heartbeat);
+                if (heartbeat == DynamicWallpaperHeartbeat.Rejected)
                 {
                     consecutiveHeartbeatFailures++;
                     if (consecutiveHeartbeatFailures < MaximumConsecutiveHeartbeatFailures)
@@ -1125,7 +1131,7 @@ internal interface IDynamicWallpaperVerifiedPage
     IEncodedWallpaperPageSink CreateEncodedStreamSink(
         CompatibilityCapabilities capabilities);
 
-    ValueTask<bool> HeartbeatAsync(
+    ValueTask<DynamicWallpaperHeartbeat> HeartbeatAsync(
         long generation,
         CancellationToken cancellationToken = default);
 }
@@ -1417,21 +1423,23 @@ internal sealed class PuppeteerDynamicWallpaperVerifiedPage :
         return new PuppeteerEncodedWallpaperPageSink(_page, capabilities);
     }
 
-    public async ValueTask<bool> HeartbeatAsync(
+    public async ValueTask<DynamicWallpaperHeartbeat> HeartbeatAsync(
         long generation,
         CancellationToken cancellationToken = default)
     {
         try
         {
-            return await _page
-                .EvaluateExpressionAsync<bool>(
-                    InjectionScriptBuilder.BuildHeartbeat(generation))
+            var result = await _page
+                .EvaluateExpressionAsync<int>(
+                    EncodedStreamInjectionScriptModule.BuildPlaybackHeartbeat(generation))
                 .WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
+            var heartbeat = (DynamicWallpaperHeartbeat)result;
+            return Enum.IsDefined(heartbeat) ? heartbeat : DynamicWallpaperHeartbeat.Rejected;
         }
         catch (PuppeteerException)
         {
-            return false;
+            return DynamicWallpaperHeartbeat.Rejected;
         }
     }
 }

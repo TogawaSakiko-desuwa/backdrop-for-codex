@@ -113,7 +113,7 @@
     </VisualStateManager.VisualStateGroups>
 
     <Border Style="{DynamicResource WorkbenchRailBorderStyle}">
-      <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+      <ScrollViewer x:Name="RailScroll" HorizontalScrollBarVisibility="Disabled"
                     VerticalScrollBarVisibility="Auto"
                     CanContentScroll="False"
                     PanningMode="VerticalOnly"
@@ -135,9 +135,16 @@
           <Grid x:Name="ExpandedSourcesHeader" Margin="8,0,4,8">
             <TextBlock Text="{localization:Loc Section_Sources, Fallback=Sources}"
                        Style="{DynamicResource WorkbenchRailSectionHeadingTextStyle}" />
+            <ui:Button x:Name="ExpandedGalleryButton" Padding="0" HorizontalAlignment="Right"
+                       Margin="0,0,36,0" VerticalAlignment="Center"
+                       Style="{DynamicResource WorkbenchIconButtonStyle}"
+                       IsEnabled="{Binding CanChooseMedia, ElementName=Root}"
+                       ToolTip="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
+                       AutomationProperties.Name="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
+                       Click="Gallery_Click">
+              <ui:SymbolIcon Symbol="ImageMultiple24" FontSize="16" />
+            </ui:Button>
             <ui:Button x:Name="ExpandedWallpaperEngineRefreshButton"
-                       Width="28"
-                       Height="28"
                        Padding="0"
                        HorizontalAlignment="Right"
                        VerticalAlignment="Center"
@@ -181,6 +188,33 @@
             <ui:SymbolIcon Symbol="FolderOpen24" />
           </ui:Button>
 
+          <ui:Button x:Name="CompactGalleryButton" Width="40" Height="40" Margin="4,6,4,0" Padding="0"
+                     Visibility="Collapsed" Style="{DynamicResource WorkbenchIconButtonStyle}"
+                     IsEnabled="{Binding CanChooseMedia, ElementName=Root}"
+                     ToolTip="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
+                     AutomationProperties.Name="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
+                     Click="Gallery_Click">
+            <ui:SymbolIcon Symbol="ImageMultiple24" />
+          </ui:Button>
+
+          <ui:Button x:Name="ExpandedStudioButton" Margin="4,6,4,0"
+                     Style="{DynamicResource WorkbenchRailActionButtonStyle}"
+                     IsEnabled="{Binding CanChooseMedia, ElementName=Root}"
+                     AutomationProperties.Name="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}"
+                     Click="Studio_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="Sparkle24" VerticalAlignment="Center" />
+              <TextBlock Margin="8,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="CompactStudioButton" Width="40" Height="40" Margin="4,6,4,0" Padding="0"
+                     Style="{DynamicResource WorkbenchIconButtonStyle}" Visibility="Collapsed"
+                     ToolTip="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}"
+                     AutomationProperties.Name="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}"
+                     IsEnabled="{Binding CanChooseMedia, ElementName=Root}" Click="Studio_Click">
+            <ui:SymbolIcon Symbol="Sparkle24" />
+          </ui:Button>
           <Grid Margin="4,8,4,0">
             <ui:Button x:Name="ExpandedWallpaperEngineButton"
                        MinHeight="52"
@@ -269,6 +303,7 @@
           </ui:Button>
 
           <Border x:Name="SourcesGroupDivider"
+                  Visibility="{Binding Visibility, ElementName=RecentsSection}"
                   Style="{DynamicResource WorkbenchRailDividerStyle}" />
 
           <views:WallpaperRecentsSection x:Name="RecentsSection"

@@ -4,10 +4,20 @@ using BackdropForCodex.Core.Settings;
 namespace BackdropForCodex.App.Models;
 
 /// <summary>
-/// UI-facing immutable projection of the canonical V2 workspace state.
+/// UI-facing immutable projection of the canonical workspace state.
 /// </summary>
 public sealed class WallpaperConfigurationState
 {
+    // Workspace state already owns validated, deeply isolated read-only snapshots.
+    // Slider and focus changes should not clone the catalog and all three states again.
+    private WallpaperConfigurationState(WallpaperWorkspaceState workspace)
+    {
+        Draft = workspace.Draft;
+        SavedDesired = workspace.SavedDesired;
+        ActiveSnapshot = workspace.ActiveSnapshot;
+        Surface = workspace.RuntimeSurface;
+    }
+
     private WallpaperConfigurationState(
         SettingsV3 draft,
         SettingsV3 savedDesired,
@@ -29,7 +39,7 @@ public sealed class WallpaperConfigurationState
     public WallpaperRuntimeSurface Surface { get; }
 
     public bool IsRuntimeActive =>
-        Surface.Kind == WallpaperRuntimeSurfaceKind.MediaActive;
+        Surface.Kind == WallpaperRuntimeSurfaceKind.MediaActive || Surface.Region is not null;
 
     public bool HasUnsavedChanges =>
         !SettingsV3Comparer.UiDirtyEquals(Draft, SavedDesired);
@@ -56,11 +66,7 @@ public sealed class WallpaperConfigurationState
         WallpaperWorkspaceState workspace)
     {
         ArgumentNullException.ThrowIfNull(workspace);
-        return new WallpaperConfigurationState(
-            workspace.Draft,
-            workspace.SavedDesired,
-            workspace.ActiveSnapshot,
-            workspace.RuntimeSurface);
+        return new WallpaperConfigurationState(workspace);
     }
 
     public WallpaperConfigurationState WithDraft(SettingsV3 draft) =>

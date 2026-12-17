@@ -11,6 +11,144 @@ public sealed class WallpaperWorkspaceCoordinatorTests
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
     [Fact]
+    public async Task SaveOnlyPersistsThePagePlanWithoutResolvingFilesConsentingOrActivating()
+    {
+        var initial = SettingsV3.CreateDefault();
+        var repository = new ControllableSettingsRepository(initial);
+        var runtime = new ControllableRuntime();
+        var provider = new ControllableSourceProvider();
+        await using var coordinator = await CreateCoordinatorAsync(repository, runtime, provider);
+        var draft = CreateMediaSettings("offline", 1);
+        var id = draft.Profiles[0].ProfileId;
+        coordinator.ReplaceDraft(draft with
+        {
+            RegionSwitchingEnabled = true,
+            RegionBindings = new Dictionary<SemanticRegion, Guid>
+            {
+                [SemanticRegion.Global] = id,
+                [SemanticRegion.Home] = id,
+            },
+            RecentMediaIds = [draft.MediaCatalog[0].MediaId],
+        });
+
+        var saved = await coordinator.SaveDraftAsync().WaitAsync(TestTimeout);
+
+        Assert.Equal("offline", ProfileName(saved));
+        Assert.True(saved.RegionSwitchingEnabled);
+        Assert.Equal(id, saved.RegionBindings[SemanticRegion.Home]);
+        Assert.False(saved.AcceptedCdpRisk);
+        Assert.Empty(saved.RecentMediaIds);
+        Assert.True(SettingsV3Comparer.DurableEquals(saved, coordinator.State.SavedDesired));
+        Assert.True(SettingsV3Comparer.DurableEquals(saved, coordinator.State.Draft));
+        Assert.False(coordinator.State.IsDraftDirty);
+        Assert.Equal(1, repository.SaveCount);
+        Assert.Equal(0, provider.ResolveCount);
+        Assert.Empty(runtime.Requests);
+        Assert.Equal(0, runtime.ActivateCount + runtime.PromoteCount + runtime.RestoreOfficialCount);
+    }
+
+    [Fact]
+    public async Task SaveOnlyLeavesTheRunningWallpaperAndRecentsIntactAndKeepsConcurrentEdits()
+    {
+        var initial = CreateMediaSettings("on screen", 1);
+        initial = initial with { RecentMediaIds = [initial.MediaCatalog[0].MediaId] };
+        var repository = new ControllableSettingsRepository(initial);
+        var runtime = new ControllableRuntime(initial, initialGeneration: 41);
+        var provider = new ControllableSourceProvider();
+        await using var coordinator = await CreateCoordinatorAsync(repository, runtime, provider);
+        var before = coordinator.State;
+        var barrier = new AsyncCheckpoint();
+        repository.BeforeSaveAsync = (_, _, token) => barrier.WaitAsync(token);
+        coordinator.ReplaceDraft(CreateMediaSettings("selected", 2) with { AcceptedCdpRisk = false });
+        var saving = coordinator.SaveDraftAsync();
+        await barrier.Entered.Task.WaitAsync(TestTimeout);
+        try
+        {
+            coordinator.ReplaceDraft(CreateMediaSettings("still editing", 3));
+        }
+        finally
+        {
+            barrier.Release.TrySetResult();
+        }
+
+        var saved = await saving.WaitAsync(TestTimeout);
+
+        Assert.Equal("selected", ProfileName(saved));
+        Assert.True(saved.AcceptedCdpRisk);
+        Assert.Equal(initial.RecentMediaIds, saved.RecentMediaIds);
+        Assert.Equal(initial.MediaCatalog[0], saved.FindMedia(initial.RecentMediaIds[0]));
+        Assert.Equal("still editing", ProfileName(coordinator.State.Draft));
+        Assert.True(coordinator.State.IsDraftDirty);
+        Assert.Equal(before.LatestRevision, coordinator.State.LatestRevision);
+        Assert.Equal(before.RuntimeSurface, coordinator.State.RuntimeSurface);
+        Assert.True(SettingsV3Comparer.DurableEquals(before.ActiveSnapshot, coordinator.State.ActiveSnapshot));
+        Assert.False(coordinator.State.IsSavedDesiredActive);
+        Assert.Equal(0, provider.ResolveCount);
+        Assert.Equal(0, runtime.ActivateCount + runtime.PromoteCount + runtime.RestoreOfficialCount);
+    }
+
+    [Fact]
+    public async Task SaveOnlyCapturesTheSubmittedDraftAndSerializesBehindExplicitRiskAcceptance()
+    {
+        var initial = SettingsV3.CreateDefault();
+        var repository = new ControllableSettingsRepository(initial);
+        var runtime = new ControllableRuntime();
+        await using var coordinator = await CreateCoordinatorAsync(
+            repository, runtime, new ControllableSourceProvider());
+        var barrier = new AsyncCheckpoint();
+        repository.BeforeSaveAsync = (call, _, token) =>
+            call == 1 ? barrier.WaitAsync(token) : Task.CompletedTask;
+
+        var accepting = coordinator.SetRiskAcceptanceAsync(true);
+        await barrier.Entered.Task.WaitAsync(TestTimeout);
+        coordinator.ReplaceDraft(RenameGlobalProfile(initial, "submitted"));
+        var saving = coordinator.SaveDraftAsync();
+        coordinator.ReplaceDraft(RenameGlobalProfile(initial, "newer"));
+        barrier.Release.TrySetResult();
+        await accepting.WaitAsync(TestTimeout);
+        var saved = await saving.WaitAsync(TestTimeout);
+
+        Assert.True(saved.AcceptedCdpRisk);
+        Assert.Equal("submitted", ProfileName(saved));
+        Assert.Equal("newer", ProfileName(coordinator.State.Draft));
+        Assert.True(coordinator.State.Draft.AcceptedCdpRisk);
+        Assert.True(coordinator.State.IsDraftDirty);
+    }
+
+    [Fact]
+    public async Task FailedOrCanceledSaveOnlyLeavesTheDraftAvailableForRetry()
+    {
+        var initial = CreateMediaSettings("old", 1);
+        var repository = new ControllableSettingsRepository(initial);
+        var runtime = new ControllableRuntime(initial, initialGeneration: 41);
+        await using var coordinator = await CreateCoordinatorAsync(
+            repository, runtime, new ControllableSourceProvider());
+        coordinator.ReplaceDraft(RenameGlobalProfile(initial, "retry"));
+        var barrier = new AsyncCheckpoint();
+        repository.BeforeSaveAsync = (call, _, token) => call switch
+        {
+            1 => Task.FromException(new IOException("unavailable")),
+            2 => barrier.WaitAsync(token),
+            _ => Task.CompletedTask,
+        };
+        await Assert.ThrowsAsync<IOException>(() => coordinator.SaveDraftAsync());
+        using var cancellation = new CancellationTokenSource();
+        var saving = coordinator.SaveDraftAsync(cancellation.Token);
+        await barrier.Entered.Task.WaitAsync(TestTimeout);
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => saving.WaitAsync(TestTimeout));
+
+        Assert.True(coordinator.State.IsDraftDirty);
+        Assert.Equal("old", ProfileName(coordinator.State.SavedDesired));
+        Assert.Equal("old", ProfileName(coordinator.State.ActiveSnapshot!));
+        Assert.Equal("retry", ProfileName(coordinator.State.Draft));
+        await coordinator.SaveDraftAsync().WaitAsync(TestTimeout);
+        Assert.False(coordinator.State.IsDraftDirty);
+        Assert.Equal("retry", ProfileName(coordinator.State.SavedDesired));
+        Assert.Equal("old", ProfileName(coordinator.State.ActiveSnapshot!));
+    }
+
+    [Fact]
     public async Task InitializePreservesProviderUnavailableWallpaperMetadataAndRecents()
     {
         var media = new MediaReference

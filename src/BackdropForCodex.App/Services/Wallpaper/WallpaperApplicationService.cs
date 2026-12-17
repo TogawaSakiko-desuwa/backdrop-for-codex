@@ -6,6 +6,7 @@ using BackdropForCodex.Core.Runtime;
 using BackdropForCodex.Core.Settings;
 using BackdropForCodex.Core.Shortcuts;
 using BackdropForCodex.App.Services.Media;
+using BackdropForCodex.App.Services.Preferences;
 
 namespace BackdropForCodex.App.Services.Wallpaper;
 
@@ -67,6 +68,8 @@ public interface IWallpaperApplicationService : IAsyncDisposable
         CancellationToken cancellationToken = default);
 
     void CancelLatestApply();
+
+    Task<SettingsV3> SaveDraftAsync(CancellationToken cancellationToken = default);
 
     Task<SettingsV3> SetRiskAcceptanceAsync(
         bool accepted,
@@ -234,7 +237,8 @@ public sealed class WallpaperApplicationService :
             .ApplyAsync(launchMode, expectedSourceResolution, cancellationToken)
             .ConfigureAwait(false);
 
-        if (!ShouldCreateShortcut(activation.Outcome))
+        if (!ShouldCreateShortcut(activation.Outcome) &&
+            !(activation.Outcome == RuntimeActivationOutcome.Official && activation.Surface.Region is not null))
         {
             return new WallpaperApplyResult(
                 activation,
@@ -264,6 +268,9 @@ public sealed class WallpaperApplicationService :
         outcome == RuntimeActivationOutcome.MediaActive;
 
     public void CancelLatestApply() => _workspace.CancelLatestApply();
+
+    public Task<SettingsV3> SaveDraftAsync(CancellationToken cancellationToken = default) =>
+        _workspace.SaveDraftAsync(cancellationToken);
 
     public Task<SettingsV3> SetRiskAcceptanceAsync(
         bool accepted,
@@ -299,14 +306,17 @@ public sealed class WallpaperApplicationService :
     public DesktopShortcutWriteResult CreateOrUpdateShortcut()
     {
         EnsureSupportedPlatform();
-        return WindowsDesktopShortcutService.CreateOrUpdate();
+        return WindowsDesktopShortcutService.CreateOrUpdate(CurrentShortcut());
     }
 
     public DesktopShortcutDeleteResult DeleteOwnedShortcut()
     {
         EnsureSupportedPlatform();
-        return WindowsDesktopShortcutService.DeleteIfOwned();
+        return WindowsDesktopShortcutService.DeleteIfOwned(CurrentShortcut());
     }
+
+    private static DesktopShortcutPlan CurrentShortcut() =>
+        DesktopShortcutPlan.ForCurrentProcess(localPreview: AppStoragePaths.IsLocalPreview);
 
     public async ValueTask DisposeAsync()
     {

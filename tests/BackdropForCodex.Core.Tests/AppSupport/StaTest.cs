@@ -15,6 +15,21 @@ internal static class StaTest
     private static Application? _application;
     private static Window? _lifetimeWindow;
 
+    public static void PumpUntil(Func<bool> condition)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (elapsed.Elapsed > TimeSpan.FromSeconds(5))
+            {
+                throw new TimeoutException("The expected WPF state did not arrive.");
+            }
+
+            Dispatcher.CurrentDispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+            Thread.Yield();
+        }
+    }
+
     public static void Run(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
@@ -111,20 +126,23 @@ internal static class StaTest
         resources.MergedDictionaries.Add(new ControlsDictionary());
         application.Resources = resources;
 
+        // Match App.xaml. Testing without the workbench styles omits the command
+        // bar insets and gives different hit boxes at fractional DPI.
+        resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("/BackdropForCodex;component/Themes/WorkbenchTheme.xaml", UriKind.Relative),
+        });
         resources["AppIconImage"] = CreateAppIconImage();
         resources["PageHeadingStyle"] = CreateTextStyle(
-            application,
             fontSize: 28,
             fontWeight: FontWeights.SemiBold,
             foregroundResource: "TextFillColorPrimaryBrush");
         resources["SectionHeadingStyle"] = CreateTextStyle(
-            application,
             fontSize: 16,
             fontWeight: FontWeights.SemiBold,
             foregroundResource: "TextFillColorPrimaryBrush");
 
         var captionStyle = CreateTextStyle(
-            application,
             fontSize: 12,
             foregroundResource: "TextFillColorSecondaryBrush");
         captionStyle.Setters.Add(
@@ -132,7 +150,6 @@ internal static class StaTest
         resources["CaptionTextStyle"] = captionStyle;
 
         var inspectorLabelStyle = CreateTextStyle(
-            application,
             fontSize: 13,
             fontWeight: FontWeights.SemiBold,
             foregroundResource: "TextFillColorPrimaryBrush");
@@ -144,7 +161,6 @@ internal static class StaTest
     }
 
     private static Style CreateTextStyle(
-        Application application,
         double fontSize,
         FontWeight? fontWeight = null,
         string? foregroundResource = null)
@@ -163,7 +179,7 @@ internal static class StaTest
             style.Setters.Add(
                 new Setter(
                     TextBlock.ForegroundProperty,
-                    application.FindResource(foregroundResource)));
+                    new DynamicResourceExtension(foregroundResource)));
         }
 
         return style;

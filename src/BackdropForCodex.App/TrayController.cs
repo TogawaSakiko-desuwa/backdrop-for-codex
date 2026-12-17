@@ -1,8 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BackdropForCodex.App.Services.Localization;
+using BackdropForCodex.App.ViewModels;
 using Wpf.Ui.Tray.Controls;
 
 namespace BackdropForCodex.App;
@@ -13,20 +16,18 @@ namespace BackdropForCodex.App;
 internal sealed class TrayController : IAsyncDisposable
 {
     private readonly MainWindow _window;
-    private readonly Func<Task> _disableWallpaper;
     private readonly Func<Task> _shutdown;
     private readonly NotifyIcon _notifyIcon;
     private bool _disposed;
 
     public TrayController(
         MainWindow window,
-        Func<Task> disableWallpaper,
+        MainWindowViewModel viewModel,
         Func<Task> shutdown,
         IAppTextProvider text)
     {
         _window = window ?? throw new ArgumentNullException(nameof(window));
-        _disableWallpaper =
-            disableWallpaper ?? throw new ArgumentNullException(nameof(disableWallpaper));
+        ArgumentNullException.ThrowIfNull(viewModel);
         _shutdown = shutdown ?? throw new ArgumentNullException(nameof(shutdown));
         ArgumentNullException.ThrowIfNull(text);
 
@@ -42,13 +43,14 @@ internal sealed class TrayController : IAsyncDisposable
                 "Tray_Restore",
                 "Restore official background"),
         };
-        restoreItem.Click += (_, _) => _ = RunSafelyAsync(_disableWallpaper);
+        restoreItem.Command = viewModel.DisableCommand;
         var exitItem = new MenuItem
         {
             Header = text.GetStringOrFallback("Tray_Exit", "Exit"),
         };
         exitItem.Click += (_, _) => _ = RunSafelyAsync(_shutdown);
         _ = menu.Items.Add(openItem);
+        _ = menu.Items.Add(CreatePlaybackItem(viewModel));
         _ = menu.Items.Add(restoreItem);
         _ = menu.Items.Add(new Separator());
         _ = menu.Items.Add(exitItem);
@@ -69,6 +71,23 @@ internal sealed class TrayController : IAsyncDisposable
 #pragma warning restore CS8622
     }
 
+    internal static MenuItem CreatePlaybackItem(MainWindowViewModel player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        var item = new MenuItem { Command = player.TogglePauseCommand };
+        item.SetBinding(
+            HeaderedItemsControl.HeaderProperty,
+            new Binding(nameof(player.PauseButtonText)) { Source = player });
+        item.SetBinding(
+            UIElement.VisibilityProperty,
+            new Binding(nameof(player.HasPausableWallpaper))
+            {
+                Source = player,
+                Converter = new BooleanToVisibilityConverter(),
+            });
+        return item;
+    }
+
     internal void Register()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -77,12 +96,28 @@ internal sealed class TrayController : IAsyncDisposable
             return;
         }
 
+        EnsureTraySource(_window);
         _notifyIcon.Register();
         if (!_notifyIcon.IsRegistered)
         {
             throw new InvalidOperationException(
-                "The notification-area icon could not be registered after the main window opened.");
+                "The notification-area icon could not be registered.");
         }
+    }
+
+    internal static void EnsureTraySource(Window window)
+    {
+        if (PresentationSource.FromVisual(window) is not null)
+        {
+            return;
+        }
+
+        // WPF-UI resolves its parent through FromVisual. EnsureHandle alone creates
+        // an HWND without attaching the visual tree on a background shortcut launch.
+        var handle = new WindowInteropHelper(window).EnsureHandle();
+        var source = HwndSource.FromHwnd(handle) ??
+            throw new InvalidOperationException("The tray window source is unavailable.");
+        source.RootVisual ??= window;
     }
 
     internal void ShowWindow()
@@ -94,13 +129,7 @@ internal sealed class TrayController : IAsyncDisposable
 
         try
         {
-            _window.Show();
-            if (_window.WindowState == WindowState.Minimized)
-            {
-                _window.WindowState = WindowState.Normal;
-            }
-
-            _window.Activate();
+            _window.OpenWorkbench();
         }
         catch (InvalidOperationException)
         {

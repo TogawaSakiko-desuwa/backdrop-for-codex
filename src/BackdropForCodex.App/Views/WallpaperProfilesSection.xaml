@@ -30,8 +30,8 @@
       </ContextMenu>
 
       <Style x:Key="ProfileListItemStyle" TargetType="ListBoxItem">
-        <Setter Property="MinHeight" Value="48" />
-        <Setter Property="Margin" Value="4,2" />
+        <Setter Property="MinHeight" Value="{x:Static views:WallpaperProfilesSection.CardHeight}" />
+        <Setter Property="Margin" Value="{x:Static views:WallpaperProfilesSection.CardMargin}" />
         <Setter Property="Padding" Value="8" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -78,6 +78,7 @@
         </Setter>
         <Style.Triggers>
           <DataTrigger Binding="{Binding IsCompact, ElementName=Root}" Value="True">
+            <Setter Property="MinHeight" Value="{x:Static views:WallpaperProfilesSection.CompactCardHeight}" />
             <Setter Property="Padding" Value="4" />
           </DataTrigger>
         </Style.Triggers>
@@ -112,14 +113,22 @@
                                 CornerRadius="6"
                                 Fill="{DynamicResource ControlFillColorSecondaryBrush}"
                                 Stroke="{DynamicResource ControlStrokeColorDefaultBrush}" />
-          <ui:SymbolIcon Symbol="VideoClip24"
-                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+          <ui:SymbolIcon Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                          HorizontalAlignment="Center"
                          VerticalAlignment="Center">
             <ui:SymbolIcon.Style>
               <Style TargetType="ui:SymbolIcon">
+                <Setter Property="Symbol" Value="VideoClip24" />
+                <Setter Property="FontSize" Value="24" />
                 <Setter Property="Visibility" Value="Collapsed" />
                 <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsCompact, RelativeSource={RelativeSource AncestorType={x:Type views:WallpaperProfilesSection}}}" Value="True">
+                    <Setter Property="FontSize" Value="16" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding IsOfficial}" Value="True">
+                    <Setter Property="Symbol" Value="Window24" />
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
                   <MultiDataTrigger>
                     <MultiDataTrigger.Conditions>
                       <Condition Binding="{Binding IsVideo}" Value="True" />
@@ -205,8 +214,6 @@
               </TextBlock>
             </StackPanel>
             <ui:Button Grid.Column="1"
-                       Width="28"
-                       Height="28"
                        Margin="4,0,0,0"
                        Padding="0"
                        VerticalAlignment="Top"
@@ -234,19 +241,47 @@
   </UserControl.Resources>
 
   <StackPanel>
-    <StackPanel x:Name="ExpandedProfilesHeader" Margin="8,0,8,8">
+    <Grid x:Name="ExpandedProfilesHeader" Margin="8,0,8,8">
       <TextBlock Text="{localization:Loc Section_Profiles, Fallback='Wallpaper profiles'}"
+                 VerticalAlignment="Center"
                  Style="{DynamicResource WorkbenchRailSectionHeadingTextStyle}" />
-    </StackPanel>
+      <Grid HorizontalAlignment="Right" Margin="0,-5,0,-5">
+        <Grid.Style>
+          <Style TargetType="Grid">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Items.Count, ElementName=ProfileList}" Value="0">
+                <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+              <DataTrigger Binding="{Binding Items.Count, ElementName=ProfileList}" Value="1">
+                <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+              <DataTrigger Binding="{Binding SelectedProfile.CanRelink, ElementName=Root}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Grid.Style>
+        <ui:Button x:Name="OpenLibraryButton" Click="OpenLibrary_Click" Width="30" Height="26" Padding="0"
+                   Style="{DynamicResource WorkbenchIconButtonStyle}"
+                   IsEnabled="{Binding CanEditProfiles, ElementName=Root}"
+                   ToolTip="{localization:Loc ProfileLibrary_Title, Fallback='Profile library'}"
+                   AutomationProperties.Name="{localization:Loc ProfileLibrary_Title, Fallback='Profile library'}">
+          <ui:SymbolIcon Symbol="Grid24" FontSize="16" />
+        </ui:Button>
+      </Grid>
+    </Grid>
 
     <Border x:Name="CompactProfilesHeader"
             Height="32"
             Margin="8,4,8,6"
-            Visibility="Collapsed"
-            ToolTip="{localization:Loc Section_Profiles, Fallback='Wallpaper profiles'}">
-      <ui:SymbolIcon Symbol="Image24"
-                     HorizontalAlignment="Center"
-                     VerticalAlignment="Center" />
+            Visibility="Collapsed">
+      <ui:Button x:Name="CompactLibraryButton" Click="OpenLibrary_Click" Padding="0"
+                 HorizontalAlignment="Stretch" Style="{DynamicResource WorkbenchIconButtonStyle}"
+                 IsEnabled="{Binding CanEditProfiles, ElementName=Root}"
+                 ToolTip="{localization:Loc ProfileLibrary_Title, Fallback='Profile library'}"
+                 AutomationProperties.Name="{localization:Loc ProfileLibrary_Title, Fallback='Profile library'}">
+        <ui:SymbolIcon Symbol="Grid24" FontSize="17" />
+      </ui:Button>
     </Border>
 
     <ListBox x:Name="ProfileList"
@@ -255,7 +290,15 @@
              IsEnabled="{Binding CanEditProfiles, ElementName=Root}"
              ItemContainerStyle="{StaticResource ProfileListItemStyle}"
              SelectionMode="Single"
-             VirtualizingPanel.IsVirtualizing="False"
+             MaxHeight="336"
+             ScrollViewer.CanContentScroll="True"
+             ScrollViewer.VerticalScrollBarVisibility="Auto"
+             ScrollViewer.PanningMode="VerticalOnly"
+             VirtualizingPanel.IsVirtualizing="True"
+             VirtualizingPanel.VirtualizationMode="Recycling"
+             VirtualizingPanel.ScrollUnit="Pixel"
+             VirtualizingPanel.CacheLength="0.5,0.5"
+             VirtualizingPanel.CacheLengthUnit="Page"
              AutomationProperties.Name="{localization:Loc Section_Profiles, Fallback='Wallpaper profiles'}"
              AutomationProperties.HelpText="{localization:Loc Hint_ProfileStrip, Fallback='Choose the draft profile to preview and edit.'}"
              SelectionChanged="ProfileList_SelectionChanged">

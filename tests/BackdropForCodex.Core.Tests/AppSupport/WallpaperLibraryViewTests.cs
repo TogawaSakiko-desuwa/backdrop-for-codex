@@ -109,6 +109,16 @@ public sealed class WallpaperLibraryViewTests
                     recents.ItemContainerGenerator.ContainerFromItem(recent));
                 Assert.True(profileItem.MinHeight >= 32);
                 Assert.True(recentItem.MinHeight >= 32);
+                var official = Assert.Single(FindVisualDescendants<Wpf.Ui.Controls.SymbolIcon>(profileItem),
+                    icon => icon.Symbol == Wpf.Ui.Controls.SymbolRegular.Window24);
+                Assert.Equal(Visibility.Visible, official.Visibility);
+                foreach (var row in new[] { profileItem, recentItem })
+                {
+                    var action = Assert.Single(FindVisualDescendants<Wpf.Ui.Controls.Button>(row));
+                    Assert.True(action.ActualHeight >= 32);
+                    Assert.True(action.ActualWidth >= 32);
+                    Assert.True(LayoutInformation.GetLayoutSlot(action).Width >= action.ActualWidth);
+                }
                 Assert.Equal(
                     profile.AutomationName,
                     AutomationProperties.GetName(profileItem));
@@ -128,6 +138,13 @@ public sealed class WallpaperLibraryViewTests
                 Assert.Equal(
                     Visibility.Visible,
                     FindElement(view, "CompactWallpaperEngineButton").Visibility);
+                view.Measure(new Size(WallpaperLibraryView.CompactWidth, 720));
+                view.Arrange(new Rect(0, 0, WallpaperLibraryView.CompactWidth, 720));
+                view.UpdateLayout();
+                var compact = Assert.Single(FindVisualDescendants<Wpf.Ui.Controls.SymbolIcon>(profiles),
+                    icon => icon.Symbol == Wpf.Ui.Controls.SymbolRegular.Window24);
+                Assert.Equal(Visibility.Visible, compact.Visibility);
+                Assert.True(compact.ActualWidth <= 28);
             });
     }
 

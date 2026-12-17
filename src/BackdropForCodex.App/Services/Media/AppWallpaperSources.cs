@@ -24,4 +24,12 @@ public static class AppWallpaperSources
 
     public static WallpaperThumbnailPreviewService Thumbnails { get; } =
         new(Registry);
+
+    internal static void ClearPreviews()
+    {
+        MediaThumbnailInvalidationHub.Reset();
+        MediaThumbnailLoader.Shared.ClearImages();
+        LocalVideoThumbnailCache.Clear();
+        ((IWallpaperThumbnailCacheInvalidation)Thumbnails).AdvanceGenerations(Enum.GetValues<MediaSourceKind>());
+    }
 }

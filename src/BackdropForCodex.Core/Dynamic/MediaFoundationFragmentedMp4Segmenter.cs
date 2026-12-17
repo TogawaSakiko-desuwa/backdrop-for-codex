@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace BackdropForCodex.Core.Dynamic;
 
 /// <summary>
-/// Rewrites finalized Media Foundation fragments into independently appendable MSE segments.
+/// Rewrites complete Media Foundation fragments into independently appendable MSE segments.
 /// Media Foundation emits an absolute base-data-offset and no tfdt; both are unsafe after a
 /// queued GOP is dropped. The rewrite uses default-base-is-moof and an explicit decode time.
 /// </summary>
@@ -24,15 +24,98 @@ internal sealed class MediaFoundationFragmentedMp4Segmenter
     private const uint BoxTrun = 0x7472756E;
 
     private readonly long _generation;
+    private readonly byte _level;
     private ulong _decodeTime;
     private long _nextSequence;
     private bool _initializationEmitted;
     private PendingBatch? _pendingBatch;
 
-    internal MediaFoundationFragmentedMp4Segmenter(long generation)
+    internal MediaFoundationFragmentedMp4Segmenter(long generation, byte level = 40)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(generation);
         _generation = generation;
+        _level = level;
+    }
+
+    /// <summary>
+    /// A live sink can write a box header, its payload and the next box in separate callbacks.
+    /// Only a whole group of moof/mdat pairs may be detached from that stream. A driver that
+    /// chooses a different cut will be drained by the writer's bounded finalize path instead.
+    /// </summary>
+    internal static bool TryMeasureGroup(
+        ReadOnlySpan<byte> bytes,
+        int requiredFrames,
+        out int headerLength,
+        out int groupEnd)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(requiredFrames);
+        headerLength = 0;
+        groupEnd = 0;
+        var offset = 0;
+        var expectingMedia = false;
+        var remaining = requiredFrames;
+        while (bytes.Length - offset >= 8)
+        {
+            var size = BinaryPrimitives.ReadUInt32BigEndian(bytes[offset..]);
+            if (size is < 8 or > MaximumFinalizedChunkBytes)
+            {
+                throw EncodingFailure();
+            }
+
+            if (size > bytes.Length - offset)
+            {
+                break;
+            }
+
+            var box = bytes.Slice(offset, (int)size);
+            var type = BinaryPrimitives.ReadUInt32BigEndian(box[4..]);
+            if (expectingMedia)
+            {
+                if (type != BoxMdat)
+                {
+                    throw EncodingFailure();
+                }
+
+                if (remaining == 0)
+                {
+                    groupEnd = offset + box.Length;
+                    return true;
+                }
+
+                expectingMedia = false;
+            }
+            else if (type == BoxMoof)
+            {
+                if (offset == 0)
+                {
+                    throw EncodingFailure();
+                }
+
+                if (headerLength == 0)
+                {
+                    headerLength = offset;
+                }
+
+                var traf = RequireSingle(ReadBoxes(box, 8, box.Length - 8), BoxTraf);
+                var trun = RequireSingle(ReadBoxes(box, traf.Offset + 8, traf.Size - 8), BoxTrun);
+                var count = ReadSampleCount(box.Slice(trun.Offset, trun.Size));
+                if (count > remaining)
+                {
+                    return false;
+                }
+
+                remaining -= count;
+                expectingMedia = true;
+            }
+            else if (headerLength != 0 || type is BoxMdat or BoxMfra)
+            {
+                throw EncodingFailure();
+            }
+
+            offset += box.Length;
+        }
+
+        return false;
     }
 
     internal IReadOnlyList<EncodedWallpaperSegment> Split(
@@ -63,7 +146,7 @@ internal sealed class MediaFoundationFragmentedMp4Segmenter
 
             var initializationLength = boxes[firstMoofIndex].Offset;
             if (initializationLength is <= 0 or > EncodedWallpaperStreamBuffer.MaximumBufferedBytes ||
-                !HasHighProfileLevel40AvcConfiguration(source[..initializationLength]))
+                !HasHighProfileAvcConfiguration(source[..initializationLength], _level))
             {
                 throw EncodingFailure();
             }
@@ -312,6 +395,13 @@ internal sealed class MediaFoundationFragmentedMp4Segmenter
         return result;
     }
 
+    private static int ReadSampleCount(ReadOnlySpan<byte> box)
+    {
+        EnsureAvailable(box, 12, 4);
+        var count = BinaryPrimitives.ReadUInt32BigEndian(box[12..]);
+        return count is > 0 and <= 240 ? (int)count : throw EncodingFailure();
+    }
+
     private static TrunInfo ReadTrun(ReadOnlySpan<byte> box)
     {
         if (box.Length < 20)
@@ -338,12 +428,7 @@ internal sealed class MediaFoundationFragmentedMp4Segmenter
             throw EncodingFailure();
         }
 
-        var sampleCount = BinaryPrimitives.ReadUInt32BigEndian(box.Slice(12, 4));
-        if (sampleCount is 0 or > 240)
-        {
-            throw EncodingFailure();
-        }
-
+        var sampleCount = ReadSampleCount(box);
         var cursor = 16;
         var dataOffsetFieldOffset = cursor;
         cursor += 4;
@@ -357,7 +442,7 @@ internal sealed class MediaFoundationFragmentedMp4Segmenter
 
         ulong duration = 0;
         var firstSampleSize = 0;
-        for (var sampleIndex = 0u; sampleIndex < sampleCount; sampleIndex++)
+        for (var sampleIndex = 0; sampleIndex < sampleCount; sampleIndex++)
         {
             EnsureAvailable(box, cursor, 4);
             duration = checked(duration + BinaryPrimitives.ReadUInt32BigEndian(
@@ -430,7 +515,7 @@ internal sealed class MediaFoundationFragmentedMp4Segmenter
         return false;
     }
 
-    private static bool HasHighProfileLevel40AvcConfiguration(ReadOnlySpan<byte> bytes)
+    private static bool HasHighProfileAvcConfiguration(ReadOnlySpan<byte> bytes, byte level)
     {
         ReadOnlySpan<byte> marker = "avcC"u8;
         for (var offset = 4; offset <= bytes.Length - 8; offset++)
@@ -439,7 +524,7 @@ internal sealed class MediaFoundationFragmentedMp4Segmenter
                 bytes[offset + 4] == 1 &&
                 bytes[offset + 5] == 0x64 &&
                 bytes[offset + 6] == 0 &&
-                bytes[offset + 7] == 0x28)
+                bytes[offset + 7] == level)
             {
                 return true;
             }

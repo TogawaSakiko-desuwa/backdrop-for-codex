@@ -96,6 +96,35 @@ public sealed class LocalFileWallpaperSourceProvider : IDirectMediaSourceProvide
         cancellationToken.ThrowIfCancellationRequested();
         await using var lease = await AcquireDirectMediaLeaseAsync(reference, cancellationToken)
             .ConfigureAwait(false);
+        return DescribeLease(lease);
+    }
+
+    /// <summary>Resolves the file and keeps that same inspected handle open for the caller.</summary>
+    public async ValueTask<(WallpaperSourceResolution Resolution, IDirectMediaLease Lease)>
+        AcquireResolvedLeaseAsync(MediaReference reference, CancellationToken cancellationToken = default)
+    {
+        var lease = await AcquireDirectMediaLeaseAsync(reference, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var resolution = DescribeLease(lease);
+            if (resolution.CanonicalReference.MediaId != reference.MediaId ||
+                resolution.CanonicalReference.SourceKind != reference.SourceKind)
+            {
+                throw new WallpaperSourceCapabilityException("The acquired local media identity changed.");
+            }
+
+            return (resolution, lease);
+        }
+        catch
+        {
+            await lease.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private WallpaperSourceResolution DescribeLease(IDirectMediaLease lease)
+    {
         var contentKind = lease.Metadata.Kind switch
         {
             MediaKind.Image => WallpaperContentKind.Image,
@@ -278,6 +307,29 @@ internal static class WindowsLocalFileIdentity
 
     public static void EnsureInputPathTargetsLocalVolume(string path) =>
         EnsureLocalPath(NormalizeDosPath(path));
+
+    // Walk from the root so a junction cannot redirect the next metadata lookup.
+    // Preview and runtime still pin and inspect the final file independently.
+    internal static FileAttributes ReadAttributesWithoutLinks(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath) ??
+            throw new InvalidDataException("The local path has no volume root.");
+        var current = root;
+        var attributes = FileAttributes.Directory;
+        foreach (var segment in fullPath[root.Length..].Split(
+                     [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            attributes = File.GetAttributes(current);
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidDataException("Reparse-point paths are not supported.");
+            }
+        }
+
+        return attributes;
+    }
 
     public static string ResolveFinalPath(SafeFileHandle handle)
     {

@@ -188,6 +188,11 @@ internal sealed class DynamicWallpaperInitialPresentationReadiness
     internal InjectionCapabilityState CapabilityState { get; }
 }
 
+internal interface IDynamicWallpaperQualityStatus
+{
+    bool IsBelowRequestedQuality { get; }
+}
+
 internal interface IRetryableDynamicWallpaperPageSessionCleanup
 {
     ValueTask ReleaseRetainedCleanupAsync();
@@ -202,6 +207,10 @@ internal interface IDynamicWallpaperPagePlaybackLease :
     IPausableActiveWallpaperLease
 {
     long LastAcknowledgedKeyFrameSequence { get; }
+
+    DynamicWallpaperQualityRecovery QualityRecovery { get; }
+
+    DynamicWallpaperVisibility Visibility { get; }
 
     ValueTask WaitForBufferedSegmentsAsync(
         CancellationToken cancellationToken = default);

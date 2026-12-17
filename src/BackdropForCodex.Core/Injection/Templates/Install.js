@@ -165,6 +165,7 @@
         return false;
       }
       state.cleaned = true;
+      state.stopModuleIndex?.();
       state.mediaReady = false;
       state.activationPending = false;
       state.cleanupReason = reason || "requested";

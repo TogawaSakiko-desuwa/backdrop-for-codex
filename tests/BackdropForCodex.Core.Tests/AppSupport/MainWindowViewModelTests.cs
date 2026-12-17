@@ -17,8 +17,429 @@ using Xunit;
 
 namespace BackdropForCodex.Core.Tests.AppSupport;
 
-public sealed class MainWindowViewModelTests
+public sealed partial class MainWindowViewModelTests
 {
+    [Fact]
+    public async Task SaveFromTheFooterKeepsTheEditorIdleAndDoesNotAskForLaunchPermission()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(CreatePageSettings() with { AcceptedCdpRisk = false });
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences);
+        await viewModel.InitializeAsync();
+        Assert.False(viewModel.SaveDraftCommand.CanExecute(null));
+        Assert.True(viewModel.RequiresCdpRisk);
+        viewModel.Regions.Enabled = false;
+        viewModel.Editor.BlurPx = 5;
+        Assert.True(viewModel.SaveDraftCommand.CanExecute(null));
+
+        await viewModel.SaveDraftCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, wallpaper.SaveCallCount);
+        Assert.Equal(0, wallpaper.ApplyCallCount);
+        Assert.False(viewModel.SaveDraftCommand.CanExecute(null));
+        Assert.False(viewModel.IsBusy);
+        Assert.False(viewModel.IsStatusOpen);
+        Assert.False(viewModel.IsDraftDirty);
+        Assert.False(viewModel.Editor.AcceptedCdpRisk);
+        Assert.Equal(5, Global(viewModel.SavedDesired).BlurPx);
+        Assert.False(viewModel.SavedDesired.AcceptedCdpRisk);
+        Assert.False(viewModel.SavedDesired.RegionSwitchingEnabled);
+        Assert.True(viewModel.SavedDesired.RegionBindings.ContainsKey(SemanticRegion.Home));
+
+        viewModel.Regions.Enabled = true;
+        Assert.True(viewModel.RequiresCdpRisk);
+        Assert.True(viewModel.SaveDraftCommand.CanExecute(null));
+        await viewModel.SaveDraftCommand.ExecuteAsync(null);
+        Assert.Equal(0, wallpaper.ApplyCallCount);
+        Assert.True(viewModel.RequiresShortcutCdpRisk);
+        Assert.False(viewModel.IsDraftDirty);
+    }
+
+    [Fact]
+    public async Task SaveFailureLeavesTheDraftEditableAndAllowsRetry()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(SettingsV3.CreateDefault())
+        {
+            SaveFailure = new IOException("private-location"),
+        };
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences);
+        await viewModel.InitializeAsync();
+        viewModel.Editor.BlurPx = 4;
+
+        await viewModel.SaveDraftCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.IsStatusOpen);
+        Assert.DoesNotContain("private-location", viewModel.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.True(viewModel.IsDraftDirty);
+        Assert.True(viewModel.SaveDraftCommand.CanExecute(null));
+        Assert.False(viewModel.IsBusy);
+        wallpaper.SaveFailure = null;
+        await viewModel.SaveDraftCommand.ExecuteAsync(null);
+        Assert.Equal(4, Global(viewModel.SavedDesired).BlurPx);
+        Assert.False(viewModel.IsStatusOpen);
+        Assert.False(viewModel.IsDraftDirty);
+    }
+
+    [Fact]
+    public async Task PageBindingsStayInTheDraftAndAnOfficialGlobalCannotSkipTheRiskPrompt()
+    {
+        var global = WallpaperProfile.CreateDefault("Official");
+        var media = CreateWorkshopMedia("56789");
+        var home = WallpaperProfile.CreateDefault("Home") with { MediaId = media.MediaId };
+        var settings = new SettingsV3
+        {
+            Profiles = [global, home],
+            MediaCatalog = [media],
+            RegionBindings = new Dictionary<SemanticRegion, Guid>
+            {
+                [SemanticRegion.Global] = global.ProfileId,
+                [SemanticRegion.SettingsAndOther] = home.ProfileId,
+            },
+        };
+        var wallpaper = new FakeWallpaperApplicationService(settings);
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences);
+        await viewModel.InitializeAsync();
+        var picker = viewModel.Regions;
+        Assert.False(picker.Enabled);
+        Assert.False(viewModel.RequiresCdpRisk);
+        picker.Enabled = true;
+        Assert.False(viewModel.RequiresCdpRisk);
+        picker.Home = picker.Choices.Single(choice => choice.ProfileId == home.ProfileId);
+        Assert.Same(viewModel.SelectedProfileCard, picker.Choices[0].Preview);
+        Assert.Equal(home.MediaId, picker.Home?.Preview?.MediaId);
+        Assert.Equal(picker.Home?.Name, picker.Home?.ToString());
+        Assert.True(viewModel.RequiresCdpRisk);
+        Assert.False(await viewModel.ApplyAsync());
+        Assert.Null(wallpaper.LastSavedSettings);
+        Assert.Equal(AutoLaunchOutcome.Applied, await viewModel.AutoLaunchAsync());
+        Assert.True(viewModel.IsDraftDirty);
+        Assert.True(picker.Enabled);
+        Assert.False(viewModel.SavedDesired.RegionSwitchingEnabled);
+        Assert.Equal(global.ProfileId, viewModel.SelectedProfileCard?.ProfileId);
+        Assert.Equal(home.ProfileId, wallpaper.Workspace.Draft.RegionBindings[SemanticRegion.Home]);
+        Assert.Equal(home.ProfileId, wallpaper.Workspace.Draft.RegionBindings[SemanticRegion.SettingsAndOther]);
+        var choices = picker.Choices;
+        viewModel.Editor.BlurPx = 8;
+        Assert.Same(choices, picker.Choices);
+        Assert.Equal(home.ProfileId, picker.Home?.ProfileId);
+        picker.Home = picker.Choices[0];
+        Assert.False(wallpaper.Workspace.Draft.RegionBindings.ContainsKey(SemanticRegion.Home));
+        Assert.False(viewModel.RequiresCdpRisk);
+        Assert.Equal(home.ProfileId, wallpaper.Workspace.Draft.RegionBindings[SemanticRegion.SettingsAndOther]);
+    }
+
+    [Fact]
+    public async Task ShortcutChecksSavedPageOverridesEvenWhenTheDraftClearsThem()
+    {
+        var global = WallpaperProfile.CreateDefault("Default");
+        var video = CreateWorkshopMedia("12345");
+        var home = WallpaperProfile.CreateDefault("Home") with { MediaId = video.MediaId };
+        var wallpaper = new FakeWallpaperApplicationService(new SettingsV3
+        {
+            Profiles = [global, home],
+            MediaCatalog = [video],
+            RegionSwitchingEnabled = true,
+            RegionBindings = new Dictionary<SemanticRegion, Guid>
+            {
+                [SemanticRegion.Global] = global.ProfileId,
+                [SemanticRegion.Home] = home.ProfileId,
+            },
+        });
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences);
+        await viewModel.InitializeAsync();
+        viewModel.Regions.Enabled = false;
+        Assert.False(viewModel.RequiresCdpRisk);
+        Assert.Equal(AutoLaunchOutcome.NeedsRiskAcknowledgement, await viewModel.AutoLaunchAsync());
+        Assert.Null(wallpaper.LastSavedSettings);
+    }
+
+    [Fact]
+    public async Task GlobalOnlyContractWarnsInsteadOfPromisingAutomaticSwitching()
+    {
+        var global = WallpaperProfile.CreateDefault("Default");
+        var video = CreateWorkshopMedia("12345");
+        var home = WallpaperProfile.CreateDefault("Home") with { MediaId = video.MediaId };
+        var settings = new SettingsV3
+        {
+            Profiles = [global, home],
+            MediaCatalog = [video],
+            AcceptedCdpRisk = true,
+            RegionSwitchingEnabled = true,
+            RegionBindings = new Dictionary<SemanticRegion, Guid>
+            {
+                [SemanticRegion.Global] = global.ProfileId,
+                [SemanticRegion.Home] = home.ProfileId,
+            },
+        };
+        var baseline = PresentationContractCatalog.Match(
+            PresentationEvidence.FullySupported with { ShellStructure = false, RegionProbeEnabled = true },
+            finalizeBaselineFallback: true);
+        var wallpaper = new FakeCapabilityWallpaperApplicationService(settings,
+            WallpaperCompatibilitySnapshot.NotEvaluated with { Capabilities = baseline.Capabilities });
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences);
+        await viewModel.InitializeAsync();
+        Assert.True(await viewModel.ApplyAsync());
+        Assert.Equal(UiStatusTone.Warning, viewModel.StatusTone);
+        Assert.Equal("Page recognition unavailable", viewModel.StatusTitle);
+        Assert.Contains("global profile", viewModel.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Page recognition unavailable", viewModel.FooterStatusText, StringComparison.Ordinal);
+        Assert.True(viewModel.DisableCommand.CanExecute(null));
+        Assert.False(viewModel.ShortcutNeedsRetry);
+    }
+
+    [Fact]
+    public async Task PageChangesRetireTheSuccessBannerAndReportTheLiveFallbackWithoutPublishingEdits()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(CreatePageSettings());
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences, previewMedia: new ReferenceOnlyPreviewService());
+        await viewModel.InitializeAsync();
+        Assert.True(await viewModel.ApplyAsync());
+        Assert.True(viewModel.IsStatusOpen);
+        wallpaper.ChangePage(SemanticRegion.Home);
+        Assert.False(viewModel.IsStatusOpen);
+        Assert.Contains("Morning video", viewModel.FooterStatusText, StringComparison.Ordinal);
+        viewModel.Regions.Enabled = false;
+        Assert.True(viewModel.IsDraftDirty);
+
+        wallpaper.ChangePage(SemanticRegion.Home, mediaUnavailable: true);
+        Assert.True(viewModel.IsStatusOpen);
+        Assert.Equal(UiStatusTone.Warning, viewModel.StatusTone);
+        Assert.Contains("Official background", viewModel.StatusTitle, StringComparison.Ordinal);
+        Assert.Contains("unsaved", viewModel.FooterStatusText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Media unavailable", viewModel.FooterStatusText, StringComparison.Ordinal);
+        var announcement = viewModel.StatusAnnouncementVersion;
+        wallpaper.ChangePage(SemanticRegion.Home, mediaUnavailable: true);
+        Assert.Equal(announcement, viewModel.StatusAnnouncementVersion);
+        viewModel.IsStatusOpen = false;
+        wallpaper.ChangePage(SemanticRegion.Home, mediaUnavailable: true);
+        Assert.False(viewModel.IsStatusOpen);
+
+        wallpaper.ChangePage(SemanticRegion.Conversation);
+        Assert.False(viewModel.IsStatusOpen);
+        Assert.Equal("Unsaved changes", viewModel.FooterStatusText);
+        Assert.True(viewModel.SavedDesired.RegionSwitchingEnabled);
+        Assert.False(viewModel.Regions.Enabled);
+    }
+
+    [Fact]
+    public async Task PageFallbackFollowsRecoveryAndNeverDismissesAnUnrelatedError()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(CreatePageSettings(globalHasMedia: true));
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences, previewMedia: new ReferenceOnlyPreviewService());
+        await viewModel.InitializeAsync();
+        wallpaper.ChangePage(SemanticRegion.Home, mediaUnavailable: true);
+        Assert.True(viewModel.IsStatusOpen);
+        Assert.Contains("Using global profile", viewModel.StatusTitle, StringComparison.Ordinal);
+        wallpaper.ChangePage(SemanticRegion.Home);
+        Assert.False(viewModel.IsStatusOpen);
+        Assert.Contains("Morning video", viewModel.FooterStatusText, StringComparison.Ordinal);
+
+        viewModel.ShowUnexpectedError(new InvalidOperationException("independent failure"));
+        var error = viewModel.StatusTitle;
+        var announcement = viewModel.StatusAnnouncementVersion;
+        wallpaper.ChangePage(SemanticRegion.Home, mediaUnavailable: true);
+        wallpaper.ChangePage(SemanticRegion.Conversation);
+        Assert.True(viewModel.IsStatusOpen);
+        Assert.Equal(error, viewModel.StatusTitle);
+        Assert.Equal(announcement, viewModel.StatusAnnouncementVersion);
+    }
+
+    private static SettingsV3 CreatePageSettings(bool globalHasMedia = false)
+    {
+        var alternate = CreateWorkshopMedia("67890");
+        var video = CreateWorkshopMedia("12345");
+        var global = WallpaperProfile.CreateDefault() with { MediaId = globalHasMedia ? alternate.MediaId : null };
+        var home = WallpaperProfile.CreateDefault("Morning video") with { MediaId = video.MediaId };
+        return new SettingsV3
+        {
+            Profiles = [global, home],
+            MediaCatalog = globalHasMedia ? [video, alternate] : [video],
+            AcceptedCdpRisk = true,
+            RegionSwitchingEnabled = true,
+            RegionBindings = new Dictionary<SemanticRegion, Guid>
+            {
+                [SemanticRegion.Global] = global.ProfileId,
+                [SemanticRegion.Home] = home.ProfileId,
+            },
+        };
+    }
+
+    [Fact]
+    public async Task RegionControlsFollowVisibleMediaAndRemainRestorableOnAnEmptyPage()
+    {
+        var global = WallpaperProfile.CreateDefault("Default");
+        var video = CreateWorkshopMedia("12345");
+        var home = WallpaperProfile.CreateDefault("Home video") with { MediaId = video.MediaId };
+        var web = CreateWorkshopDynamicMedia("67890", WallpaperContentKind.Web);
+        var dynamic = WallpaperProfile.CreateDefault("Web") with { MediaId = web.MediaId };
+        var settings = new SettingsV3
+        {
+            Profiles = [global, home, dynamic],
+            MediaCatalog = [video, web],
+            AcceptedCdpRisk = true,
+            RegionSwitchingEnabled = true,
+            RegionBindings = new Dictionary<SemanticRegion, Guid>
+            {
+                [SemanticRegion.Global] = global.ProfileId,
+                [SemanticRegion.Home] = home.ProfileId,
+            },
+        };
+        var wallpaper = new FakeWallpaperApplicationService(settings);
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences, previewMedia: new ReferenceOnlyPreviewService());
+        await viewModel.InitializeAsync();
+        Assert.True(viewModel.Regions.Enabled);
+        var choice = viewModel.Regions.Choices.Single(choice => choice.ProfileId == dynamic.ProfileId);
+        Assert.False(choice.CanSelect);
+        viewModel.Regions.Home = choice;
+        Assert.Equal(home.ProfileId, viewModel.Regions.Home?.ProfileId);
+
+        wallpaper.ChangePage(SemanticRegion.Home);
+        Assert.True(viewModel.IsActive);
+        Assert.True(viewModel.TogglePauseCommand.CanExecute(null));
+        Assert.True(viewModel.DisableCommand.CanExecute(null));
+        Assert.Contains(home.Name, viewModel.WorkspaceStatusText, StringComparison.Ordinal);
+        await viewModel.TogglePauseCommand.ExecuteAsync(null);
+        Assert.True(viewModel.IsPaused);
+
+        wallpaper.ChangePage(SemanticRegion.Conversation);
+        Assert.False(viewModel.TogglePauseCommand.CanExecute(null));
+        Assert.False(viewModel.IsPaused);
+        Assert.True(viewModel.IsActive);
+        Assert.True(viewModel.DisableCommand.CanExecute(null));
+        Assert.True(viewModel.ConfigurationState.Surface.OwnsInjection);
+        await viewModel.DisableCommand.ExecuteAsync(null);
+        Assert.False(viewModel.IsActive);
+        Assert.False(viewModel.DisableCommand.CanExecute(null));
+        Assert.True(viewModel.SavedDesired.RegionSwitchingEnabled);
+    }
+
+    [Fact]
+    public async Task ChangingGlobalSelectionReusesCardsAndOnlyChecksTheSelectedMedia()
+    {
+        var settings = CreateSettings(Path.GetFullPath("global.png"), MediaKind.Image);
+        var other = settings.MediaCatalog[0] with
+        {
+            MediaId = Guid.CreateVersion7(),
+            SourceIdentifier = Path.GetFullPath("another.png"),
+        };
+        var next = WallpaperProfile.CreateDefault("Night") with { MediaId = other.MediaId };
+        var wallpaper = new FakeWallpaperApplicationService(settings with
+        {
+            Profiles = [settings.Profiles[0], next],
+            MediaCatalog = [settings.MediaCatalog[0], other],
+        });
+        using var preferences = new FakeAppPreferencesStore();
+        var preview = new ReferenceOnlyPreviewService();
+        using var viewModel = CreateViewModel(wallpaper, preferences, previewMedia: preview);
+        await viewModel.InitializeAsync();
+        var initial = viewModel.ProfileCards[0];
+        var destination = viewModel.ProfileCards[1];
+        var probes = preview.ProbeCount;
+        viewModel.SelectedProfileCard = destination;
+        Assert.Same(initial, viewModel.ProfileCards[0]);
+        Assert.Same(destination, viewModel.SelectedProfileCard);
+        Assert.Equal(other.MediaId, viewModel.Editor.SelectedMediaReference?.MediaId);
+        Assert.Equal(probes + 1, preview.ProbeCount);
+        Assert.Contains(next.Name, viewModel.Regions.GlobalHint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task UpdatingAnInactiveProfileKeepsTheGlobalSelectionAndItsPageBindingsInSync()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(SettingsV3.CreateDefault());
+        using var preferences = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferences);
+        await viewModel.InitializeAsync();
+        viewModel.CreateProfileCommand.Execute(null);
+        viewModel.CreateProfileCommand.Execute(null);
+        var selected = viewModel.SelectedProfileCard!.ProfileId;
+        var inactive = viewModel.ProfileCards[1].ProfileId;
+        viewModel.Regions.Enabled = true;
+        viewModel.Regions.Home = viewModel.Regions.Choices.Single(choice => choice.ProfileId == inactive);
+        var resets = 0;
+        viewModel.ProfileCards.CollectionChanged += (_, e) =>
+        {
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+            {
+                resets++;
+            }
+        };
+        viewModel.RenameProfilePromptAsync = _ => Task.FromResult<string?>("Renamed");
+        await viewModel.RenameProfileCommand.ExecuteAsync(viewModel.ProfileCards[1]);
+        Assert.Equal(selected, viewModel.SelectedProfileCard?.ProfileId);
+        Assert.Equal(selected, wallpaper.Workspace.Draft.ResolveProfile(SemanticRegion.Global).ProfileId);
+        Assert.StartsWith("Renamed", viewModel.Regions.Home?.Name, StringComparison.Ordinal);
+        Assert.Equal(1, resets);
+
+        viewModel.DeleteProfilePromptAsync = _ => Task.FromResult(true);
+        await viewModel.DeleteProfileCommand.ExecuteAsync(viewModel.ProfileCards[1]);
+        Assert.Equal(selected, viewModel.SelectedProfileCard?.ProfileId);
+        Assert.Equal(selected, wallpaper.Workspace.Draft.ResolveProfile(SemanticRegion.Global).ProfileId);
+        Assert.Equal(viewModel.ProfileCards[0].ProfileId, viewModel.Regions.Home?.ProfileId);
+        Assert.Equal(2, resets);
+        Assert.Equal(3, viewModel.Regions.Choices.Count);
+    }
+
+    [Fact]
+    public async Task EditingCompositionDoesNotReopenOrRebuildUnchangedRecentMedia()
+    {
+        var recent = Enumerable.Range(0, 8)
+            .Select(index => (Path.GetFullPath($"recent-{index}.png"), MediaKind.Image)).ToArray();
+        var wallpaper = new FakeWallpaperApplicationService(
+            CreateSettings(recent[0].Item1, MediaKind.Image, recentMedia: recent));
+        using var preferences = new FakeAppPreferencesStore();
+        var preview = new ReferenceOnlyPreviewService();
+        using var viewModel = CreateViewModel(wallpaper, preferences, previewMedia: preview);
+        await viewModel.InitializeAsync();
+        var probes = preview.ProbeCount;
+        Assert.Single(preview.ProbedReferences, media => media.SourceIdentifier == recent[^1].Item1);
+        var refreshes = 0;
+        viewModel.Settings.Recents.CollectionChanged += (_, _) => refreshes++;
+        for (var index = 1; index <= 100; index++)
+        {
+            viewModel.SetFocus(index / 100d, 0.25);
+        }
+
+        Assert.Equal(1, wallpaper.Workspace.Draft.Profiles[0].FocusX);
+        Assert.Equal(probes, preview.ProbeCount);
+        Assert.Equal(0, refreshes);
+        Assert.Equal(8, viewModel.Settings.Recents.Count);
+    }
+
+    [Fact]
+    public async Task SelectedFileThatReappearsCanBeAppliedWithoutSelectingItAgain()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"backdrop-return-{Guid.NewGuid():N}.png");
+        try
+        {
+            var wallpaper = new FakeWallpaperApplicationService(
+                CreateSettings(path, MediaKind.Image, acceptedCdpRisk: true));
+            using var preferences = new FakeAppPreferencesStore();
+            using var viewModel = CreateViewModel(wallpaper, preferences);
+            await viewModel.InitializeAsync();
+            Assert.True(viewModel.Editor.IsMediaMissing);
+
+            File.WriteAllBytes(path, [1]);
+            viewModel.NotifyProfileMediaChanged(path);
+            Assert.True(SpinWait.SpinUntil(
+                () => viewModel.ProfileCards.Count == 1 && !viewModel.ProfileCards[0].IsMissing,
+                TimeSpan.FromSeconds(5)));
+            Assert.False(viewModel.Editor.IsMediaMissing);
+            Assert.True(await viewModel.ApplyAsync());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task MediaInvalidationRefreshesProfileCardAfterFileIsDeletedAndRestored()
     {
@@ -26,31 +447,49 @@ public sealed class MainWindowViewModelTests
         try
         {
             var wallpaper = new FakeWallpaperApplicationService(
-                CreateSettings(mediaPath, MediaKind.Image));
+                CreateSettings(mediaPath, MediaKind.Image, recentMedia: [(mediaPath, MediaKind.Image)]));
             using var preferencesStore = new FakeAppPreferencesStore();
             using var viewModel = CreateViewModel(wallpaper, preferencesStore);
             await viewModel.InitializeAsync();
             Assert.False(Assert.Single(viewModel.ProfileCards).IsMissing);
+            Assert.True(Assert.Single(viewModel.Settings.Recents).Exists);
+            var revision = viewModel.Editor.MediaRevision;
             var collectionChanges = 0;
+            var partialUpdates = 0;
             viewModel.ProfileCards.CollectionChanged +=
-                (_, _) => Interlocked.Increment(ref collectionChanges);
+                (_, _) =>
+                {
+                    if (viewModel.ProfileCards.Count != 1)
+                    {
+                        Interlocked.Increment(ref partialUpdates);
+                    }
+
+                    Interlocked.Increment(ref collectionChanges);
+                };
 
             File.Delete(mediaPath);
             viewModel.NotifyProfileMediaChanged(mediaPath);
             Assert.True(
                 SpinWait.SpinUntil(
                     () => viewModel.ProfileCards.Count == 1 &&
-                        viewModel.ProfileCards[0].IsMissing,
+                        viewModel.ProfileCards[0].IsMissing && !viewModel.Settings.Recents[0].Exists,
                     TimeSpan.FromSeconds(5)));
+            Assert.True(viewModel.Editor.IsMediaMissing);
+            Assert.True(viewModel.Editor.MediaRevision > revision);
+            revision = viewModel.Editor.MediaRevision;
 
             File.WriteAllBytes(mediaPath, [0x01]);
             viewModel.NotifyProfileMediaChanged(mediaPath);
             Assert.True(
                 SpinWait.SpinUntil(
                     () => viewModel.ProfileCards.Count == 1 &&
-                        !viewModel.ProfileCards[0].IsMissing,
+                        !viewModel.ProfileCards[0].IsMissing && viewModel.Settings.Recents[0].Exists,
                     TimeSpan.FromSeconds(5)));
-            Assert.True(collectionChanges >= 4);
+            Assert.False(viewModel.Editor.IsMediaMissing);
+            Assert.True(viewModel.Editor.MediaRevision > revision);
+            Assert.False(viewModel.IsDraftDirty);
+            Assert.True(collectionChanges >= 2);
+            Assert.Equal(0, partialUpdates);
         }
         finally
         {
@@ -693,8 +1132,10 @@ public sealed class MainWindowViewModelTests
         Assert.False(preferencesStore.Current.HasAcknowledgedWebWallpaperPrivacyNotice);
     }
 
-    [Fact]
-    public async Task WebWallpaperAutoLaunchFailsClosedWhenPrivacyPromptIsUnavailable()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WebWallpaperAutoLaunchFailsClosedWhenPrivacyPromptIsUnavailable(bool clearDraft)
     {
         var source = CreateDynamicDescriptor("123456", WallpaperContentKind.Web);
         var settings = WithSelectedMedia(
@@ -710,6 +1151,12 @@ public sealed class MainWindowViewModelTests
             sourceRegistry: new WallpaperSourceProviderRegistry(
                 [new MutableWorkshopDiscoveryProvider([source])]));
         await viewModel.InitializeAsync();
+
+        if (clearDraft)
+        {
+            viewModel.ClearSelectedMedia();
+            Assert.False(viewModel.Editor.HasSelectedMedia);
+        }
 
         var outcome = await viewModel.AutoLaunchAsync();
 
@@ -1233,6 +1680,35 @@ public sealed class MainWindowViewModelTests
         {
             File.Delete(mediaPath);
         }
+    }
+
+    [Fact]
+    public async Task ReplacedApplyKeepsItsOwnCancellationUntilItsWorkFinishes()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(SettingsV3.CreateDefault())
+        {
+            BlockFirstApply = true,
+        };
+        using var preferences = new FakeAppPreferencesStore();
+        using var model = CreateViewModel(wallpaper, preferences);
+        using var caller = new CancellationTokenSource();
+        await model.InitializeAsync();
+
+        var first = model.ApplyAsync(caller.Token);
+        try
+        {
+            await wallpaper.FirstApplyEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(await model.ApplyAsync());
+            Assert.False(model.IsBusy);
+            await caller.CancelAsync();
+            Assert.True(wallpaper.FirstApplyToken.IsCancellationRequested);
+        }
+        finally
+        {
+            wallpaper.ReleaseFirstApply.TrySetResult();
+            await first;
+        }
+        Assert.False(model.IsBusy);
     }
 
     [Fact]
@@ -2152,18 +2628,35 @@ public sealed class MainWindowViewModelTests
     }
 
     internal static (MainWindowViewModel ViewModel, IAppTextProvider Text)
-        CreateLayoutFixture(IAppPreferencesStore? preferencesStore = null)
+        CreatePageLayoutFixture(out Action<SemanticRegion> changePage)
     {
-        var text = new FallbackTextProvider();
+        var service = new FakeWallpaperApplicationService(CreatePageSettings());
+        var text = new AppTextProvider();
+        changePage = page => service.ChangePage(page);
+        return (new MainWindowViewModel(
+            service,
+            new FakeAppPreferencesStore(),
+            new StubErrorMapper(),
+            text,
+            new ReferenceOnlyPreviewService()), text);
+    }
+
+    internal static (MainWindowViewModel ViewModel, IAppTextProvider Text)
+        CreateLayoutFixture(
+            IAppPreferencesStore? preferencesStore = null,
+            IAppTextProvider? textProvider = null,
+            SettingsV3? initial = null)
+    {
+        var text = textProvider ?? new FallbackTextProvider();
         var viewModel = new MainWindowViewModel(
-            new FakeWallpaperApplicationService(SettingsV3.CreateDefault()),
+            new FakeWallpaperApplicationService(initial ?? SettingsV3.CreateDefault()),
             preferencesStore ?? new FakeAppPreferencesStore(),
             new StubErrorMapper(),
             text);
         return (viewModel, text);
     }
 
-    private static SettingsV3 CreateSettings(
+    internal static SettingsV3 CreateSettings(
         string? selectedMediaPath = null,
         MediaKind selectedMediaKind = MediaKind.None,
         Func<WallpaperProfile, WallpaperProfile>? updateProfile = null,
@@ -2349,7 +2842,7 @@ public sealed class MainWindowViewModelTests
         public WallpaperWorkspaceState Workspace => _workspace.State;
 
         public bool IsActive =>
-            Workspace.RuntimeSurface.Kind ==
+            Workspace.RuntimeSurface.Region is not null || Workspace.RuntimeSurface.Kind ==
             WallpaperRuntimeSurfaceKind.MediaActive;
 
         public bool IsPaused { get; private set; }
@@ -2367,6 +2860,8 @@ public sealed class MainWindowViewModelTests
 
         public Exception? ApplyFailure { get; set; }
 
+        public Exception? SaveFailure { get; set; }
+
         public Exception? DisableFailure { get; set; }
 
         public bool ReturnTypedDisableFailure { get; set; }
@@ -2380,6 +2875,8 @@ public sealed class MainWindowViewModelTests
         public bool BlockFirstApply { get; set; }
 
         public RuntimeActivationOutcome? NextApplyOutcome { get; set; }
+
+        public CancellationToken FirstApplyToken { get; private set; }
 
         public TaskCompletionSource FirstApplyEntered { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2490,16 +2987,18 @@ public sealed class MainWindowViewModelTests
         {
             LastExpectedSourceResolution = expectedSourceResolution;
             ExpectedSourceResolutions.Enqueue(expectedSourceResolution);
-            _ = launchMode;
             cancellationToken.ThrowIfCancellationRequested();
             var call = Interlocked.Increment(ref _applyCallCount);
             var revision = Interlocked.Increment(ref _nextRevision);
-            var requested = _workspace.CaptureDraft();
+            var requested = launchMode == RuntimeLaunchMode.EnhancedShortcut
+                ? Workspace.SavedDesired
+                : _workspace.CaptureDraft();
             _workspace.BeginRevision(revision);
             PublishWorkspace();
 
             if (call == 1 && BlockFirstApply)
             {
+                FirstApplyToken = cancellationToken;
                 FirstApplyEntered.TrySetResult();
                 await ReleaseFirstApply.Task.ConfigureAwait(false);
                 var superseded = RuntimeActivationResult.Superseded(
@@ -2589,7 +3088,17 @@ public sealed class MainWindowViewModelTests
 
             var selectedMedia = SelectedMedia(saved);
             RuntimeActivationResult activation;
-            if (selectedMedia is null)
+            if (RegionWallpaperPlan.IsActive(saved))
+            {
+                var surface = WallpaperRuntimeSurface.Observing(revision,
+                    new RegionPlaybackState(SemanticRegion.Global, SemanticRegion.Global, false),
+                    selectedMedia?.MediaId, selectedMedia is null ? null : PlaybackOwnershipToken.Create());
+                _ = _workspace.CommitActive(saved, surface, revision);
+                activation = selectedMedia is null
+                    ? RuntimeActivationResult.Official(revision, saved, surface)
+                    : RuntimeActivationResult.MediaActive(revision, saved, surface);
+            }
+            else if (selectedMedia is null)
             {
                 var official = WallpaperRuntimeSurface.Official();
                 _ = _workspace.CommitActive(saved, official, revision);
@@ -2617,10 +3126,28 @@ public sealed class MainWindowViewModelTests
                 activation,
                 Workspace.SavedDesired,
                 ShortcutReady:
-                    activation.Outcome == RuntimeActivationOutcome.MediaActive);
+                    activation.Outcome == RuntimeActivationOutcome.MediaActive ||
+                    activation.Surface.Region is not null);
         }
 
         public void CancelLatestApply() => ReleaseFirstApply.TrySetResult();
+
+        public Task<SettingsV3> SaveDraftAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SaveCallCount++;
+            if (SaveFailure is not null)
+            {
+                return Task.FromException<SettingsV3>(SaveFailure);
+            }
+
+            var saved = _persistedSettings.WithEditorValuesFrom(Workspace.Draft);
+            _persistedSettings = saved;
+            LastSavedSettings = saved;
+            _workspace.CommitIndependentSettings(saved, saved);
+            PublishWorkspace();
+            return Task.FromResult(saved);
+        }
 
         public Task<SettingsV3> SetRiskAcceptanceAsync(
             bool accepted,
@@ -2754,9 +3281,21 @@ public sealed class MainWindowViewModelTests
             throw new NotSupportedException();
 
         public DesktopShortcutDeleteResult DeleteOwnedShortcut() =>
-            throw new NotSupportedException();
+            new(DesktopShortcutPlan.ShortcutFileName, DesktopShortcutDeleteKind.Missing);
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        public void ChangePage(SemanticRegion page, bool mediaUnavailable = false)
+        {
+            var binding = RegionWallpaperPlan.Resolve(_persistedSettings, mediaUnavailable ? SemanticRegion.Global : page);
+            var surface = WallpaperRuntimeSurface.Observing(1,
+                new RegionPlaybackState(page, binding.Applied, mediaUnavailable),
+                binding.Media?.MediaId, binding.Media is null ? null : PlaybackOwnershipToken.Create());
+            _workspace.ReconcileRuntimeState(_persistedSettings, surface, Workspace.LatestRevision);
+            IsPaused = false;
+            PublishWorkspace();
+            RaiseStatus(WallpaperRuntimePhase.Active, Workspace.LatestRevision);
+        }
 
         public void SeedActive(SettingsV3 settings)
         {
@@ -3156,6 +3695,8 @@ public sealed class MainWindowViewModelTests
     {
         private int _probeCount;
 
+        public Action<MediaReference>? OnProbe { get; init; }
+
         public List<MediaReference> ProbedReferences { get; } = [];
 
         public int ProbeCount => Volatile.Read(ref _probeCount);
@@ -3176,6 +3717,7 @@ public sealed class MainWindowViewModelTests
 
         public bool IsAvailable(MediaReference reference)
         {
+            OnProbe?.Invoke(reference);
             var probeCount = Interlocked.Increment(ref _probeCount);
             lock (ProbedReferences)
             {

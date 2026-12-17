@@ -668,7 +668,7 @@ internal static class WallpaperEngineLocalPath
             throw new DirectoryNotFoundException("A required local directory is missing.");
         }
 
-        RejectReparsePoints(fullPath, includeLeaf: true);
+        _ = WindowsLocalFileIdentity.ReadAttributesWithoutLinks(fullPath);
         return fullPath;
     }
 
@@ -681,7 +681,7 @@ internal static class WallpaperEngineLocalPath
             throw new InvalidDataException("A file path escaped its authorized root.");
         }
 
-        RejectReparsePoints(fullPath, includeLeaf: true);
+        _ = WindowsLocalFileIdentity.ReadAttributesWithoutLinks(fullPath);
         using var stream = new FileStream(
             fullPath,
             FileMode.Open,
@@ -753,7 +753,7 @@ internal static class WallpaperEngineLocalPath
             throw new InvalidDataException("A file path escaped its authorized root.");
         }
 
-        RejectReparsePoints(fullPath, includeLeaf: true);
+        _ = WindowsLocalFileIdentity.ReadAttributesWithoutLinks(fullPath);
         FileStream? stream = null;
         try
         {
@@ -778,28 +778,6 @@ internal static class WallpaperEngineLocalPath
         finally
         {
             stream?.Dispose();
-        }
-    }
-
-    private static void RejectReparsePoints(string path, bool includeLeaf)
-    {
-        var fullPath = NormalizeAbsolutePath(path);
-        var root = Path.GetPathRoot(fullPath) ??
-            throw new InvalidDataException("The local path has no volume root.");
-        var relative = Path.GetRelativePath(root, fullPath);
-        var segments = relative.Split(
-            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-            StringSplitOptions.RemoveEmptyEntries);
-        var current = root;
-        var limit = includeLeaf ? segments.Length : Math.Max(0, segments.Length - 1);
-        for (var index = 0; index < limit; index++)
-        {
-            current = Path.Combine(current, segments[index]);
-            var attributes = File.GetAttributes(current);
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new InvalidDataException("Reparse-point paths are not supported.");
-            }
         }
     }
 }

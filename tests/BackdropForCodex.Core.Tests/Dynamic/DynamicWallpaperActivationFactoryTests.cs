@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Dynamic;
@@ -117,7 +118,7 @@ public sealed class DynamicWallpaperActivationFactoryTests
             result.Capabilities);
         Assert.Equal(DynamicWallpaperRenderProfiles.Primary.Width, window.Options.Single().Width);
         Assert.Equal(DynamicWallpaperRenderProfiles.Primary.Height, window.Options.Single().Height);
-        Assert.Equal(DynamicWallpaperRenderProfiles.Primary.FrameRate,
+        Assert.Equal(DynamicWallpaperRenderProfiles.Primary.CaptureFrameRate,
             capture.Requests.Single().FrameRate);
         Assert.False(project.IsDisposed);
 
@@ -179,6 +180,90 @@ public sealed class DynamicWallpaperActivationFactoryTests
             ["page-dispose", "capture-dispose", "encoder-dispose", "window-dispose"],
             events.Where(item => item.EndsWith("-dispose", StringComparison.Ordinal)));
         Assert.False(project.IsDisposed);
+    }
+
+    [Fact]
+    public void OnlySustainedHiddenAndStoppedPlaybackRequestsSuspension()
+    {
+        var clock = new RecoveryClock();
+        var visibility = new DynamicWallpaperVisibility(clock);
+        var changed = visibility.WaitForChange(suspended: false);
+        for (var i = 0; i < 30; i++)
+        {
+            visibility.Observe(DynamicWallpaperHeartbeat.Active);
+            clock.AdvanceSeconds(1);
+        }
+
+        visibility.Observe(DynamicWallpaperHeartbeat.HiddenAndPaused);
+        clock.AdvanceSeconds(21);
+        visibility.Observe(DynamicWallpaperHeartbeat.HiddenAndPaused);
+        Assert.False(changed.IsCompleted);
+        for (var i = 0; i < 9; i++)
+        {
+            clock.AdvanceSeconds(2);
+            visibility.Observe(DynamicWallpaperHeartbeat.HiddenAndPaused);
+        }
+        visibility.Observe(DynamicWallpaperHeartbeat.Rejected);
+        for (var i = 0; i < 10; i++)
+        {
+            clock.AdvanceSeconds(2);
+            visibility.Observe(DynamicWallpaperHeartbeat.HiddenAndPaused);
+        }
+        Assert.False(changed.IsCompleted);
+        clock.AdvanceSeconds(2);
+        visibility.Observe(DynamicWallpaperHeartbeat.HiddenAndPaused);
+        Assert.True(changed.IsCompletedSuccessfully);
+        Assert.True(visibility.IsSuspended);
+
+        var wake = visibility.WaitForChange(suspended: true);
+        visibility.Observe(DynamicWallpaperHeartbeat.Rejected);
+        Assert.False(wake.IsCompleted);
+        visibility.Observe(DynamicWallpaperHeartbeat.Active);
+        Assert.True(wake.IsCompletedSuccessfully);
+        Assert.False(visibility.IsSuspended);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OcclusionReleasesCaptureAndResumesOnlyWithoutAManualPause(bool manualPause)
+    {
+        var events = new List<string>();
+        var pages = new FakePageSessionFactory(events);
+        var capture = new FakeCaptureFactory(events);
+        var factory = new DynamicWallpaperActivationFactory(
+            new FakeWindowRenderer(events), capture, new FakeEncoderFactory(events), pages);
+        var project = new FakeProjectLease(Resolution(), events);
+        await using var active = (await factory.ActivateAsync(
+            Request(project.Resolution), project)).Lease;
+        var pause = Assert.IsAssignableFrom<IPausableActiveWallpaperLease>(active);
+        var page = Assert.Single(pages.Leases);
+        var initialTarget = Assert.Single(capture.Requests).CaptureTarget;
+        events.Clear();
+        page.ReportOcclusion();
+        await page.Drained.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(
+            ["capture-dispose", "encoder-pause-boundary", "window-pause:True", "page-drain"],
+            events);
+        events.Clear();
+        if (manualPause)
+        {
+            await pause.SetPausedAsync(true);
+            Assert.Equal(["page-pause:True"], events);
+            events.Clear();
+        }
+
+        page.Visibility.Observe(DynamicWallpaperHeartbeat.Active);
+        if (manualPause)
+        {
+            await pause.SetPausedAsync(true);
+            Assert.Empty(events);
+            await pause.SetPausedAsync(false);
+        }
+
+        await page.Resumed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["window-pause:False", "capture-start", "page-wait:1", "page-pause:False"], events);
+        Assert.NotSame(initialTarget, capture.Requests[1].CaptureTarget);
     }
 
     [Fact]
@@ -279,7 +364,7 @@ public sealed class DynamicWallpaperActivationFactoryTests
             item => Assert.Equal((1280, 720), (item.Width, item.Height)));
         Assert.Collection(
             capture.Requests,
-            item => Assert.Equal(30, item.FrameRate),
+            item => Assert.Equal(60, item.FrameRate),
             item => Assert.Equal(30, item.FrameRate));
         Assert.Collection(
             encoder.Descriptors,
@@ -327,6 +412,84 @@ public sealed class DynamicWallpaperActivationFactoryTests
     }
 
     [Fact]
+    public void QualityRecoveryRequiresContinuousPlaybackAndRecentHiddenPageAcknowledgements()
+    {
+        var clock = new RecoveryClock();
+        var recovery = new DynamicWallpaperQualityRecovery(clock);
+        clock.AdvanceSeconds(200);
+        recovery.Observe(pageHidden: true);
+        Assert.False(recovery.Ready.IsCompleted);
+        for (var i = 0; i < 115; i++)
+        {
+            clock.AdvanceSeconds(1);
+            recovery.Observe(pageHidden: false);
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            clock.AdvanceSeconds(1);
+            recovery.Observe(pageHidden: true);
+        }
+
+        Assert.False(recovery.Ready.IsCompleted);
+        recovery.Observe(pageHidden: false);
+        clock.AdvanceSeconds(5);
+        recovery.Observe(pageHidden: true);
+        Assert.False(recovery.Ready.IsCompleted);
+        clock.AdvanceSeconds(5);
+        recovery.Observe(pageHidden: true);
+        Assert.True(recovery.Ready.IsCompletedSuccessfully);
+        Assert.True(recovery.CanRetry);
+        clock.AdvanceSeconds(6);
+        Assert.False(recovery.CanRetry);
+        recovery.Observe(pageHidden: false);
+        Assert.False(recovery.CanRetry);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SustainedPressureGetsOneHiddenQualityRetryWithRollback(bool failRetry)
+    {
+        var events = new List<string>();
+        var window = new FakeWindowRenderer(events);
+        var pages = new FakePageSessionFactory(events);
+        var capture = new FakeCaptureFactory(events);
+        var factory = new DynamicWallpaperActivationFactory(
+            window, capture, new FakeEncoderFactory(events), pages);
+        var project = new FakeProjectLease(Resolution(), events);
+        await using var active = (await factory.ActivateAsync(
+            Request(project.Resolution), project)).Lease;
+        var health = Assert.IsAssignableFrom<IActiveWallpaperHealthSource>(active);
+        const DynamicWallpaperCapabilityReasonCode Backpressure =
+            DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure;
+        pages.Leases[0].Fail(Backpressure);
+        await WaitUntilAsync(() => pages.Leases.Count == 2, TimeSpan.FromSeconds(5));
+        pages.Leases[1].Fail(Backpressure);
+        await WaitUntilAsync(() => pages.Leases.Count == 3, TimeSpan.FromSeconds(5));
+        if (failRetry)
+        {
+            capture.FailStarts = 1;
+            capture.StartFailureReason = DynamicWallpaperCapabilityReasonCode.PrimaryRenderTierUnavailable;
+        }
+
+        pages.Leases[2].AcknowledgeStableBackground();
+        await WaitUntilAsync(() => pages.Leases.Count == 4, TimeSpan.FromSeconds(5));
+        var quality = Assert.IsAssignableFrom<IDynamicWallpaperQualityStatus>(active);
+        await WaitUntilAsync(() => quality.IsBelowRequestedQuality == failRetry, TimeSpan.FromSeconds(5));
+        Assert.Equal(1920, window.Options[3].Width);
+        Assert.Equal(failRetry ? 960 : 1920, window.Options[^1].Width);
+        Assert.False(health.Completion.IsCompleted);
+        Assert.False(project.IsDisposed);
+        pages.Leases[3].Fail(Backpressure);
+        await WaitUntilAsync(() => pages.Leases.Count == 5, TimeSpan.FromSeconds(5));
+        pages.Leases[4].AcknowledgeStableBackground();
+        await Assert.IsAssignableFrom<IPausableActiveWallpaperLease>(active).SetPausedAsync(true);
+        Assert.Equal(5, pages.Leases.Count);
+        Assert.False(health.Completion.IsCompleted);
+    }
+
+    [Fact]
     public async Task RecoveryConfirmsStructuralFailuresBeforePublishingCapabilityDowngrades()
     {
         var events = new List<string>();
@@ -357,8 +520,8 @@ public sealed class DynamicWallpaperActivationFactoryTests
         await using var active = activation.Lease;
         var capabilitySource =
             Assert.IsAssignableFrom<IWallpaperInjectionCapabilitySource>(active);
-        var changes = new List<WallpaperInjectionCapabilitiesChangedEventArgs>();
-        capabilitySource.CapabilitiesChanged += (_, eventArgs) => changes.Add(eventArgs);
+        var changes = new ConcurrentQueue<WallpaperInjectionCapabilitiesChangedEventArgs>();
+        capabilitySource.CapabilitiesChanged += (_, eventArgs) => changes.Enqueue(eventArgs);
 
         pages.Leases[0].Fail(
             DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure);
@@ -375,9 +538,10 @@ public sealed class DynamicWallpaperActivationFactoryTests
 
         pages.Leases[2].Fail(
             DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure);
-        await WaitUntilAsync(
-            () => capabilitySource.Capabilities == structurallyWeak,
-            TimeSpan.FromSeconds(5));
+        // Recovery publishes the capability snapshot before releasing its gate and
+        // notifying subscribers. Observing the snapshot alone does not await the event.
+        await WaitUntilAsync(() => !changes.IsEmpty, TimeSpan.FromSeconds(5));
+        Assert.Equal(structurallyWeak, capabilitySource.Capabilities);
         var downgrade = Assert.Single(changes);
         Assert.Equal(active.Generation, downgrade.Generation);
         Assert.Equal(fullySupported, downgrade.Previous);
@@ -429,8 +593,8 @@ public sealed class DynamicWallpaperActivationFactoryTests
         var health = Assert.IsAssignableFrom<IActiveWallpaperHealthSource>(active);
         var capabilitySource =
             Assert.IsAssignableFrom<IWallpaperInjectionCapabilitySource>(active);
-        var changes = new List<WallpaperInjectionCapabilitiesChangedEventArgs>();
-        capabilitySource.CapabilitiesChanged += (_, eventArgs) => changes.Add(eventArgs);
+        var changes = new ConcurrentQueue<WallpaperInjectionCapabilitiesChangedEventArgs>();
+        capabilitySource.CapabilitiesChanged += (_, eventArgs) => changes.Enqueue(eventArgs);
         await pause.SetPausedAsync(paused: true);
         pages.FailNextPause(new DynamicWallpaperPageSessionException(
             "fixture first transient pause restore failure"));
@@ -440,9 +604,8 @@ public sealed class DynamicWallpaperActivationFactoryTests
         pages.Leases[0].Fail(
             DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure);
 
-        await WaitUntilAsync(
-            () => capabilitySource.Capabilities == structurallyWeak,
-            TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => !changes.IsEmpty, TimeSpan.FromSeconds(5));
+        Assert.Equal(structurallyWeak, capabilitySource.Capabilities);
         Assert.Equal(4, pages.Leases.Count);
         var downgrade = Assert.Single(changes);
         Assert.Equal(fullySupported, downgrade.Previous);
@@ -485,8 +648,8 @@ public sealed class DynamicWallpaperActivationFactoryTests
         var health = Assert.IsAssignableFrom<IActiveWallpaperHealthSource>(active);
         var capabilitySource =
             Assert.IsAssignableFrom<IWallpaperInjectionCapabilitySource>(active);
-        var changes = new List<WallpaperInjectionCapabilitiesChangedEventArgs>();
-        capabilitySource.CapabilitiesChanged += (_, eventArgs) => changes.Add(eventArgs);
+        var changes = new ConcurrentQueue<WallpaperInjectionCapabilitiesChangedEventArgs>();
+        capabilitySource.CapabilitiesChanged += (_, eventArgs) => changes.Enqueue(eventArgs);
         await pause.SetPausedAsync(paused: true);
 
         pages.Leases[0].Fail(
@@ -1030,6 +1193,61 @@ public sealed class DynamicWallpaperActivationFactoryTests
         await WaitUntilAsync(() => deadline.HasPendingWait, TimeSpan.FromSeconds(5));
         Assert.Single(pages.Leases);
         Assert.False(health.Completion.IsCompleted);
+    }
+
+    [Theory]
+    [InlineData(PerformancePolicy.PreferQuality)]
+    [InlineData(PerformancePolicy.Balanced)]
+    public async Task SixtyFpsUsesAnArrivingFrameWhileTheReplayTimerIsStillPending(
+        PerformancePolicy policy)
+    {
+        var events = new List<string>();
+        var capture = new FakeCaptureFactory(events)
+        {
+            IgnorePendingReadCancellation = true,
+            YieldLateFrameAfterRelease = true,
+            ReturnFalseOnCancellation = true,
+        };
+        var encoder = new FakeEncoderFactory(events);
+        var clock = new ManualWallpaperFramePacerClock();
+        await using var factory = new DynamicWallpaperActivationFactory(
+            new FakeWindowRenderer(events),
+            capture,
+            encoder,
+            new FakePageSessionFactory(events),
+            TimeSpan.FromSeconds(15),
+            new ManualCaptureFrameDeadlineScheduler(),
+            clock);
+        var project = new FakeProjectLease(Resolution(), events);
+        var request = new DynamicWallpaperActivationRequest(
+            41, Endpoint(), project.Resolution, WallpaperProfile.CreateDefault() with { PerformancePolicy = policy });
+        await using var active = (await factory.ActivateAsync(request, project)).Lease;
+        var output = Assert.Single(encoder.Encoders);
+        try
+        {
+            await WaitUntilAsync(
+                () => clock.HasPendingWaitWithin(TimeSpan.FromSeconds(1)),
+                TimeSpan.FromSeconds(5));
+            Assert.Single(output.EncodedFrames);
+
+            // A 90 Hz display can deliver a 60 fps source at alternating 11 and 22 ms intervals.
+            clock.Advance(TimeSpan.FromTicks(111_111));
+            capture.ReleasePendingRead.TrySetResult();
+            await WaitUntilAsync(() => output.EncodedFrames.Count == 2, TimeSpan.FromSeconds(2));
+            Assert.Same(capture.Frames[1], output.EncodedFrames[1]);
+
+            // The old timer cannot duplicate that sample. A static scene must still advance.
+            clock.Advance(TimeSpan.FromTicks(388_889));
+            await WaitUntilAsync(
+                () => output.EncodedFrames.Count == 3 && clock.HasPendingWaitWithin(TimeSpan.FromSeconds(1)),
+                TimeSpan.FromSeconds(5));
+            Assert.Same(capture.Frames[1], output.EncodedFrames[2]);
+            Assert.Equal(1, clock.PendingWaitCount);
+        }
+        finally
+        {
+            capture.ReleasePendingRead.TrySetResult();
+        }
     }
 
     [Theory]
@@ -1757,6 +1975,7 @@ public sealed class DynamicWallpaperActivationFactoryTests
             BlockAfterFirstEncode = true,
             IgnoreBlockedEncodeCancellation = true,
         };
+        var frameDeadline = new ManualCaptureFrameDeadlineScheduler();
         var ownerDeadline = new QueuedCaptureFrameDeadlineScheduler();
         var pacerClock = new ManualWallpaperFramePacerClock();
         var factory = new DynamicWallpaperActivationFactory(
@@ -1765,12 +1984,14 @@ public sealed class DynamicWallpaperActivationFactoryTests
             encoder,
             new FakePageSessionFactory(events),
             TimeSpan.FromSeconds(15),
-            new ManualCaptureFrameDeadlineScheduler(),
+            frameDeadline,
             pacerClock,
             ownerDeadline);
         var project = new FakeProjectLease(Resolution(), events);
         var active = (await factory.ActivateAsync(Request(project.Resolution), project)).Lease;
         var blockedEncoder = encoder.Encoders[0];
+        var releaseEncodeCancellation = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
 
         try
         {
@@ -1783,12 +2004,16 @@ public sealed class DynamicWallpaperActivationFactoryTests
             Assert.Equal(0, blockedFrame.DisposeCount);
             Assert.Equal(1, capture.Frames.Single(frame => frame.Sequence == 0).DisposeCount);
 
+            // Pin the winner of this race. Otherwise the inner encode cancellation
+            // can enqueue its own deadline before the outer stop watchdog.
+            frameDeadline.CancellationGate = releaseEncodeCancellation.Task;
             var stopping = active.DisposeAsync().AsTask();
             await WaitUntilAsync(() => ownerDeadline.PendingCount >= 1, TimeSpan.FromSeconds(2));
             Assert.True(ownerDeadline.ExpireNext());
             await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
                 stopping.WaitAsync(TimeSpan.FromSeconds(2)));
 
+            releaseEncodeCancellation.TrySetResult();
             await WaitUntilAsync(() => ownerDeadline.PendingCount >= 1, TimeSpan.FromSeconds(2));
             Assert.True(ownerDeadline.ExpireNext());
             Assert.Equal(0, blockedFrame.DisposeCount);
@@ -1813,6 +2038,7 @@ public sealed class DynamicWallpaperActivationFactoryTests
         }
         finally
         {
+            releaseEncodeCancellation.TrySetResult();
             blockedEncoder.ReleaseBlockedEncoding.TrySetResult();
             try
             {
@@ -2512,6 +2738,41 @@ public sealed class DynamicWallpaperActivationFactoryTests
         Assert.Equal(6, events.Count(item => item == "window-dispose"));
         Assert.False(project.IsDisposed);
         await project.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(PerformancePolicy.Automatic, 1920, 1080, 30, "640028")]
+    [InlineData(PerformancePolicy.PreferQuality, 2560, 1440, 60, "640033")]
+    [InlineData(PerformancePolicy.Balanced, 1920, 1080, 60, "64002A")]
+    [InlineData(PerformancePolicy.PreferEfficiency, 1280, 720, 30, "640028")]
+    public async Task SceneQualityReachesTheWindowCaptureAndStream(
+        PerformancePolicy policy, int width, int height, int framesPerSecond, string codec)
+    {
+        var events = new List<string>();
+        var window = new FakeWindowRenderer(events);
+        var capture = new FakeCaptureFactory(events);
+        var encoder = new FakeEncoderFactory(events);
+        await using var factory = new DynamicWallpaperActivationFactory(
+            window, capture, encoder, new FakePageSessionFactory(events));
+        var project = new FakeProjectLease(Resolution(), events);
+        var request = new DynamicWallpaperActivationRequest(
+            41, Endpoint(), project.Resolution, WallpaperProfile.CreateDefault() with
+            {
+                PerformancePolicy = policy,
+            });
+        await using var lease = (await factory.ActivateAsync(request, project)).Lease;
+
+        var options = Assert.Single(window.Options);
+        Assert.Equal((width, height), (options.Width, options.Height));
+        var captureRate = policy == PerformancePolicy.PreferEfficiency
+            ? framesPerSecond
+            : framesPerSecond * 2;
+        Assert.Equal(captureRate, Assert.Single(capture.Requests).FrameRate);
+        var descriptor = Assert.Single(encoder.Descriptors);
+        Assert.Equal((width, height), (descriptor.Width, descriptor.Height));
+        Assert.Equal(framesPerSecond, descriptor.FrameRate);
+        Assert.Equal($"video/mp4; codecs=\"avc1.{codec}\"", descriptor.MimeType, ignoreCase: true);
+        Assert.True(MediaFoundationFragmentedMp4EncoderFactory.IsSupportedProfile(descriptor));
     }
 
     private static DynamicWallpaperActivationRequest Request(
@@ -3483,6 +3744,7 @@ public sealed class DynamicWallpaperActivationFactoryTests
             Options.Add(options);
             var lease = new FakePageLease(
                 buffer,
+                new RecoveryClock(),
                 LeaseGenerationOverride,
                 events,
                 BlockKeyFrameWait,
@@ -3614,8 +3876,20 @@ public sealed class DynamicWallpaperActivationFactoryTests
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
+    private sealed class RecoveryClock : TimeProvider
+    {
+        private long _seconds;
+
+        public override long TimestampFrequency => 1;
+
+        public override long GetTimestamp() => Volatile.Read(ref _seconds);
+
+        internal void AdvanceSeconds(long seconds) => Interlocked.Add(ref _seconds, seconds);
+    }
+
     private sealed class FakePageLease(
         EncodedWallpaperStreamBuffer buffer,
+        RecoveryClock clock,
         long? generationOverride,
         List<string> events,
         bool blockKeyFrameWait,
@@ -3646,6 +3920,32 @@ public sealed class DynamicWallpaperActivationFactoryTests
 
         public long LastAcknowledgedKeyFrameSequence { get; private set; } = 1;
 
+        public DynamicWallpaperQualityRecovery QualityRecovery { get; } = new(clock);
+
+        public DynamicWallpaperVisibility Visibility { get; } = new(clock);
+
+        public TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Resumed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal void ReportOcclusion()
+        {
+            for (var i = 0; i <= 10; i++)
+            {
+                Visibility.Observe(DynamicWallpaperHeartbeat.HiddenAndPaused);
+                clock.AdvanceSeconds(2);
+            }
+        }
+
+        internal void AcknowledgeStableBackground()
+        {
+            for (var i = 1; i <= 120; i++)
+            {
+                clock.AdvanceSeconds(1);
+                QualityRecovery.Observe(pageHidden: i >= 115);
+            }
+        }
+
         public ValueTask SetPausedAsync(
             bool paused,
             CancellationToken cancellationToken = default)
@@ -3657,6 +3957,10 @@ public sealed class DynamicWallpaperActivationFactoryTests
                 return ValueTask.FromException(failure);
             }
 
+            if (!paused)
+            {
+                Resumed.TrySetResult();
+            }
             return ValueTask.CompletedTask;
         }
 
@@ -3665,6 +3969,7 @@ public sealed class DynamicWallpaperActivationFactoryTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             events.Add("page-drain");
+            Drained.TrySetResult();
             return ValueTask.CompletedTask;
         }
 

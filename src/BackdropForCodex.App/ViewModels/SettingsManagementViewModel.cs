@@ -91,6 +91,7 @@ public sealed class SettingsManagementViewModel
     private bool _preferencesReloadRequired;
     private bool _hasProtectedSettings;
     private bool _hasVersion1Backup;
+    private SettingsV3? _recentSnapshot;
     private bool _isDisposed;
 
     public SettingsManagementViewModel(
@@ -228,7 +229,7 @@ public sealed class SettingsManagementViewModel
         ArgumentNullException.ThrowIfNull(settings);
         ConfigurationState =
             ConfigurationState.WithPersisted(settings, synchronizeEditor);
-        RefreshRecents(settings);
+        SynchronizeRecents(ConfigurationState.SavedDesired);
         if (synchronizeEditor)
         {
             ApplySavedSettingsToEditor(settings);
@@ -249,11 +250,7 @@ public sealed class SettingsManagementViewModel
             _wallpaper.Workspace.RuntimeSurface);
     }
 
-    public void SetRuntimeActivity(bool isActive)
-    {
-        _ = isActive;
-        SynchronizeWorkspace(_wallpaper.Workspace);
-    }
+    internal void RefreshWorkspace() => SynchronizeWorkspace(_wallpaper.Workspace);
 
     public async Task LoadPreferencesAsync(CancellationToken cancellationToken)
     {
@@ -471,7 +468,7 @@ public sealed class SettingsManagementViewModel
         var saved = await _wallpaper
             .RemoveRecentMediaAsync(media.MediaId, cancellationToken)
             .ConfigureAwait(true);
-        RefreshRecents(saved);
+        SynchronizeRecents(saved);
         return saved;
     }
 
@@ -489,7 +486,7 @@ public sealed class SettingsManagementViewModel
         var saved = await _wallpaper
             .RemoveRecentMediaAsync(mediaId, cancellationToken)
             .ConfigureAwait(true);
-        RefreshRecents(saved);
+        SynchronizeRecents(saved);
         return saved;
     }
 
@@ -501,7 +498,7 @@ public sealed class SettingsManagementViewModel
         var saved = await _wallpaper
             .ClearRecentMediaAsync(cancellationToken)
             .ConfigureAwait(true);
-        RefreshRecents(saved);
+        SynchronizeRecents(saved);
         return saved;
     }
 
@@ -512,7 +509,7 @@ public sealed class SettingsManagementViewModel
             .ResetWallpaperSettingsAsync(cancellationToken)
             .ConfigureAwait(true);
         ClearProtection();
-        RefreshRecents(saved);
+        SynchronizeRecents(saved);
         return saved;
     }
 
@@ -523,14 +520,37 @@ public sealed class SettingsManagementViewModel
             .RestoreVersion1BackupAsync(cancellationToken)
             .ConfigureAwait(true);
         ClearProtection();
-        RefreshRecents(restored);
+        SynchronizeRecents(restored);
         return restored;
     }
 
     public void RefreshRecents(SettingsV3 settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        var snapshot = settings.CreateSnapshot();
+        RefreshRecentSnapshot(settings.CreateSnapshot());
+    }
+
+    private void SynchronizeRecents(SettingsV3 saved)
+    {
+        var previous = _recentSnapshot;
+        if (ReferenceEquals(previous, saved))
+        {
+            return;
+        }
+
+        if (previous is null || !previous.RecentMediaIds.SequenceEqual(saved.RecentMediaIds) ||
+            saved.RecentMediaIds.Any(id => previous.FindMedia(id) != saved.FindMedia(id)))
+        {
+            RefreshRecentSnapshot(saved);
+        }
+        else
+        {
+            _recentSnapshot = saved;
+        }
+    }
+
+    private void RefreshRecentSnapshot(SettingsV3 snapshot)
+    {
         Recents.Clear();
         foreach (var mediaId in snapshot.RecentMediaIds.Take(SettingsV3.MaximumRecentMediaIds))
         {
@@ -559,6 +579,27 @@ public sealed class SettingsManagementViewModel
                     GetRecentDisplayName(media),
                     media.LastKnownKind is not (MediaKind.Image or MediaKind.Video) ||
                     _previewMedia.IsAvailable(media)));
+        }
+
+        _recentSnapshot = snapshot;
+    }
+
+    internal void RefreshRecentAvailability(IReadOnlySet<string>? paths)
+    {
+        for (var index = 0; index < Recents.Count; index++)
+        {
+            var item = Recents[index];
+            if (item.Path is not { } path || (paths is not null && !paths.Contains(path)))
+            {
+                continue;
+            }
+
+            var media = item.Reference;
+            var available = _previewMedia.IsAvailable(media);
+            if (available != item.Exists)
+            {
+                Recents[index] = new RecentMediaItem(media, item.DisplayName, available);
+            }
         }
     }
 
@@ -686,12 +727,11 @@ public sealed class SettingsManagementViewModel
 
         try
         {
-            _wallpaper.ReplaceDraft(
-                _editor.ProjectOnto(_wallpaper.Workspace.Draft));
+            _wallpaper.ReplaceDraft(_editor.ProjectWorkspaceDraft(_wallpaper.Workspace));
         }
         catch (InvalidOperationException)
         {
-            // Initialization/recovery owns the workspace until a valid V2 document is available.
+            // Initialization/recovery owns the workspace until a valid document is available.
         }
     }
 
@@ -730,7 +770,7 @@ public sealed class SettingsManagementViewModel
         }
 
         ConfigurationState = WallpaperConfigurationState.FromWorkspace(workspace);
-        RefreshRecents(workspace.SavedDesired);
+        SynchronizeRecents(workspace.SavedDesired);
     }
 
     private sealed record WorkspaceUpdate(

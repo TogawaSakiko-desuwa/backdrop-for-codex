@@ -7,6 +7,155 @@ namespace BackdropForCodex.Core.Tests.Dynamic;
 
 public sealed class MediaFoundationFragmentedMp4SegmenterTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StreamCapacityRemainsBoundedWhenTheLastResizeWouldDoubleTheBuffer(bool growByWrite)
+    {
+        const int limit = 1_500_000;
+        using var stream = new MediaFoundationFragmentStream(limit);
+        if (growByWrite)
+        {
+            stream.Position = limit - 1;
+            stream.WriteByte(17);
+        }
+        else
+        {
+            stream.SetLength(limit);
+        }
+
+        Assert.Equal(limit, stream.RetainedLength);
+        Assert.Equal(limit, stream.RetainedCapacity);
+    }
+
+    [Fact]
+    public void LiveStreamRetainsTheHeaderButRecyclesMediaAtTheOriginalFileOffsets()
+    {
+        var header = CreateHeader();
+        var media = CreateFragment(1, 1_000, sampleFlags: 0, nalType: 5);
+        var segmenter = new MediaFoundationFragmentedMp4Segmenter(generation: 46);
+        using var stream = new MediaFoundationFragmentStream(header.Length + media.Length);
+        stream.Write(header);
+        for (var index = 0; index < 500; index++)
+        {
+            stream.Write(media);
+            var position = header.Length + ((long)(index + 1) * media.Length);
+            var segments = stream.TrySplitGroup(segmenter, requiredFrames: 1);
+            Assert.NotNull(segments);
+            Assert.Equal(index == 0 ? 2 : 1, segments.Count);
+            Assert.True(segments[^1].IsKeyFrame);
+            AssertMediaTimeline(segments[^1], checked((uint)(index + 1)), (ulong)index * 1_000);
+            segmenter.CommitPendingBatch();
+            Assert.Equal(position, stream.Length);
+            Assert.Equal(position, stream.Position);
+            Assert.Equal(header.Length, stream.RetainedLength);
+            Assert.Null(stream.TrySplitGroup(segmenter, requiredFrames: 1));
+        }
+
+        // The native sink patches the movie header and then appends an index on finalize.
+        var end = stream.Length;
+        stream.Seek(8, SeekOrigin.Begin);
+        stream.Write([1, 2, 3, 4]);
+        Assert.Equal(end, stream.Seek(0, SeekOrigin.End));
+        var indexBox = Box("mfra", [0, 0, 0, 0]);
+        stream.Write(indexBox);
+        Assert.Equal(end + indexBox.Length, stream.Length);
+        Assert.Equal(Concat(header[..8], [1, 2, 3, 4], header[12..], indexBox), stream.ToArray());
+    }
+
+    [Fact]
+    public void LiveStreamDoesNotExposePartialBoxesOrConsumeTheNextGroup()
+    {
+        var header = CreateHeader();
+        var first = CreateFragment(1, 900, sampleFlags: 0, nalType: 5);
+        var dependent = CreateFragment(2, 1_100, sampleFlags: 0x00010000, nalType: 1);
+        var next = CreateFragment(3, 1_000, sampleFlags: 0, nalType: 5);
+        var segmenter = new MediaFoundationFragmentedMp4Segmenter(generation: 47);
+        using var stream = new MediaFoundationFragmentStream(1_024);
+        var partial = Concat(header, first, dependent[..^1]);
+        foreach (var value in partial)
+        {
+            stream.WriteByte(value);
+            Assert.Null(stream.TrySplitGroup(segmenter, requiredFrames: 2));
+        }
+
+        stream.Write(Concat(dependent[^1..], next));
+        var segments = stream.TrySplitGroup(segmenter, requiredFrames: 2);
+        Assert.NotNull(segments);
+        Assert.Equal(3, segments.Count);
+        Assert.True(segments[1].IsKeyFrame);
+        Assert.False(segments[2].IsKeyFrame);
+        segmenter.CommitPendingBatch();
+        Assert.Equal(Concat(header, next), stream.ToArray());
+        var trailing = Assert.Single(stream.TrySplitGroup(segmenter, requiredFrames: 1)!);
+        AssertMediaTimeline(trailing, fragmentSequence: 3, decodeTime: 2_000);
+        Assert.True(trailing.IsKeyFrame);
+    }
+
+    [Fact]
+    public void LiveStreamRejectsWritesIntoRetiredBytesAndRestartsWithAnEmptyWindow()
+    {
+        var header = CreateHeader();
+        var media = CreateFragment(1, 1_000, sampleFlags: 0, nalType: 5);
+        var segmenter = new MediaFoundationFragmentedMp4Segmenter(generation: 48);
+        using var stream = new MediaFoundationFragmentStream(header.Length + media.Length);
+        stream.Write(Concat(header, media));
+        Assert.Throws<IOException>(() => stream.WriteByte(0));
+        Assert.NotNull(stream.TrySplitGroup(segmenter, requiredFrames: 1));
+        segmenter.DiscardPendingBatch();
+        Assert.Throws<IOException>(() => stream.Seek(header.Length + 1, SeekOrigin.Begin));
+        stream.Position = header.Length - 1;
+        Assert.Throws<IOException>(() => stream.Write([1, 2]));
+        Assert.Equal(header, stream.ToArray());
+        stream.SetLength(0);
+        Assert.Equal(0, stream.Length);
+        Assert.Equal(0, stream.Position);
+        stream.Write(Concat(header, media));
+        Assert.Equal(0, stream.TrySplitGroup(segmenter, requiredFrames: 1)![0].Sequence);
+    }
+
+    [Fact]
+    public async Task WaitingForAnEncoderWriteHandlesCancellationTimeoutAndPartialOutput()
+    {
+        var segmenter = new MediaFoundationFragmentedMp4Segmenter(generation: 50);
+        using var stream = new MediaFoundationFragmentStream(1_024);
+        var header = CreateHeader();
+        var media = CreateFragment(1, 1_000, sampleFlags: 0, nalType: 5);
+        stream.Write(header);
+        using var stop = new CancellationTokenSource();
+        var canceled = stream.WaitForGroupAsync(
+            segmenter, 1, TimeSpan.FromSeconds(5), stop.Token).AsTask();
+        Assert.False(canceled.IsCompleted);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
+        Assert.Null(await stream.WaitForGroupAsync(
+            segmenter, 1, TimeSpan.FromMilliseconds(10), CancellationToken.None));
+        Assert.Equal(header, stream.ToArray());
+
+        var ready = stream.WaitForGroupAsync(
+            segmenter, 1, TimeSpan.FromSeconds(5), CancellationToken.None);
+        stream.Write(media.AsSpan(..^1));
+        Assert.False(ready.IsCompleted);
+        stream.WriteByte(media[^1]);
+        var batch = await ready;
+        Assert.NotNull(batch);
+        Assert.Equal(2, batch.Count);
+        Assert.True(batch[1].IsKeyFrame);
+        Assert.Equal(header, stream.ToArray());
+    }
+
+    [Fact]
+    public void LiveStreamRejectsInvalidBoxSizesAndDoesNotScanForMagicBytesInPayload()
+    {
+        var segmenter = new MediaFoundationFragmentedMp4Segmenter(generation: 49);
+        using var stream = new MediaFoundationFragmentStream(1_024);
+        stream.Write(Box("uuid", CreateFinalizedFile(1_000, 0, 5)));
+        Assert.Null(stream.TrySplitGroup(segmenter, requiredFrames: 1));
+        stream.Write(Concat(UInt32(7), "moof"u8.ToArray()));
+        Assert.Throws<DynamicWallpaperUnavailableException>(() =>
+            stream.TrySplitGroup(segmenter, requiredFrames: 1));
+    }
+
     [Fact]
     public void SplitMakesEachMediaFragmentIndependentAndMarksAnIdrCleanPoint()
     {
@@ -180,6 +329,21 @@ public sealed class MediaFoundationFragmentedMp4SegmenterTests
         Assert.False(media.IsKeyFrame);
     }
 
+    [Theory]
+    [InlineData(42)]
+    [InlineData(50)]
+    [InlineData(51)]
+    public void SplitRequiresTheExactLevelAdvertisedToMediaSource(byte level)
+    {
+        var file = CreateFinalizedFile(1000, 0, 5, level);
+        var correct = new MediaFoundationFragmentedMp4Segmenter(7, level);
+        var different = new MediaFoundationFragmentedMp4Segmenter(8);
+        Assert.Equal(2, correct.Split(file).Count);
+        Assert.Throws<DynamicWallpaperUnavailableException>(() => different.Split(file));
+        Assert.Throws<DynamicWallpaperUnavailableException>(() =>
+            new MediaFoundationFragmentedMp4Segmenter(9, level).Split(CreateFinalizedFile(1000, 0, 5)));
+    }
+
     [Fact]
     public void SplitRejectsMalformedOrNonFragmentedOutput()
     {
@@ -192,7 +356,8 @@ public sealed class MediaFoundationFragmentedMp4SegmenterTests
     private static byte[] CreateFinalizedFile(
         uint sampleDuration,
         uint sampleFlags,
-        byte nalType)
+        byte nalType,
+        byte level = 40)
     {
         var mfhd = FullBox("mfhd", flags: 0, UInt32(1));
         var tfhdPayload = Concat(
@@ -213,7 +378,7 @@ public sealed class MediaFoundationFragmentedMp4SegmenterTests
         var mdat = Box("mdat", [0, 0, 0, 3, nalType, 0, 0]);
         return Concat(
             Box("ftyp", [0, 0, 0, 0]),
-            Box("moov", Box("avcC", [1, 0x64, 0, 0x28])),
+            Box("moov", Box("avcC", [1, 0x64, 0, level])),
             moof,
             mdat,
             Box("mfra", [0, 0, 0, 0]));
@@ -255,8 +420,7 @@ public sealed class MediaFoundationFragmentedMp4SegmenterTests
     private static byte[] CreateFinalizedFileWithTwoFragments()
     {
         return Concat(
-            Box("ftyp", [0, 0, 0, 0]),
-            Box("moov", Box("avcC", [1, 0x64, 0, 0x28])),
+            CreateHeader(),
             CreateFragment(
                 sourceSequence: 71,
                 sampleDuration: 900,
@@ -269,6 +433,9 @@ public sealed class MediaFoundationFragmentedMp4SegmenterTests
                 nalType: 1),
             Box("mfra", [0, 0, 0, 0]));
     }
+
+    private static byte[] CreateHeader() =>
+        Concat(Box("ftyp", [0, 0, 0, 0]), Box("moov", Box("avcC", [1, 0x64, 0, 0x28])));
 
     private static byte[] CreateFragment(
         uint sourceSequence,

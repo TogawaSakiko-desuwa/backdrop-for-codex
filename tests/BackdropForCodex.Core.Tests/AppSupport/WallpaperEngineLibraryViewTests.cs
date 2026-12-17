@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BackdropForCodex.App.Services.Localization;
 using BackdropForCodex.App.Services.Media;
@@ -12,12 +13,13 @@ using BackdropForCodex.App.Views;
 using BackdropForCodex.Core.Media;
 using Wpf.Ui.Appearance;
 using Xunit;
+using Xunit.Abstractions;
 using WindowBackdropType = Wpf.Ui.Controls.WindowBackdropType;
 
 namespace BackdropForCodex.Core.Tests.AppSupport;
 
 [Collection("Wpf")]
-public sealed class WallpaperEngineLibraryViewTests
+public sealed class WallpaperEngineLibraryViewTests(ITestOutputHelper output)
 {
     [Fact]
     public void ModalSurfaceIsOpaqueInDarkAndLightThemes()
@@ -114,6 +116,192 @@ public sealed class WallpaperEngineLibraryViewTests
                 Assert.Equal(1, assignmentCount);
                 Assert.Same(first.Descriptor, view.SelectedSource);
             });
+    }
+
+    [Theory]
+    [InlineData(640, 520)]
+    [InlineData(920, 620)]
+    [InlineData(1120, 760)]
+    public void ProjectsFillEachRowAndShuffleWithinTheFilterWithoutAssigning(int width, int height)
+    {
+        StaTest.Run(() =>
+        {
+            using var model = CreateViewModel(48);
+            model.RefreshAsync().GetAwaiter().GetResult();
+            var view = CreateArrangedView(model, width, height);
+            var list = view.SourceGridList;
+            var panel = FindVisualDescendant<VirtualizingWrapPanel>(list);
+            Assert.NotNull(panel);
+            var count = (int)(panel.ActualWidth / panel.ItemWidth);
+            Assert.InRange(count, 2, 5);
+            Assert.InRange(panel.ActualWidth - count * panel.ItemWidth, 0, count);
+            var assigned = false;
+            view.AssignRequested += (_, _) => assigned = true;
+            model.SearchText = "Source 01";
+            var first = model.VisibleItems[1];
+            list.SelectedItem = first;
+            view.ShuffleButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.NotSame(first, model.SelectedItem);
+            Assert.Contains(model.SelectedItem, model.VisibleItems);
+            Assert.Same(model.SelectedItem, list.SelectedItem);
+            Assert.False(assigned);
+
+            model.SearchText = "absent";
+            view.UpdateLayout();
+            Assert.Empty(model.VisibleItems);
+            Assert.Null(model.SelectedItem);
+            Assert.False(view.AssignSourceButton.IsEnabled);
+            view.ClearFiltersButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Assert.Empty(model.SearchText);
+            Assert.Equal(48, model.VisibleItems.Count);
+            Assert.False(assigned);
+        });
+    }
+
+    [Fact]
+    public void FilteringOrRefreshingKeepsOnlyAStillVisibleSelection()
+    {
+        StaTest.Run(() =>
+        {
+            using var model = CreateViewModel(40);
+            model.RefreshAsync().GetAwaiter().GetResult();
+            var view = CreateArrangedView(model, 920, 620);
+            var list = FindElement<ListBox>(view, "SourceGridList");
+            var item = model.Items[11];
+            list.SetCurrentValue(Selector.SelectedItemProperty, item);
+            Assert.Same(item, model.SelectedItem);
+            model.SearchText = "Source 01";
+            view.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Same(item, model.SelectedItem);
+            Assert.Same(item, list.SelectedItem);
+
+            model.RefreshAsync().GetAwaiter().GetResult();
+            view.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+            Assert.NotSame(item, model.Items[11]);
+            Assert.Same(model.Items[11], model.SelectedItem);
+            Assert.Same(model.Items[11], list.SelectedItem);
+            model.SearchText = "Source 002";
+            view.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+            Assert.Null(model.SelectedItem);
+            Assert.Null(list.SelectedItem);
+        });
+    }
+
+    [Fact]
+    public async Task EquivalentFiltersKeepTheExistingGridAndSourceObjects()
+    {
+        using var model = CreateViewModel(480);
+        await model.RefreshAsync();
+        var initial = model.VisibleItems;
+        model.SearchText = "Source";
+        Assert.Same(initial, model.VisibleItems);
+        model.SearchText = "Source 4";
+        var subset = model.VisibleItems;
+        Assert.Equal(81, subset.Count);
+        model.SearchText = "  source 4 ";
+        Assert.Same(subset, model.VisibleItems);
+        model.ContentFilter = WallpaperSourceContentFilter.Video;
+        Assert.Same(subset, model.VisibleItems);
+        model.SearchText = string.Empty;
+        Assert.Equal(480, model.VisibleItems.Count);
+    }
+
+    [Fact]
+    public void ScrollAndFilterReuseCardContainersAndReleaseOffscreenThumbnails()
+    {
+        StaTest.Run(() =>
+        {
+            using var model = CreateViewModel(480, thumbnails: new TestThumbnails());
+            model.RefreshAsync().GetAwaiter().GetResult();
+            var view = new WallpaperEngineLibraryView { DataContext = model };
+            var window = new Window
+            {
+                Style = new Style(typeof(Window)),
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -10000,
+                Top = -10000,
+                Width = 920,
+                Height = 620,
+                Content = view,
+                ShowActivated = false,
+                ShowInTaskbar = false,
+            };
+            void Flush()
+            {
+                window.UpdateLayout();
+                window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+            }
+
+            try
+            {
+                window.Show();
+                Flush();
+                var list = FindElement<ListBox>(view, "SourceGridList");
+                var panel = FindVisualDescendant<VirtualizingWrapPanel>(list);
+                Assert.NotNull(panel);
+                var containers = new HashSet<ListBoxItem>();
+                var largestPage = 0;
+                var peakThumbnails = 0;
+                for (var jump = 0; jump < 12; jump++)
+                {
+                    panel.SetVerticalOffset(jump * 5 * panel.ItemHeight);
+                    Flush();
+                    largestPage = Math.Max(largestPage, panel.Children.Count);
+                    var retained = model.Items.Count(item => item.Thumbnail is not null);
+                    peakThumbnails = Math.Max(peakThumbnails, retained);
+                    Assert.InRange(panel.Children.Count, 1, 24);
+                    foreach (var card in panel.Children.Cast<ListBoxItem>())
+                    {
+                        containers.Add(card);
+                        var index = list.ItemContainerGenerator.IndexFromContainer(card);
+                        Assert.InRange(index, 0, model.VisibleItems.Count - 1);
+                        var item = model.VisibleItems[index];
+                        Assert.Same(item, card.DataContext);
+                        Assert.NotNull(item.Thumbnail);
+                    }
+                }
+
+                output.WriteLine("12 jumps, max realized={0}, containers={1}, retained thumbnails={2}",
+                    largestPage, containers.Count, peakThumbnails);
+                Assert.InRange(containers.Count, largestPage, largestPage * 2);
+                Assert.Equal(largestPage, peakThumbnails);
+                model.SearchText = "Source 480";
+                Flush();
+                Assert.Single(model.VisibleItems);
+                Assert.Equal(0, panel.VerticalOffset);
+                Assert.Same(model.Items[479], Assert.Single(panel.Children.Cast<ListBoxItem>()).DataContext);
+                Assert.Single(model.Items, item => item.Thumbnail is not null);
+
+                view.Visibility = Visibility.Collapsed;
+                Flush();
+                Assert.DoesNotContain(model.Items, item => item.Thumbnail is not null);
+                view.Visibility = Visibility.Visible;
+                Flush();
+                Assert.NotNull(model.Items[479].Thumbnail);
+                model.SearchText = string.Empty;
+                Flush();
+                list.ScrollIntoView(model.Items[479]);
+                Flush();
+                Assert.NotNull(list.ItemContainerGenerator.ContainerFromIndex(479));
+                Assert.NotNull(model.Items[479].Thumbnail);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void UnconstrainedGridHasAFiniteDesiredSize()
+    {
+        StaTest.Run(() =>
+        {
+            var panel = new VirtualizingWrapPanel { ItemWidth = 200, ItemHeight = 180 };
+            panel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(double.IsFinite(panel.DesiredSize.Width));
+            Assert.True(double.IsFinite(panel.DesiredSize.Height));
+        });
     }
 
     [Fact]
@@ -265,7 +453,8 @@ public sealed class WallpaperEngineLibraryViewTests
 
     private static WallpaperSourceLibraryViewModel CreateViewModel(
         int itemCount,
-        WallpaperContentKind contentKind = WallpaperContentKind.Video)
+        WallpaperContentKind contentKind = WallpaperContentKind.Video,
+        IWallpaperThumbnailPreviewService? thumbnails = null)
     {
         var sources = Enumerable
             .Range(1, itemCount)
@@ -289,7 +478,19 @@ public sealed class WallpaperEngineLibraryViewTests
             .ToArray();
         return new WallpaperSourceLibraryViewModel(
             new WallpaperSourceProviderRegistry([new StaticProvider(sources)]),
-            NullWallpaperThumbnailPreviewService.Instance);
+            thumbnails ?? NullWallpaperThumbnailPreviewService.Instance);
+    }
+
+    private sealed class TestThumbnails : IWallpaperThumbnailPreviewService
+    {
+        public Task<BitmapSource?> LoadAsync(
+            MediaReference reference, int decodePixelWidth, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var thumbnail = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[4], 4);
+            thumbnail.Freeze();
+            return Task.FromResult<BitmapSource?>(thumbnail);
+        }
     }
 
     private static WallpaperEngineLibraryView CreateArrangedView(

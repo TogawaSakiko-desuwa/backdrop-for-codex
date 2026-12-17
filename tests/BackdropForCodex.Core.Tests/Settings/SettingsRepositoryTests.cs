@@ -13,6 +13,68 @@ public sealed class SettingsRepositoryTests
         CreateVersion1SerializerOptions();
 
     [Fact]
+    public async Task RegionSwitchingRequiresExplicitOptInAndDisabledFilesKeepTheLegacyShape()
+    {
+        var directoryPath = CreateTemporaryDirectory();
+        try
+        {
+            var path = Path.Combine(directoryPath, "settings.json");
+            using var repository = new SettingsRepository(path);
+            var profile = WallpaperProfile.CreateDefault();
+            var legacy = new SettingsV3
+            {
+                Profiles = [profile],
+                RegionBindings = new Dictionary<SemanticRegion, Guid>
+                {
+                    [SemanticRegion.Global] = profile.ProfileId,
+                    [SemanticRegion.Home] = profile.ProfileId,
+                },
+            };
+            await repository.SaveAsync(legacy);
+            var original = await File.ReadAllTextAsync(path);
+            Assert.DoesNotContain("regionSwitchingEnabled", original, StringComparison.Ordinal);
+
+            var enabled = original.Insert(1, "\"regionSwitchingEnabled\":true,");
+            await File.WriteAllTextAsync(path, enabled);
+            var loaded = Assert.IsType<SettingsLoadResult.Ready>(await repository.LoadAsync());
+            Assert.False(SettingsV3Comparer.UiDirtyEquals(legacy.CreateSnapshot(), loaded.Settings));
+            Assert.False(SettingsV3Comparer.DurableEquals(legacy.CreateSnapshot(), loaded.Settings));
+            await repository.SaveAsync(loaded.Settings);
+            using var saved = JsonDocument.Parse(await File.ReadAllBytesAsync(path));
+            Assert.True(saved.RootElement.GetProperty("regionSwitchingEnabled").GetBoolean());
+
+            await repository.SaveAsync(legacy);
+            Assert.Equal(original, await File.ReadAllTextAsync(path));
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(directoryPath);
+        }
+    }
+
+    [Fact]
+    public async Task ConflictingPreviewFlagsCannotAuthorizeObservationOrOverwriteTheOriginal()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var path = Path.Combine(directory, "settings.json");
+            using var repository = new SettingsRepository(path);
+            var original = await repository.SaveAsync(SettingsV3.CreateDefault());
+            var ambiguous = (await File.ReadAllTextAsync(path)).Insert(1,
+                "\"regionSwitchingEnabled\":false,\"RegionSwitchingEnabled\":true,");
+            await File.WriteAllTextAsync(path, ambiguous);
+            Assert.IsType<SettingsLoadResult.RecoveryRequired>(await repository.LoadAsync());
+            await Assert.ThrowsAsync<SettingsRepositoryException>(() => repository.SaveAsync(original));
+            Assert.Equal(ambiguous, await File.ReadAllTextAsync(path));
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(directory);
+        }
+    }
+
+    [Fact]
     public async Task LoadAsyncReturnsFreshV3DefaultsWhenDocumentDoesNotExist()
     {
         var directoryPath = CreateTemporaryDirectory();
@@ -460,6 +522,29 @@ public sealed class SettingsRepositoryTests
             Assert.Equal(
                 migrated.MediaCatalog.Select(media => media.MediaId),
                 secondLoad.Settings.MediaCatalog.Select(media => media.MediaId));
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(directoryPath);
+        }
+    }
+
+    [Fact]
+    public async Task ReapplyingIdenticalSettingsLeavesTheExistingFileUntouched()
+    {
+        var directoryPath = CreateTemporaryDirectory();
+        try
+        {
+            var path = Path.Combine(directoryPath, "settings.json");
+            using var repository = new SettingsRepository(path);
+            var saved = await repository.SaveAsync(SettingsV3.CreateDefault());
+            var stamp = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(path, stamp);
+            var same = await repository.SaveAsync(saved.CreateSnapshot());
+            Assert.True(SettingsV3Comparer.DurableEquals(saved, same));
+            Assert.Equal(stamp, File.GetLastWriteTimeUtc(path));
+            await repository.SaveAsync(same with { AcceptedCdpRisk = true });
+            Assert.NotEqual(stamp, File.GetLastWriteTimeUtc(path));
         }
         finally
         {

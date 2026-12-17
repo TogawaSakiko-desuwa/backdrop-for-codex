@@ -27,6 +27,27 @@ public sealed partial class WallpaperEngineLibraryView : UserControl
 
     public void FocusSearch() => SearchBox.Focus();
 
+    private void Tiles_SizeChanged(object sender, SizeChangedEventArgs e) => GalleryListBox.SizeTiles(sender, e);
+
+    private void Shuffle_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is WallpaperSourceLibraryViewModel model && model.PickRandom() is { } item)
+        {
+            SourceGridList.ScrollIntoView(item);
+        }
+    }
+
+    private void ClearFilters_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is WallpaperSourceLibraryViewModel model)
+        {
+            model.SearchText = string.Empty;
+            ContentFilterBox.SelectedIndex = 0;
+            OriginFilterBox.SelectedIndex = 0;
+            FocusSearch();
+        }
+    }
+
     private void SourceGridList_SelectionChanged(
         object sender,
         SelectionChangedEventArgs e)
@@ -124,40 +145,51 @@ public sealed partial class WallpaperEngineLibraryView : UserControl
         }
     }
 
-    private async void SourceCard_Loaded(object sender, RoutedEventArgs e)
+    private static readonly DependencyProperty ThumbnailOwnerProperty =
+        DependencyProperty.RegisterAttached(
+            "ThumbnailOwner", typeof(WallpaperSourceItemViewModel), typeof(WallpaperEngineLibraryView));
+
+    private void SourceCard_Loaded(object sender, RoutedEventArgs e) =>
+        UpdateThumbnailOwner((FrameworkElement)sender);
+
+    private void SourceCard_StateChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        UpdateThumbnailOwner((FrameworkElement)sender);
+
+    private void SourceCard_Unloaded(object sender, RoutedEventArgs e) =>
+        UpdateThumbnailOwner((FrameworkElement)sender, unloaded: true);
+
+    private static void UpdateThumbnailOwner(FrameworkElement card, bool unloaded = false)
     {
-        if (sender is not FrameworkElement
-            {
-                DataContext: WallpaperSourceItemViewModel item,
-            })
+        // A recycled card can change its data context without another Loaded event,
+        // or lose it before Unloaded. Remember the item whose thumbnail it holds.
+        var previous = (WallpaperSourceItemViewModel?)card.GetValue(ThumbnailOwnerProperty);
+        var current = !unloaded && card.IsLoaded && card.IsVisible
+            ? card.DataContext as WallpaperSourceItemViewModel
+            : null;
+        if (ReferenceEquals(previous, current))
         {
             return;
         }
 
+        card.SetValue(ThumbnailOwnerProperty, current);
+        previous?.ReleaseVisibleThumbnail();
+        if (current is not null)
+        {
+            _ = LoadVisibleThumbnailAsync(current);
+        }
+    }
+
+    private static async Task LoadVisibleThumbnailAsync(WallpaperSourceItemViewModel item)
+    {
         try
         {
-            await item.EnsureThumbnailAsync().ConfigureAwait(true);
+            await item.AcquireVisibleThumbnailAsync().ConfigureAwait(true);
         }
         catch (Exception)
         {
             // A thumbnail is optional presentation metadata. The item remains selectable and its
             // typed provider state is preserved by the view model.
         }
-
-        e.Handled = false;
-    }
-
-    private void SourceCard_Unloaded(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement
-            {
-                DataContext: WallpaperSourceItemViewModel item,
-            })
-        {
-            item.CancelThumbnailLoad();
-        }
-
-        e.Handled = false;
     }
 
     private void ContentFilter_SelectionChanged(

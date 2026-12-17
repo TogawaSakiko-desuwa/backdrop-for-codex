@@ -41,6 +41,9 @@
   <data name="Dialog_RenameProfileTitle" xml:space="preserve"><value>重命名方案</value></data>
   <data name="Action_DeleteProfile" xml:space="preserve"><value>删除</value></data>
   <data name="Action_Close" xml:space="preserve"><value>关闭</value></data>
+  <data name="Action_MinimizeWindow" xml:space="preserve"><value>最小化</value></data>
+  <data name="Action_MaximizeWindow" xml:space="preserve"><value>最大化</value></data>
+  <data name="Action_RestoreWindow" xml:space="preserve"><value>还原窗口</value></data>
   <data name="Action_Confirm" xml:space="preserve"><value>确认</value></data>
   <data name="Action_GotIt" xml:space="preserve"><value>知道了</value></data>
   <data name="Action_Reset" xml:space="preserve"><value>重置</value></data>
@@ -106,6 +109,8 @@
   <data name="Section_About" xml:space="preserve"><value>关于</value></data>
   <data name="Section_DangerZone" xml:space="preserve"><value>危险区域</value></data>
   <data name="Label_Fit" xml:space="preserve"><value>媒体适配</value></data>
+  <data name="Label_SceneQuality" xml:space="preserve"><value>场景画质</value></data>
+  <data name="SceneQuality_Auto" xml:space="preserve"><value>自动</value></data>
   <data name="Label_Focus" xml:space="preserve"><value>裁剪焦点</value></data>
   <data name="Hint_FocusControl" xml:space="preserve"><value>拖动标记或使用方向键；按住 Shift 可大幅移动。</value></data>
   <data name="Action_CenterFocus" xml:space="preserve"><value>回到中心</value></data>
@@ -144,8 +149,7 @@
   <data name="Profile_RenamePrompt" xml:space="preserve"><value>输入方案名称（1–128 个字符）。</value></data>
   <data name="Profile_NameRequired" xml:space="preserve"><value>方案名称不能为空。</value></data>
   <data name="Profile_DeleteTitle" xml:space="preserve"><value>删除方案？</value></data>
-  <data name="Profile_DeleteMessage" xml:space="preserve"><value>将删除“{0}”。引用它的区域会原子重绑到“{1}”；媒体仍保留在目录中。</value></data>
-  <data name="Workspace_DraftUnsaved" xml:space="preserve"><value>草稿有未保存更改</value></data>
+  <data name="Workspace_DraftUnsaved" xml:space="preserve"><value>未保存</value></data>
   <data name="Workspace_SavedNotActive" xml:space="preserve"><value>已保存但未激活</value></data>
   <data name="Workspace_MediaActive" xml:space="preserve"><value>媒体运行中</value></data>
   <data name="Workspace_Official" xml:space="preserve"><value>官方背景</value></data>
@@ -156,8 +160,6 @@
   <data name="Hint_SupportedFormats" xml:space="preserve"><value>支持 PNG、JPEG、WebP、MP4 或 WebM</value></data>
   <data name="Hint_NoMedia" xml:space="preserve"><value>选择图片或视频作为背景</value></data>
   <data name="Preview_Unavailable_Title" xml:space="preserve"><value>暂时无法预览</value></data>
-  <data name="Preview_Unavailable_Message" xml:space="preserve"><value>此来源无法在这里预览，仍可直接应用。</value></data>
-  <data name="Hint_NoRecentMedia" xml:space="preserve"><value>暂无最近使用的媒体。</value></data>
   <data name="Hint_MissingMedia" xml:space="preserve"><value>此文件已不在当前设备上。</value></data>
   <data name="Hint_MissingMediaCompact" xml:space="preserve"><value>文件缺失</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>就绪</value></data>
@@ -241,8 +243,8 @@
   <data name="Settings_RiskSummary" xml:space="preserve"><value>增强启动会使用仅限本机访问的调试连接。</value></data>
   <data name="Risk_Detail" xml:space="preserve"><value>连接会一直保持到 Codex 退出。应用壁纸前，Backdrop 会核验官方应用、运行进程、Windows 会话、调试连接和目标 Codex 窗口。</value></data>
   <data name="Risk_Acknowledgement" xml:space="preserve"><value>我已了解并希望继续</value></data>
-  <data name="Risk_AcknowledgementSaved" xml:space="preserve"><value>风险确认已保存</value></data>
-  <data name="Risk_NotAcknowledged" xml:space="preserve"><value>尚未确认。使用增强启动前会再次询问。</value></data>
+  <data name="Risk_AcknowledgementSaved" xml:space="preserve"><value>已确认</value></data>
+  <data name="Risk_NotAcknowledged" xml:space="preserve"><value>未确认</value></data>
   <data name="Risk_Revoked" xml:space="preserve"><value>确认已撤销。下次增强启动前会再次询问。</value></data>
   <data name="Settings_ProtectedPreferencesFuture" xml:space="preserve"><value>应用偏好来自更新的架构版本 {0}，当前为只读。若要替换，请使用“重置应用”。</value></data>
   <data name="Settings_ProtectedPreferencesUnreadable" xml:space="preserve"><value>应用偏好无法安全读取，已保护为只读。若要替换，请使用“重置应用”。</value></data>
@@ -256,7 +258,7 @@
   <data name="Settings_Licenses" xml:space="preserve"><value>开源许可证</value></data>
   <data name="Settings_ThirdPartyNotices" xml:space="preserve"><value>完整声明见 THIRD_PARTY_NOTICES.md。</value></data>
   <data name="Settings_ResetTitle" xml:space="preserve"><value>重置 Backdrop for Codex？</value></data>
-  <data name="Settings_ResetDescription" xml:space="preserve"><value>这会恢复官方背景，并永久删除全部应用设置、最近媒体、受保护备份、增强启动确认、外观偏好和 Backdrop 创建的增强快捷方式。</value></data>
+  <data name="Settings_ResetDescription" xml:space="preserve"><value>恢复官方背景，并永久清除本版设置、最近记录、迁移备份和快捷方式。</value></data>
   <data name="Settings_ResetSummary" xml:space="preserve"><value>恢复官方背景，并永久删除全部应用设置、最近媒体、确认、偏好、快捷方式和受保护备份。</value></data>
   <data name="Exit_DirtyTitle" xml:space="preserve"><value>丢弃草稿并退出？</value></data>
   <data name="Exit_DirtyMessage" xml:space="preserve"><value>当前方案草稿有未保存的更改。退出将丢弃这些更改，且不会应用。</value></data>
@@ -273,7 +275,7 @@
   <data name="Tray_FirstCloseTitle" xml:space="preserve"><value>仍在运行</value></data>
   <data name="Tray_FirstCloseMessage" xml:space="preserve"><value>Backdrop for Codex 已移至通知区域，以便壁纸继续生效。</value></data>
   <data name="Error_Title" xml:space="preserve"><value>有一项操作需要处理</value></data>
-  <data name="Error_InstanceAlreadyRunning_Message" xml:space="preserve"><value>Backdrop for Codex 已在运行，但暂时无法连接通知区域中的实例。请从通知区域打开后重试。</value></data>
+  <data name="Error_InstanceAlreadyRunning_Message" xml:space="preserve"><value>请从通知区域退出已运行的 Backdrop，再重试。</value></data>
   <data name="Error_ShutdownCleanupFailed_Message" xml:space="preserve"><value>退出前无法确认官方背景已经恢复。请完全退出 Codex，以关闭本机调试连接。</value></data>
   <data name="Error_StartupFailed_Message" xml:space="preserve"><value>Backdrop for Codex 无法启动。请确认当前设备为 Windows 11 x64 后重试。</value></data>
   <data name="Error_Unexpected_Message" xml:space="preserve"><value>无法完成此操作。</value></data>
@@ -342,4 +344,133 @@
   <data name="Section_Composition" xml:space="preserve"><value>构图</value></data>
   <data name="Section_Readability" xml:space="preserve"><value>可读性</value></data>
   <data name="Hint_DropTarget" xml:space="preserve"><value>松开即可使用</value></data>
+  <data name="Region_Enable" xml:space="preserve"><value>按页面切换</value></data>
+  <data name="Region_Help" xml:space="preserve"><value>其他页面使用全局方案。</value></data>
+  <data name="Region_Home" xml:space="preserve"><value>首页</value></data>
+  <data name="Region_Conversation" xml:space="preserve"><value>对话页</value></data>
+  <data name="Region_Global" xml:space="preserve"><value>全局</value></data>
+  <data name="Region_FollowGlobal" xml:space="preserve"><value>跟随全局</value></data>
+  <data name="Region_OfficialChoice" xml:space="preserve"><value>{0} · 官方背景</value></data>
+  <data name="Region_GlobalHint" xml:space="preserve"><value>全局 · {0}</value></data>
+  <data name="Region_DynamicHint" xml:space="preserve"><value>全局使用场景或网页时暂停切换。</value></data>
+  <data name="Region_FallbackOfficial" xml:space="preserve"><value>媒体不可用 · 已恢复官方背景</value></data>
+  <data name="Region_FallbackGlobal" xml:space="preserve"><value>媒体不可用 · 已使用全局方案</value></data>
+  <data name="Region_FallbackHelp" xml:space="preserve"><value>请检查媒体后重新应用。应用时会一并保存草稿中的更改。</value></data>
+  <data name="Region_ActiveTitle" xml:space="preserve"><value>已开启按页面切换</value></data>
+  <data name="Region_UnavailableTitle" xml:space="preserve"><value>页面识别不可用</value></data>
+  <data name="Region_UnavailableMessage" xml:space="preserve"><value>当前使用全局方案。等 Codex 工作区显示后，可重新应用。</value></data>
+  <data name="Region_ActiveMessage" xml:space="preserve"><value>其他页面使用全局方案。点击“恢复官方背景”可停止本次切换。</value></data>
+  <data name="Region_ShortcutFailed" xml:space="preserve"><value>桌面快捷方式更新失败，可以重试。</value></data>
+  <data name="Studio_Title" xml:space="preserve"><value>壁纸工坊</value></data>
+  <data name="Studio_Pattern" xml:space="preserve"><value>构图</value></data>
+  <data name="Studio_Palette" xml:space="preserve"><value>配色</value></data>
+  <data name="Studio_Pattern_Ridges" xml:space="preserve"><value>山岚</value></data>
+  <data name="Studio_Pattern_Silk" xml:space="preserve"><value>流绸</value></data>
+  <data name="Studio_Pattern_Aurora" xml:space="preserve"><value>极光</value></data>
+  <data name="Studio_Pattern_Orbit" xml:space="preserve"><value>星环</value></data>
+  <data name="Studio_Palette_Dusk" xml:space="preserve"><value>晚霞</value></data>
+  <data name="Studio_Palette_Ocean" xml:space="preserve"><value>深海</value></data>
+  <data name="Studio_Palette_Iris" xml:space="preserve"><value>鸢尾</value></data>
+  <data name="Studio_Palette_Ember" xml:space="preserve"><value>琥珀</value></data>
+  <data name="Studio_Palette_Lagoon" xml:space="preserve"><value>青屿</value></data>
+  <data name="Studio_Palette_Forest" xml:space="preserve"><value>松林</value></data>
+  <data name="Studio_Palette_Clay" xml:space="preserve"><value>赤陶</value></data>
+  <data name="Studio_Palette_Moon" xml:space="preserve"><value>银月</value></data>
+  <data name="Studio_Hue" xml:space="preserve"><value>色相</value></data>
+  <data name="Studio_Brightness" xml:space="preserve"><value>明暗</value></data>
+  <data name="Studio_Back" xml:space="preserve"><value>返回预览</value></data>
+  <data name="Studio_Reset" xml:space="preserve"><value>重置构图</value></data>
+  <data name="Studio_Vary" xml:space="preserve"><value>换一版</value></data>
+  <data name="Studio_Resolution" xml:space="preserve"><value>分辨率</value></data>
+  <data name="Studio_Render" xml:space="preserve"><value>保存并使用</value></data>
+  <data name="Studio_Png" xml:space="preserve"><value>PNG 图片|*.png</value></data>
+  <data name="Studio_PreviewFailed" xml:space="preserve"><value>预览不可用</value></data>
+  <data name="Studio_WriteFailed" xml:space="preserve"><value>请换个位置或文件名。</value></data>
+  <data name="Studio_Exporting" xml:space="preserve"><value>正在保存…</value></data>
+  <data name="Studio_OpenFile" xml:space="preserve"><value>打开文件</value></data>
+  <data name="Action_Save" xml:space="preserve"><value>保存</value></data>
+  <data name="Action_SaveShortcut" xml:space="preserve"><value>保存 (Ctrl+S)</value></data>
+  <data name="Workspace_SavedPending" xml:space="preserve"><value>已保存 · 待应用</value></data>
+  <data name="Action_Undo" xml:space="preserve"><value>撤销</value></data>
+  <data name="Action_Redo" xml:space="preserve"><value>重做</value></data>
+  <data name="Action_UndoShortcut" xml:space="preserve"><value>撤销 (Ctrl+Z)</value></data>
+  <data name="Action_RedoShortcut" xml:space="preserve"><value>重做 (Ctrl+Y)</value></data>
+  <data name="Preview_Split" xml:space="preserve"><value>对比分界线</value></data>
+  <data name="Preview_Dark" xml:space="preserve"><value>深色预览</value></data>
+  <data name="Preview_Light" xml:space="preserve"><value>浅色预览</value></data>
+  <data name="Preview_Compare" xml:space="preserve"><value>原图对比</value></data>
+  <data name="Preview_Expand" xml:space="preserve"><value>放大预览</value></data>
+  <data name="Preview_Restore" xml:space="preserve"><value>返回编辑 (Esc)</value></data>
+  <data name="Preset_Clear" xml:space="preserve"><value>清透</value></data>
+  <data name="Preset_Balanced" xml:space="preserve"><value>均衡</value></data>
+  <data name="Preset_Frost" xml:space="preserve"><value>柔雾</value></data>
+  <data name="Preset_Focus" xml:space="preserve"><value>专注</value></data>
+  <data name="Preset_Custom" xml:space="preserve"><value>自定义</value></data>
+  <data name="Preset_Choose" xml:space="preserve"><value>可读性预设</value></data>
+  <data name="Gallery_Title" xml:space="preserve"><value>本地图库</value></data>
+  <data name="Gallery_Browse" xml:space="preserve"><value>打开文件夹</value></data>
+  <data name="Gallery_Search" xml:space="preserve"><value>搜索文件</value></data>
+  <data name="Gallery_All" xml:space="preserve"><value>全部</value></data>
+  <data name="Gallery_Images" xml:space="preserve"><value>图片</value></data>
+  <data name="Gallery_Videos" xml:space="preserve"><value>视频</value></data>
+  <data name="Gallery_Multiple" xml:space="preserve"><value>多选</value></data>
+  <data name="Gallery_Done" xml:space="preserve"><value>完成</value></data>
+  <data name="Gallery_SelectAll" xml:space="preserve"><value>全选</value></data>
+  <data name="Gallery_Clear" xml:space="preserve"><value>取消全选</value></data>
+  <data name="Gallery_Sort" xml:space="preserve"><value>排序</value></data>
+  <data name="Gallery_Name" xml:space="preserve"><value>名称</value></data>
+  <data name="Gallery_Newest" xml:space="preserve"><value>最新</value></data>
+  <data name="Gallery_Shuffle" xml:space="preserve"><value>随机一张</value></data>
+  <data name="Gallery_Selected" xml:space="preserve"><value>已选 {0} 项</value></data>
+  <data name="Gallery_Use" xml:space="preserve"><value>使用壁纸</value></data>
+  <data name="Gallery_Create" xml:space="preserve"><value>新建方案</value></data>
+  <data name="Gallery_CreateSingle" xml:space="preserve"><value>新建方案</value></data>
+  <data name="Gallery_NoFiles" xml:space="preserve"><value>没有图片或视频</value></data>
+  <data name="Gallery_NoResults" xml:space="preserve"><value>没有匹配项</value></data>
+  <data name="Gallery_Unavailable" xml:space="preserve"><value>无法打开文件夹</value></data>
+  <data name="Gallery_ReadError" xml:space="preserve"><value>无法打开 {0}</value></data>
+  <data name="Gallery_SaveLimit" xml:space="preserve"><value>请减少选择数量</value></data>
+  <data name="Gallery_Retry" xml:space="preserve"><value>方案已变化，请重试</value></data>
+  <data name="Gallery_ShowingLimit" xml:space="preserve"><value>只显示前 {0} 个文件</value></data>
+  <data name="Gallery_FailedCount" xml:space="preserve"><value>{0} 项不可用</value></data>
+  <data name="Gallery_Preview" xml:space="preserve"><value>预览</value></data>
+  <data name="Gallery_Previous" xml:space="preserve"><value>上一个</value></data>
+  <data name="Gallery_Next" xml:space="preserve"><value>下一个</value></data>
+  <data name="Gallery_Play" xml:space="preserve"><value>播放</value></data>
+  <data name="Gallery_Pause" xml:space="preserve"><value>暂停</value></data>
+  <data name="ProfileLibrary_Title" xml:space="preserve"><value>方案库</value></data>
+  <data name="ProfileLibrary_Search" xml:space="preserve"><value>搜索方案或文件</value></data>
+  <data name="ProfileLibrary_Current" xml:space="preserve"><value>全局</value></data>
+  <data name="ProfileLibrary_Dynamic" xml:space="preserve"><value>动态</value></data>
+  <data name="ProfileLibrary_Missing" xml:space="preserve"><value>缺失</value></data>
+  <data name="ProfileLibrary_Front" xml:space="preserve"><value>移到最前</value></data>
+  <data name="ProfileLibrary_Open" xml:space="preserve"><value>使用方案</value></data>
+  <data name="ProfileLibrary_Look" xml:space="preserve"><value>套用外观</value></data>
+  <data name="ProfileLibrary_DeleteMany" xml:space="preserve"><value>删除 {0} 个方案？</value></data>
+  <data name="ProfileLibrary_Replaced" xml:space="preserve"><value>已绑定的页面将改用“{0}”。</value></data>
+  <data name="ProfileLibrary_Locate" xml:space="preserve"><value>定位文件</value></data>
+  <data name="ProfileLibrary_MatchFolder" xml:space="preserve"><value>匹配文件夹</value></data>
+  <data name="ProfileLibrary_Relink" xml:space="preserve"><value>重新关联</value></data>
+  <data name="ProfileLibrary_RelinkReview" xml:space="preserve"><value>匹配到 {0} / {1} 个方案</value></data>
+  <data name="ProfileLibrary_NoMatch" xml:space="preserve"><value>未找到匹配文件</value></data>
+  <data name="Settings_Revoke" xml:space="preserve"><value>撤销</value></data>
+  <data name="Source_ClearFilters" xml:space="preserve"><value>清除筛选</value></data>
+  <data name="Preview_Aspect" xml:space="preserve"><value>预览比例</value></data>
+  <data name="ProfileBackup_Title" xml:space="preserve"><value>本机方案备份</value></data>
+  <data name="ProfileBackup_Save" xml:space="preserve"><value>备份</value></data>
+  <data name="ProfileBackup_Restore" xml:space="preserve"><value>还原</value></data>
+  <data name="ProfileBackup_Filter" xml:space="preserve"><value>Backdrop 方案备份 (*.backdrop)|*.backdrop</value></data>
+  <data name="ProfileBackup_SaveTitle" xml:space="preserve"><value>备份方案（当前 Windows 账户）</value></data>
+  <data name="ProfileBackup_RestoreTitle" xml:space="preserve"><value>还原本机方案备份</value></data>
+  <data name="ProfileBackup_Confirm" xml:space="preserve"><value>用备份中的 {0} 个方案替换草稿？</value></data>
+  <data name="ProfileBackup_ConfirmOne" xml:space="preserve"><value>用备份中的 1 个方案替换草稿？</value></data>
+  <data name="ProfileBackup_Load" xml:space="preserve"><value>载入草稿</value></data>
+  <data name="ProfileBackup_Written" xml:space="preserve"><value>方案已备份</value></data>
+  <data name="ProfileBackup_NoChange" xml:space="preserve"><value>方案一致</value></data>
+  <data name="ProfileBackup_WriteFailed" xml:space="preserve"><value>无法保存备份</value></data>
+  <data name="ProfileBackup_ReadFailed" xml:space="preserve"><value>无法读取此备份</value></data>
+  <data name="ProfileBackup_Import" xml:space="preserve"><value>从正式版导入</value></data>
+  <data name="ProfileBackup_ImportConfirm" xml:space="preserve"><value>用正式版的 {0} 个方案替换草稿？</value></data>
+  <data name="ProfileBackup_ImportConfirmOne" xml:space="preserve"><value>用正式版的 1 个方案替换草稿？</value></data>
+  <data name="ProfileBackup_ImportFailed" xml:space="preserve"><value>无法读取正式版方案</value></data>
 </root>

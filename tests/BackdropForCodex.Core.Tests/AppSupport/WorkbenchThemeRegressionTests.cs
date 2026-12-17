@@ -17,6 +17,9 @@ namespace BackdropForCodex.Core.Tests.AppSupport;
 [Collection("Wpf")]
 public sealed class WorkbenchThemeRegressionTests
 {
+    private static readonly string[] DirectButtonStyles =
+        ["WorkbenchIconButtonStyle", "WorkbenchSecondaryButtonStyle", "WorkbenchRailActionButtonStyle"];
+
     [Fact]
     public void CommandBar_ResolvesPrimaryAndQuietStylesFromRealThemeResources()
     {
@@ -38,6 +41,12 @@ public sealed class WorkbenchThemeRegressionTests
                         window.FindResource(typeof(Wpf.Ui.Controls.Button)));
 
                     Assert.Same(implicitButtonStyle, primaryStyle.BasedOn);
+                    foreach (var key in DirectButtonStyles)
+                    {
+                        var buttonStyle = Assert.IsType<Style>(window.FindResource(key));
+                        Assert.Same(implicitButtonStyle, buttonStyle.BasedOn);
+                    }
+
                     Assert.Same(primaryStyle, apply.Style);
                     Assert.Equal(
                         Wpf.Ui.Controls.ControlAppearance.Primary,
@@ -105,6 +114,8 @@ public sealed class WorkbenchThemeRegressionTests
                     Assert.Equal(expected, BrushColor(profileItem.Foreground));
                     Assert.Equal(expected, BrushColor(chooseMedia.Foreground));
                     Assert.Equal(expected, BrushColor(createProfile.Foreground));
+                    Assert.Equal(HorizontalAlignment.Stretch, createProfile.HorizontalAlignment);
+                    Assert.Equal(HorizontalAlignment.Stretch, chooseMedia.HorizontalAlignment);
                     Assert.Equal(expected, BrushColor(dismissStatus.Foreground));
                     Assert.NotEqual(Colors.Black, BrushColor(pause.Foreground));
                     Assert.NotEqual(Colors.Black, BrushColor(restore.Foreground));
