@@ -27,6 +27,61 @@ public sealed class SafeMediaPreviewServiceTests
     }
 
     [Fact]
+    public async Task LocalPreviewInspectsOnceAndTracksTheSameStreamUntilDisposal()
+    {
+        var root = Directory.CreateTempSubdirectory("Backdrop-local-inspection-");
+        var file = Path.Combine(root.FullName, "image.png");
+        var inspector = new InspectReads();
+        var registry = new WallpaperSourceProviderRegistry([new LocalFileWallpaperSourceProvider(inspector)]);
+        var service = new SafeMediaPreviewService(registry, (input, monitored) =>
+        {
+            Assert.Equal(file, input, ignoreCase: true);
+            Assert.Equal(file, monitored, ignoreCase: true);
+            Assert.True(Assert.Single(inspector.Streams).CanRead);
+        });
+        try
+        {
+            File.WriteAllBytes(file, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+            using (var preview = service.Acquire(file))
+            {
+                Assert.Equal(MediaKind.Image, preview.Metadata.Kind);
+                Assert.True(Assert.Single(inspector.Streams).CanRead);
+            }
+
+            Assert.False(Assert.Single(inspector.Streams).CanRead);
+            inspector.Streams.Clear();
+            var reference = await service.InspectLocalAsync(file, default);
+            Assert.False(Assert.Single(inspector.Streams).CanRead);
+            Assert.Equal(WallpaperContentKind.Image, reference.LastKnownContentKind);
+            Assert.Equal("image.png", reference.LastKnownDisplayName);
+            Assert.Equal(file, reference.SourceIdentifier, ignoreCase: true);
+
+            inspector.Streams.Clear();
+            var failing = new SafeMediaPreviewService(registry, (_, _) => throw new IOException("watcher"));
+            await Assert.ThrowsAsync<IOException>(() => failing.InspectLocalAsync(file, default));
+            Assert.False(Assert.Single(inspector.Streams).CanRead);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private sealed class InspectReads : IMediaStreamInspector
+    {
+        private readonly MediaFileInspector _inner = new();
+        public List<Stream> Streams { get; } = [];
+
+        public Task<MediaFileMetadata> InspectAsync(
+            Stream mediaStream, string mediaName, CancellationToken cancellationToken = default)
+        {
+            Streams.Add(mediaStream);
+            return _inner.InspectAsync(mediaStream, mediaName, cancellationToken);
+        }
+    }
+
+    [Fact]
     public void Acquire_DelegatesToLocalProviderAndDisposesItsPinnedLease()
     {
         var provider = new RecordingSourceProvider();

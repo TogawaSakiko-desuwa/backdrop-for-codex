@@ -83,14 +83,15 @@ public sealed class AspectRatioDecorator : Decorator
         var ratio = Ratio;
         var contentWidth = available.Width - horizontal;
         var contentHeight = available.Height - vertical;
-        if (!double.IsFinite(ratio) ||
-            ratio <= 0 ||
-            !double.IsFinite(contentWidth) ||
-            !double.IsFinite(contentHeight) ||
-            contentWidth <= 0 ||
-            contentHeight <= 0)
+        // An auto-sized row (or a vertical StackPanel) offers infinite height. Use the
+        // constrained axis to size the thumbnail. WPF never accepts an infinite desired size.
+        if (!double.IsFinite(ratio) || ratio <= 0 ||
+            (!double.IsFinite(contentWidth) && !double.IsFinite(contentHeight)) ||
+            contentWidth <= 0 || contentHeight <= 0)
         {
-            return available;
+            return new Size(
+                double.IsFinite(available.Width) ? available.Width : horizontal,
+                double.IsFinite(available.Height) ? available.Height : vertical);
         }
 
         var width = Math.Floor(Math.Min(contentWidth, contentHeight * ratio));

@@ -182,24 +182,27 @@ internal sealed class InjectedPageRegistry
 internal static class PuppeteerPageScriptExecutor
 {
     private static readonly string PresentationProbe = PresentationEvidenceScriptBuilder.Build();
+    private static readonly string RegionPresentationProbe = PresentationEvidenceScriptBuilder.Build(observeRegions: true);
 
     public static async ValueTask<PresentationEvidence> ObservePresentationEvidenceAsync(
         IPage page,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool observeRegions = false)
     {
         try
         {
-            var json = await page.EvaluateExpressionAsync<string>(PresentationProbe)
+            var json = await page.EvaluateExpressionAsync<string>(
+                    observeRegions ? RegionPresentationProbe : PresentationProbe)
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
             return PresentationEvidenceScriptBuilder.Parse(json);
         }
         catch (PuppeteerException)
         {
-            return PresentationEvidence.Unavailable;
+            return PresentationEvidence.Unavailable with { RegionProbeEnabled = observeRegions };
         }
         catch (JsonException)
         {
-            return PresentationEvidence.Unavailable;
+            return PresentationEvidence.Unavailable with { RegionProbeEnabled = observeRegions };
         }
     }
 

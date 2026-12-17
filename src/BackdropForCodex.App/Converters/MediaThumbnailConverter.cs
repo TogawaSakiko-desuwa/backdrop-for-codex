@@ -14,12 +14,12 @@ namespace BackdropForCodex.App.Converters;
 /// </summary>
 public sealed class MediaThumbnailConverter : IValueConverter
 {
-    private const int MaximumCachedThumbnails = 32;
+    private const int MaximumCachedThumbnails = 64;
+    private const int MaximumPreviewSide = 240;
     private const int MaximumFailedRefreshBackoffExponent = 5;
     private readonly ISafeMediaPreviewService _previewMedia;
     private readonly object _cacheLock = new();
-    private readonly Dictionary<string, CachedThumbnail> _cache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly LocalThumbnailCache<CachedThumbnail> _cache = new(MaximumCachedThumbnails);
 
     public MediaThumbnailConverter()
         : this(AppWallpaperSources.Preview)
@@ -56,7 +56,7 @@ public sealed class MediaThumbnailConverter : IValueConverter
             generation = MediaThumbnailInvalidationHub.ObserveSource(path);
             lock (_cacheLock)
             {
-                if (_cache.TryGetValue(path, out var cached))
+                if (_cache.Get(path) is { } cached)
                 {
                     cachedFallback = cached;
                     if (cached.Generation == generation ||
@@ -75,18 +75,13 @@ public sealed class MediaThumbnailConverter : IValueConverter
             // cannot race a path replacement before this generation is sampled. An invalidation
             // that arrives during decoding then leaves the cached generation stale on purpose.
             generation = MediaThumbnailInvalidationHub.ObserveSource(path);
-            var thumbnail = lease.LoadBitmap(decodePixelWidth: 112);
+            var thumbnail = lease.LoadBitmap(decodePixelWidth: MaximumPreviewSide);
 
             lock (_cacheLock)
             {
-                if (_cache.Count >= MaximumCachedThumbnails)
-                {
-                    _cache.Clear();
-                }
-
                 // Store the generation observed before decoding. If the file changed while it was
                 // being read, the next conversion sees a mismatch and retries.
-                _cache[path] = new CachedThumbnail(generation, thumbnail);
+                _cache.Set(path, new CachedThumbnail(generation, thumbnail));
             }
 
             return thumbnail;
@@ -109,7 +104,7 @@ public sealed class MediaThumbnailConverter : IValueConverter
             var retryDelay = TimeSpan.FromMilliseconds(500);
             lock (_cacheLock)
             {
-                if (ReferenceEquals(_cache.GetValueOrDefault(path), cachedFallback))
+                if (ReferenceEquals(_cache.Get(path), cachedFallback))
                 {
                     cachedFallback.FailureCount = Math.Min(
                         cachedFallback.FailureCount + 1,
@@ -139,14 +134,7 @@ public sealed class MediaThumbnailConverter : IValueConverter
         CultureInfo culture) =>
         throw new NotSupportedException();
 
-    private static bool IsImage(string path)
-    {
-        var extension = Path.GetExtension(path);
-        return extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".webp", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsImage(string path) => LocalMediaCatalog.InferKind(path) == MediaKind.Image;
 
     private sealed class CachedThumbnail(long generation, ImageSource image)
     {

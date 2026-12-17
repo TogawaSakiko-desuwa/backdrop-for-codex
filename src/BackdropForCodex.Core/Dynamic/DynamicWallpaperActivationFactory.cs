@@ -20,8 +20,8 @@ internal sealed class SystemCaptureFrameDeadlineScheduler : ICaptureFrameDeadlin
     {
     }
 
-    public async ValueTask WaitAsync(TimeSpan delay, CancellationToken cancellationToken) =>
-        await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+    public ValueTask WaitAsync(TimeSpan delay, CancellationToken cancellationToken) =>
+        new(Task.Delay(delay, cancellationToken));
 }
 
 internal interface IWallpaperFramePacerClock
@@ -43,8 +43,9 @@ internal sealed class SystemWallpaperFramePacerClock : IWallpaperFramePacerClock
         startingTimestamp: 0,
         endingTimestamp: System.Diagnostics.Stopwatch.GetTimestamp());
 
-    public async ValueTask WaitAsync(TimeSpan delay, CancellationToken cancellationToken) =>
-        await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+    // A truncated sub-millisecond delay completes synchronously and spins the pump.
+    public ValueTask WaitAsync(TimeSpan delay, CancellationToken cancellationToken) =>
+        new(Task.Delay(checked((int)Math.Ceiling(delay.TotalMilliseconds)), cancellationToken));
 }
 
 /// <summary>
@@ -244,7 +245,7 @@ public sealed class DynamicWallpaperActivationFactory :
                     .ConfigureAwait(false)
                 : null;
         Exception? lastRecoverableFailure = null;
-        var profiles = DynamicWallpaperRenderProfiles.InPreferenceOrder;
+        var profiles = DynamicWallpaperRenderProfiles.ForPolicy(request.Profile.PerformancePolicy);
         var retryingCurrentProfile = false;
         for (var profileIndex = 0; profileIndex < profiles.Count; profileIndex++)
         {
@@ -606,9 +607,10 @@ public sealed class DynamicWallpaperActivationFactory :
                     DynamicWallpaperCapabilityReasonCode.CaptureTargetUnavailable);
             }
 
+            var format = H264StreamFormat.For(profile.Width, profile.Height, profile.FrameRate);
             var descriptor = new EncodedWallpaperStreamDescriptor(
                 request.Generation,
-                H264MimeType,
+                format.MimeType,
                 profile.Width,
                 profile.Height,
                 profile.FrameRate);
@@ -914,6 +916,7 @@ public sealed class DynamicWallpaperActivationFactory :
 
     private sealed class AdaptiveDynamicWallpaperLease :
         IActiveWallpaperLease,
+        IDynamicWallpaperQualityStatus,
         IActiveWallpaperMediaIdentity,
         IPausableActiveWallpaperLease,
         IActiveWallpaperHealthSource,
@@ -937,6 +940,8 @@ public sealed class DynamicWallpaperActivationFactory :
             ValueTask<DynamicPipelineLease>>
             _startRecoveryProfile;
         private readonly int _lastProfileIndex;
+        private readonly int _initialProfileIndex;
+        private bool _qualityRetryUsed;
         private int _profileIndex;
         private long _lastRecoveryTimestamp;
         private int _lowestTierRestartCount;
@@ -995,7 +1000,7 @@ public sealed class DynamicWallpaperActivationFactory :
                 throw new ArgumentOutOfRangeException(nameof(profileIndex));
             }
 
-            _profileIndex = profileIndex;
+            _initialProfileIndex = _profileIndex = profileIndex;
             _lastProfileIndex = lastProfileIndex;
             _startRecoveryProfile = startRecoveryProfile ??
                 throw new ArgumentNullException(nameof(startRecoveryProfile));
@@ -1008,6 +1013,8 @@ public sealed class DynamicWallpaperActivationFactory :
         public long Generation { get; }
 
         public Guid? MediaId => _mediaId;
+
+        public bool IsBelowRequestedQuality => Volatile.Read(ref _profileIndex) > 0;
 
         public ActiveWallpaperDeliveryKind DeliveryKind =>
             ActiveWallpaperDeliveryKind.DynamicStream;
@@ -1142,8 +1149,26 @@ public sealed class DynamicWallpaperActivationFactory :
                     _gate.Release();
                 }
 
+                var visibilityChanged = pipeline.Visibility.WaitForChange(pipeline.SuspendedForPage);
+                var pending = !_qualityRetryUsed && _profileIndex > _initialProfileIndex
+                    ? Task.WhenAny(pipeline.Completion, visibilityChanged, pipeline.QualityRecovery.Ready)
+                    : Task.WhenAny(pipeline.Completion, visibilityChanged);
+                await pending.WaitAsync(_stop.Token).ConfigureAwait(false);
+                if (!pipeline.Completion.IsCompleted && !visibilityChanged.IsCompleted)
+                {
+                    _qualityRetryUsed = true;
+                    await RecoverPipelineAsync(pipeline, failure: null).ConfigureAwait(false);
+                    continue;
+                }
+
                 try
                 {
+                    if (!pipeline.Completion.IsCompleted)
+                    {
+                        await ApplyVisibilityAsync(pipeline).ConfigureAwait(false);
+                        continue;
+                    }
+
                     await pipeline.Completion
                         .WaitAsync(_stop.Token)
                         .ConfigureAwait(false);
@@ -1157,9 +1182,29 @@ public sealed class DynamicWallpaperActivationFactory :
             }
         }
 
+        private async Task ApplyVisibilityAsync(DynamicPipelineLease pipeline)
+        {
+            await _gate.WaitAsync(_stop.Token).ConfigureAwait(false);
+            try
+            {
+                if (!ReferenceEquals(_pipeline, pipeline) || pipeline.Completion.IsCompleted)
+                {
+                    return;
+                }
+
+                // Keep the user's pause independent from the browser's visibility. A wake-up
+                // must not restart a scene the user explicitly paused while it was hidden.
+                await pipeline.SetPausedAsync(_paused, _stop.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
         private async Task RecoverPipelineAsync(
             DynamicPipelineLease failedPipeline,
-            Exception failure)
+            Exception? failure)
         {
             WallpaperInjectionCapabilitiesChangedEventArgs? capabilityChange = null;
             await _gate.WaitAsync(_stop.Token).ConfigureAwait(false);
@@ -1170,14 +1215,37 @@ public sealed class DynamicWallpaperActivationFactory :
                     return;
                 }
 
-                var now = System.Diagnostics.Stopwatch.GetTimestamp();
-                var repeatedFailure = _lastRecoveryTimestamp != 0 &&
-                    System.Diagnostics.Stopwatch.GetElapsedTime(_lastRecoveryTimestamp, now) <
-                        TimeSpan.FromSeconds(30);
-                _lastRecoveryTimestamp = now;
-                var targetProfileIndex = RequiresLowerRenderProfile(failure) || repeatedFailure
-                    ? Math.Min(_profileIndex + 1, _lastProfileIndex)
-                    : _profileIndex;
+                var targetProfileIndex = _initialProfileIndex;
+                if (failure is null)
+                {
+                    // A user pause or a foreground acknowledgement can win the race for the gate.
+                    if (_paused || failedPipeline.Visibility.IsSuspended || failedPipeline.Completion.IsCompleted ||
+                        !failedPipeline.QualityRecovery.CanRetry)
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    if (failure is DynamicWallpaperUnavailableException
+                        {
+                            ReasonCode: DynamicWallpaperCapabilityReasonCode.HardwareEncoderUnavailable or
+                                DynamicWallpaperCapabilityReasonCode.CodecUnavailable,
+                        })
+                    {
+                        _qualityRetryUsed = true;
+                    }
+
+                    var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var repeatedFailure = _lastRecoveryTimestamp != 0 &&
+                        System.Diagnostics.Stopwatch.GetElapsedTime(_lastRecoveryTimestamp, now) <
+                            TimeSpan.FromSeconds(30);
+                    _lastRecoveryTimestamp = now;
+                    targetProfileIndex = RequiresLowerRenderProfile(failure) || repeatedFailure
+                        ? Math.Min(_profileIndex + 1, _lastProfileIndex)
+                        : _profileIndex;
+                }
+
                 var delayBeforeAttempt = targetProfileIndex == _profileIndex;
                 if (delayBeforeAttempt)
                 {
@@ -1225,7 +1293,7 @@ public sealed class DynamicWallpaperActivationFactory :
                         stagedCapabilityState = null;
                         _pipeline = replacement;
                         replacement = null;
-                        _profileIndex = targetProfileIndex;
+                        Volatile.Write(ref _profileIndex, targetProfileIndex);
                         Volatile.Write(ref _capabilities, capabilityTransition.Current);
                         if (capabilityTransition.Current != capabilityTransition.Previous)
                         {
@@ -1272,9 +1340,10 @@ public sealed class DynamicWallpaperActivationFactory :
                         }
 
                         var failedProfileIndex = targetProfileIndex;
-                        targetProfileIndex = Math.Min(
-                            targetProfileIndex + 1,
-                            _lastProfileIndex);
+                        // If a voluntary retry fails, go straight back to the tier that worked.
+                        targetProfileIndex = failedProfileIndex < _profileIndex
+                            ? _profileIndex
+                            : Math.Min(targetProfileIndex + 1, _lastProfileIndex);
                         if (failedProfileIndex == _lastProfileIndex)
                         {
                             var delay = GetLowestTierRestartDelay(
@@ -1536,7 +1605,8 @@ public sealed class DynamicWallpaperActivationFactory :
         private readonly PresentationContractSnapshot _presentation;
         private readonly CompatibilityCapabilities _capabilities;
         private long _pausedAtKeyFrameSequence;
-        private bool _paused;
+        private bool _capturePaused;
+        private bool _pagePaused;
         private int _disposeStarted;
         private int _disposed;
 
@@ -1565,6 +1635,8 @@ public sealed class DynamicWallpaperActivationFactory :
             }
 
             _generation = pageStream.Generation;
+            QualityRecovery = _pagePlayback.QualityRecovery;
+            Visibility = _pagePlayback.Visibility;
             _completion = ObserveHealthAsync(pageStream, captureAndEncoder, window);
         }
 
@@ -1573,6 +1645,12 @@ public sealed class DynamicWallpaperActivationFactory :
         internal PresentationContractSnapshot Presentation => _presentation;
 
         internal CompatibilityCapabilities Capabilities => _capabilities;
+
+        internal DynamicWallpaperQualityRecovery QualityRecovery { get; }
+
+        internal DynamicWallpaperVisibility Visibility { get; }
+
+        internal bool SuspendedForPage { get; private set; }
 
         public Task Completion => _completion;
 
@@ -1591,19 +1669,25 @@ public sealed class DynamicWallpaperActivationFactory :
                     Volatile.Read(ref _disposeStarted) != 0 ||
                     Volatile.Read(ref _disposed) != 0,
                     this);
-                if (_paused == paused)
+                var suspended = Visibility.IsSuspended;
+                var stopCapture = paused || suspended;
+                if (!_capturePaused && stopCapture)
                 {
-                    return;
+                    await PauseAsync(pausePage: paused, cancellationToken).ConfigureAwait(false);
                 }
-
-                if (paused)
-                {
-                    await PauseAsync(cancellationToken).ConfigureAwait(false);
-                }
-                else
+                else if (_capturePaused && !stopCapture)
                 {
                     await ResumeAsync(cancellationToken).ConfigureAwait(false);
                 }
+                else if (_pagePaused != paused)
+                {
+                    // A tray pause can take over while the browser is already suspended.
+                    var page = _pagePlayback ?? throw new ObjectDisposedException(GetType().Name);
+                    await page.SetPausedAsync(paused, cancellationToken).ConfigureAwait(false);
+                }
+
+                _pagePaused = paused;
+                SuspendedForPage = suspended;
             }
             finally
             {
@@ -1700,14 +1784,19 @@ public sealed class DynamicWallpaperActivationFactory :
             await completed.ConfigureAwait(false);
         }
 
-        private async ValueTask PauseAsync(CancellationToken cancellationToken)
+        private async ValueTask PauseAsync(bool pausePage, CancellationToken cancellationToken)
         {
             var pagePlayback = _pagePlayback ?? throw new ObjectDisposedException(GetType().Name);
             var captureAndEncoder = _captureAndEncoder ??
                 throw new ObjectDisposedException(GetType().Name);
-            await pagePlayback.SetPausedAsync(paused: true, cancellationToken)
-                .ConfigureAwait(false);
-            _paused = true;
+            // Only a user pause locks the video. An occluded browser already stopped it
+            // and can immediately play buffered frames on return while capture restarts.
+            if (pausePage)
+            {
+                await pagePlayback.SetPausedAsync(paused: true, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            _capturePaused = true;
             try
             {
                 await captureAndEncoder.SetPausedAsync(paused: true, cancellationToken)
@@ -1742,7 +1831,7 @@ public sealed class DynamicWallpaperActivationFactory :
                         rollbackFailure);
                 }
 
-                _paused = false;
+                _capturePaused = false;
                 ExceptionDispatchInfo.Capture(failure).Throw();
             }
         }
@@ -1775,7 +1864,7 @@ public sealed class DynamicWallpaperActivationFactory :
 
                 await pagePlayback.SetPausedAsync(paused: false, cancellationToken)
                     .ConfigureAwait(false);
-                _paused = false;
+                _capturePaused = false;
             }
             catch (Exception failure)
             {
@@ -2944,9 +3033,11 @@ public sealed class DynamicWallpaperActivationFactory :
             CancellationTokenSource? readDeadlineCancellation = null;
             Task? readDeadline = null;
             Task? tick = null;
+            var hasNewFrame = false;
             try
             {
-                StartPendingRead();
+                pendingRead = frames.MoveNextAsync().AsTask();
+                StartReadDeadline();
                 while (true)
                 {
                     for (var drained = 0;
@@ -2957,19 +3048,23 @@ public sealed class DynamicWallpaperActivationFactory :
                         await AdoptCompletedReadAsync().ConfigureAwait(false);
                     }
 
-                    if (tick is null)
+                    // Capture can wake us before a coarse timer. Reuse the pending timer even
+                    // when a new frame fills this slot, so we never queue a timer per arrival.
+                    if (tick is null || hasNewFrame)
                     {
                         var now = _framePacerClock.GetMonotonicNow();
                         if (pacer.TryTakeDueSample(
                                 now,
                                 out var delay,
-                                out var reanchored))
+                                out var reanchored,
+                                hasNewFrame))
                         {
                             await EncodePacedSampleAsync(reanchored).ConfigureAwait(false);
+                            hasNewFrame = false;
                             continue;
                         }
 
-                        tick = _framePacerClock
+                        tick ??= _framePacerClock
                             .WaitAsync(delay, cancellationToken)
                             .AsTask();
                     }
@@ -2987,12 +3082,7 @@ public sealed class DynamicWallpaperActivationFactory :
                         // A live window with no changed pixels is not an encoder failure.
                         // Keep playing its retained frame; real capture closure still faults
                         // pendingRead and window identity is monitored independently.
-                        readDeadlineCancellation!.Dispose();
-                        readDeadlineCancellation =
-                            CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        readDeadline = _frameDeadlineScheduler
-                            .WaitAsync(FrameLivenessDeadline, readDeadlineCancellation.Token)
-                            .AsTask();
+                        StartReadDeadline();
                         continue;
                     }
 
@@ -3060,10 +3150,11 @@ public sealed class DynamicWallpaperActivationFactory :
                 }
             }
 
-            void StartPendingRead()
+            // After the first frame this only checks for a silent capture. Keep
+            // one timer for the interval instead of cancelling one per frame.
+            void StartReadDeadline()
             {
                 readDeadlineCancellation?.Dispose();
-                pendingRead = frames.MoveNextAsync().AsTask();
                 readDeadlineCancellation =
                     CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 readDeadline = _frameDeadlineScheduler
@@ -3073,10 +3164,6 @@ public sealed class DynamicWallpaperActivationFactory :
 
             async ValueTask AdoptCompletedReadAsync()
             {
-                await CancelAndObserveWaitAsync(
-                        readDeadlineCancellation!,
-                        readDeadline!)
-                    .ConfigureAwait(false);
                 if (!await pendingRead!.ConfigureAwait(false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -3085,7 +3172,8 @@ public sealed class DynamicWallpaperActivationFactory :
                 }
 
                 await latestFrameSlot.ReplaceAsync(frames.Current).ConfigureAwait(false);
-                StartPendingRead();
+                hasNewFrame = true;
+                pendingRead = frames.MoveNextAsync().AsTask();
             }
 
             async ValueTask EncodePacedSampleAsync(bool pacerReanchored)
@@ -3208,6 +3296,11 @@ public sealed class DynamicWallpaperActivationFactory :
             Task wait)
         {
             await cancellation.CancelAsync().ConfigureAwait(false);
+            if (wait.IsCanceled)
+            {
+                return;
+            }
+
             try
             {
                 await wait.ConfigureAwait(false);
@@ -3536,7 +3629,7 @@ public sealed class DynamicWallpaperActivationFactory :
 
         private DynamicWallpaperUnavailableException CreateRenderTierFailure() =>
             new(
-                _profile == DynamicWallpaperRenderProfiles.Primary
+                _profile.FrameRate >= DynamicWallpaperRenderProfiles.Primary.FrameRate
                     ? DynamicWallpaperCapabilityReasonCode.PrimaryRenderTierUnavailable
                     : DynamicWallpaperCapabilityReasonCode.FallbackRenderTierUnavailable);
 

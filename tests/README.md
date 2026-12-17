@@ -139,7 +139,9 @@ dotnet test .\tests\BackdropForCodex.Core.Tests\BackdropForCodex.Core.Tests.cspr
   --filter "FullyQualifiedName~WindowsGraphicsCaptureMediaFoundationMachineTests"
 ```
 
-Record primary-tier throughput, fallback-tier MSE decode, GPU/codec prerequisites, and any skipped case separately. Neither opt-in by itself proves the complete Scene/Web chain, 30-minute Wallpaper Engine stability, desktop non-interference, pause/resume, device-loss recovery, or every close/reopen path; those remain **not verified** unless the corresponding end-to-end test was actually run.
+`SuspendedBrowserStopsCaptureAndWakesOnANewKeyFrame` exercises capture, encoding and playback in a separate Edge page. The fixture simulates a hidden, paused video. It checks that the synthetic window closes, the segment count stays fixed, and buffered motion resumes before a fresh key frame arrives.
+
+Record primary-tier throughput, fallback-tier MSE decode, GPU/codec prerequisites and skipped cases separately. Testing the full Scene/Web workflow, 30-minute Wallpaper Engine stability, desktop isolation, device loss and reopen behavior requires the corresponding end-to-end checks.
 
 The bounded 30-minute synthetic-window fallback soak is a separate machine gate:
 

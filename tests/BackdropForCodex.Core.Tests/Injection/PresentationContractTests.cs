@@ -210,7 +210,7 @@ public sealed class PresentationContractTests
             CompatibilityCapabilityReasonCode.StructuralProbeFailed,
             decision.Capabilities.Global.ReasonCode);
         Assert.Equal(
-            CompatibilityCapabilityReasonCode.NotImplementedInCurrentRelease,
+            CompatibilityCapabilityReasonCode.StructuralProbeFailed,
             decision.Capabilities.Regions.ReasonCode);
         Assert.Equal(
             CompatibilityCapabilityReasonCode.StructuralProbeFailed,
@@ -272,7 +272,7 @@ public sealed class PresentationContractTests
         Assert.False(degraded.Glass.IsAvailable);
         Assert.False(degraded.Advanced.IsAvailable);
         Assert.Equal(
-            CompatibilityCapabilityReasonCode.NotImplementedInCurrentRelease,
+            CompatibilityCapabilityReasonCode.DisabledForGeneration,
             degraded.Regions.ReasonCode);
         Assert.Equal(
             CompatibilityCapabilityReasonCode.NotImplementedInCurrentRelease,

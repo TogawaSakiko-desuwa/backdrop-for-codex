@@ -79,9 +79,9 @@ public sealed class DynamicWallpaperUnavailableException : Exception
             DynamicWallpaperCapabilityReasonCode.EncodingFailed =>
                 "The dynamic wallpaper encoder failed.",
             DynamicWallpaperCapabilityReasonCode.PrimaryRenderTierUnavailable =>
-                "The 1080p dynamic wallpaper tier could not sustain 30 frames per second.",
+                "The requested dynamic wallpaper tier could not sustain its frame rate.",
             DynamicWallpaperCapabilityReasonCode.FallbackRenderTierUnavailable =>
-                "The 720p dynamic wallpaper tier could not sustain 15 frames per second.",
+                "The fallback dynamic wallpaper tier could not sustain its frame rate.",
             DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure =>
                 "The dynamic wallpaper page could not accept encoded video for five seconds.",
             DynamicWallpaperCapabilityReasonCode.DynamicStartupTimedOut =>

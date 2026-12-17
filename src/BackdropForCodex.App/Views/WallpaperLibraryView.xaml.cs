@@ -189,6 +189,23 @@ public partial class WallpaperLibraryView : UserControl
     {
         InitializeComponent();
         Loaded += WallpaperLibraryView_Loaded;
+        SizeChanged += (_, _) => SizeProfileList();
+        ProfilesSection.ProfileList.PreviewMouseWheel += ProfileList_PreviewMouseWheel;
+        ProfilesSection.ProfileList.AddHandler(
+            ScrollViewer.ScrollChangedEvent,
+            new ScrollChangedEventHandler((_, e) => _profileScroll = e.OriginalSource as ScrollViewer));
+    }
+
+    private ScrollViewer? _profileScroll;
+
+    public event RoutedEventHandler? StudioRequested;
+
+    public event RoutedEventHandler? GalleryRequested;
+
+    public event RoutedEventHandler ProfileLibraryRequested
+    {
+        add => ProfilesSection.LibraryRequested += value;
+        remove => ProfilesSection.LibraryRequested -= value;
     }
 
     public event RoutedEventHandler SelectedProfileChanged
@@ -411,6 +428,42 @@ public partial class WallpaperLibraryView : UserControl
         UpdateCompactState(useTransitions: false);
     }
 
+    private void Studio_Click(object sender, RoutedEventArgs e) => StudioRequested?.Invoke(this, e);
+
+    private void Gallery_Click(object sender, RoutedEventArgs e) => GalleryRequested?.Invoke(this, e);
+
+    private void SizeProfileList()
+    {
+        // Reserve space for sources and create. Start on whole cards even when the
+        // list has hundreds of profiles. Pixel scrolling still works between cards.
+        var chrome = IsCompact ? 348 : 310;
+        var margin = WallpaperProfilesSection.CardMargin;
+        var height = IsCompact ? WallpaperProfilesSection.CompactCardHeight : WallpaperProfilesSection.CardHeight;
+        var row = height + margin.Top + margin.Bottom;
+        var rows = Math.Floor((ActualHeight - chrome) / row);
+        ProfilesSection.ProfileList.MaxHeight = row * (IsCompact
+            ? Math.Clamp(rows, 2, 7)
+            : Math.Clamp(rows, 1, 4));
+    }
+
+    private void ProfileList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (RailScroll.ScrollableHeight <= 0 ||
+            (_profileScroll is { } inner &&
+             (e.Delta > 0 ? inner.VerticalOffset > 0 : inner.VerticalOffset < inner.ScrollableHeight)))
+        {
+            return;
+        }
+
+        // At either boundary pass the wheel on to the rest of the rail.
+        e.Handled = true;
+        RailScroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = Mouse.MouseWheelEvent,
+            Source = RailScroll,
+        });
+    }
+
     private void UpdateCompactState(bool useTransitions)
     {
         if (RailLayout is null)
@@ -423,10 +476,14 @@ public partial class WallpaperLibraryView : UserControl
         SetCurrentValue(WidthProperty, IsCompact ? CompactWidth : ExpandedWidth);
         ExpandedChooseMediaButton.Visibility = expanded;
         CompactChooseMediaButton.Visibility = compact;
+        CompactGalleryButton.Visibility = compact;
+        ExpandedStudioButton.Visibility = expanded;
+        CompactStudioButton.Visibility = compact;
         ExpandedWallpaperEngineButton.Visibility = expanded;
         ExpandedWallpaperEngineRefreshButton.Visibility = expanded;
         ExpandedSourcesHeader.Visibility = expanded;
         CompactWallpaperEngineButton.Visibility = compact;
+        SizeProfileList();
 
         // Compact mode uses dividers instead of group captions.
         ProfilesGroupDivider.Margin = IsCompact

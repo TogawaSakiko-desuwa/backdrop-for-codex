@@ -113,6 +113,7 @@ public sealed class WindowsGraphicsCaptureFactory : IWallpaperWindowCaptureFacto
                 new SizeInt32(request.Width, request.Height));
             session = framePool.CreateCaptureSession(item);
             session.IsCursorCaptureEnabled = false;
+            ConfigureHighRateCapture(session, request.FrameRate);
 
             var capture = new WindowsGraphicsCaptureSession(
                 request,
@@ -178,6 +179,40 @@ public sealed class WindowsGraphicsCaptureFactory : IWallpaperWindowCaptureFacto
                 DynamicWallpaperCapabilityReasonCode.CaptureTargetUnavailable);
         }
     }
+
+    // MinUpdateInterval arrived in build 26100. Query the optional interface so
+    // this assembly can continue to target the original Windows 11 SDK.
+    private static void ConfigureHighRateCapture(GraphicsCaptureSession session, double frameRate)
+    {
+        if (frameRate <= 60 || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
+        {
+            return;
+        }
+
+        var session5Id = new Guid("67C0EA62-1F85-5061-925A-239BE0AC09CB");
+        var native = ((WinRT.IWinRTObject)session).NativeObject;
+        if (Marshal.QueryInterface(native.ThisPtr, in session5Id, out var session5) < 0)
+        {
+            return;
+        }
+
+        try
+        {
+            // IGraphicsCaptureSession5 follows IInspectable with the getter and setter.
+            // A driver that declines the hint can still supply frames at its default cadence.
+            var setter = Marshal.GetDelegateForFunctionPointer<SetUpdateInterval>(
+                Marshal.ReadIntPtr(Marshal.ReadIntPtr(session5), 7 * IntPtr.Size));
+            _ = setter(session5, WindowsGraphicsCaptureCadence.GetTargetInterval(frameRate).Ticks);
+        }
+        finally
+        {
+            Marshal.Release(session5);
+            GC.KeepAlive(session);
+        }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int SetUpdateInterval(nint session, long intervalTicks);
 
     private sealed class WindowsGraphicsCaptureSession : IWallpaperWindowCaptureSession
     {

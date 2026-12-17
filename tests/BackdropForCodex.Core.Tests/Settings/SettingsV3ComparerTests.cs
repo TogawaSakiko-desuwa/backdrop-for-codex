@@ -151,6 +151,37 @@ public sealed class SettingsV3ComparerTests
     }
 
     [Fact]
+    public void RuntimeEqualityOnlyReusesThePlayerWhenTheActiveSceneQualityStillMatches()
+    {
+        foreach (var kind in new[] { WallpaperContentKind.Scene, WallpaperContentKind.Web })
+        {
+            var media = new MediaReference
+            {
+                MediaId = Guid.CreateVersion7(),
+                SourceKind = MediaSourceKind.WallpaperEngineWorkshopProject,
+                SourceIdentifier = "12345678",
+                LastKnownContentKind = kind,
+            };
+            var profile = WallpaperProfile.CreateDefault() with { MediaId = media.MediaId };
+            var before = new SettingsV3
+            {
+                Profiles = [profile],
+                MediaCatalog = [media],
+                RegionBindings = new Dictionary<SemanticRegion, Guid>
+                {
+                    [SemanticRegion.Global] = profile.ProfileId,
+                },
+            };
+            var adjusted = profile with { PerformancePolicy = PerformancePolicy.PreferQuality };
+            Assert.False(SettingsV3Comparer.RuntimeEquivalent(before, before with { Profiles = [adjusted] }));
+            Assert.True(SettingsV3Comparer.RuntimeEquivalent(before, before with
+            {
+                Profiles = [profile with { Name = "Updated", Volume = 0.5 }],
+            }));
+        }
+    }
+
+    [Fact]
     public void RuntimeEqualityUsesOnlyEffectiveGlobalMediaAndVisualSettings()
     {
         var mediaPath = Path.GetFullPath("same.png");

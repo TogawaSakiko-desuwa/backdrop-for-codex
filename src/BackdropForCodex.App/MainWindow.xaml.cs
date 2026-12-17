@@ -1,18 +1,22 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using BackdropForCodex.App.Services.Appearance;
 using BackdropForCodex.App.Services.Diagnostics;
 using BackdropForCodex.App.Services.Localization;
+using BackdropForCodex.App.Services.Media;
+using BackdropForCodex.App.Services.Studio;
 using BackdropForCodex.App.ViewModels;
 using BackdropForCodex.App.Views;
+using BackdropForCodex.Core.Media;
+using BackdropForCodex.Core.Runtime;
 using BackdropForCodex.Core.Settings;
 using Microsoft.Win32;
 using Wpf.Ui.Controls;
@@ -87,6 +91,7 @@ public partial class MainWindow : FluentWindow
     private bool _isLibraryDrawerOpen;
     private bool _isWallpaperEngineLibraryOpen;
     private bool _statusAnnouncementPending;
+    private long _workbenchOpenRequests;
     private MobileWorkbenchPane _mobilePane = MobileWorkbenchPane.Preview;
     private Task? _initializationTask;
 
@@ -107,10 +112,29 @@ public partial class MainWindow : FluentWindow
             diagnosticReports ?? throw new ArgumentNullException(nameof(diagnosticReports));
         InitializeComponent();
         DataContext = _viewModel;
+        ConnectPreviewTools();
+        InspectorPane.Preview = PreviewView;
+        InspectorPane.AddHandler(
+            Thumb.DragStartedEvent,
+            new DragStartedEventHandler((_, _) => _viewModel.BeginEditGesture()),
+            handledEventsToo: true);
+        InspectorPane.AddHandler(
+            Thumb.DragCompletedEvent,
+            new DragCompletedEventHandler((_, _) => _viewModel.EndEditGesture()),
+            handledEventsToo: true);
+        PreviewView.FocusInteractionSurface.GotMouseCapture += (_, _) => _viewModel.BeginEditGesture();
+        PreviewView.FocusInteractionSurface.LostMouseCapture += (_, _) => _viewModel.EndEditGesture();
+        PreviewView.StudioRequested += OpenStudio;
         _viewModel.RenameProfilePromptAsync = ShowRenameProfileDialogAsync;
         _viewModel.DeleteProfilePromptAsync = ShowDeleteProfileDialogAsync;
         _viewModel.WebWallpaperPrivacyPromptAsync = ShowWebWallpaperPrivacyDialogAsync;
-        _viewModel.RestoreProfileFocus = LibraryPane.FocusSelectedProfile;
+        _viewModel.RestoreProfileFocus = () =>
+        {
+            if (GalleryHost.Content is null)
+            {
+                LibraryPane.FocusSelectedProfile();
+            }
+        };
         _themeController = new ThemeController(this);
         IsWorkbenchHighContrast = SystemParameters.HighContrast;
         SystemParameters.StaticPropertyChanged += SystemParameters_StaticPropertyChanged;
@@ -122,29 +146,49 @@ public partial class MainWindow : FluentWindow
     public Task InitializeAsync() =>
         _initializationTask ??= InitializeCoreAsync();
 
+    internal void OpenWorkbench()
+    {
+        _workbenchOpenRequests++;
+        Show();
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+
+        Activate();
+    }
+
     public async Task BeginAutoLaunchAsync()
     {
+        var openRequests = _workbenchOpenRequests;
         try
         {
             await InitializeAsync();
             if (_viewModel.HasProtectedSettings)
             {
+                ShowLaunchProblem();
                 return;
             }
 
-            if (!await _viewModel.EnsureWebWallpaperPrivacyAcknowledgedAsync())
+            if (!await _viewModel.EnsureWebWallpaperPrivacyAcknowledgedAsync(
+                    launchMode: RuntimeLaunchMode.EnhancedShortcut))
             {
+                ShowLaunchProblem();
                 return;
             }
 
-            if (_viewModel.Editor.RequiresCdpRisk &&
+            if (_viewModel.RequiresShortcutCdpRisk &&
                 !await ShowRiskDialogAsync(allowRevoke: false))
             {
                 return;
             }
 
             var outcome = await _viewModel.AutoLaunchAsync();
-            if (outcome == AutoLaunchOutcome.Applied)
+            if (outcome != AutoLaunchOutcome.Applied)
+            {
+                ShowLaunchProblem();
+            }
+            else if (openRequests == _workbenchOpenRequests && !_viewModel.IsDraftDirty)
             {
                 Hide();
             }
@@ -152,6 +196,24 @@ public partial class MainWindow : FluentWindow
         catch (Exception exception)
         {
             ReportUnexpectedError(exception);
+            ShowLaunchProblem();
+        }
+    }
+
+    private void ShowLaunchProblem()
+    {
+        if (!_allowClose && !IsVisible)
+        {
+            Show();
+        }
+    }
+
+    private async Task EnsurePromptHostAsync()
+    {
+        if (!IsVisible)
+        {
+            Show();
+            await Dispatcher.Yield(DispatcherPriority.Loaded);
         }
     }
 
@@ -172,6 +234,9 @@ public partial class MainWindow : FluentWindow
     internal async Task RequestShutdownAsync(Func<Task> shutdown)
     {
         ArgumentNullException.ThrowIfNull(shutdown);
+        // A pending import must not turn a clean draft dirty during shutdown.
+        _localRequest++;
+        _galleryAction?.Cancel();
         if (_viewModel.IsDraftDirty)
         {
             Show();
@@ -215,6 +280,9 @@ public partial class MainWindow : FluentWindow
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
+        PreviewView.StudioRequested -= OpenStudio;
+        CloseGallery(restoreFocus: false);
+        CloseStudio(restoreFocus: false);
         _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
         SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
         _viewModel.RestoreProfileFocus = null;
@@ -309,8 +377,60 @@ public partial class MainWindow : FluentWindow
                     SystemParameters.HighContrast)));
     }
 
-    private void ChooseMedia_Click(object sender, RoutedEventArgs e)
+    private IInputElement? _workbenchOpener;
+
+    private bool CanOpenLocalMedia =>
+        _viewModel.CanEdit && !_allowClose && _studio is null && GalleryHost.Content is null &&
+        !_isWallpaperEngineLibraryOpen && DialogHost.Content is null;
+
+    private void HideWorkbench()
     {
+        _localRequest++;
+        CloseExpandedPreview();
+        _workbenchOpener = Keyboard.FocusedElement;
+        CloseLibraryDrawer();
+        WorkbenchSurface.Visibility = Visibility.Collapsed;
+        FooterCommandBar.Visibility = Visibility.Collapsed;
+        SettingsButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void RestoreWorkbench(bool restoreFocus)
+    {
+        var opener = _workbenchOpener;
+        _workbenchOpener = null;
+        if (!_allowClose)
+        {
+            WorkbenchSurface.Visibility = Visibility.Visible;
+            FooterCommandBar.Visibility = Visibility.Visible;
+            SettingsButton.Visibility = Visibility.Visible;
+            if (restoreFocus)
+            {
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    if (opener is UIElement { IsVisible: true, IsEnabled: true })
+                    {
+                        Keyboard.Focus(opener);
+                    }
+                    else if (UsesStackedLayout(ActualWidth))
+                    {
+                        LibraryDrawerButton.Focus();
+                    }
+                    else
+                    {
+                        ApplyActionButton.Focus();
+                    }
+                });
+            }
+        }
+    }
+
+    private async void ChooseMedia_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanOpenLocalMedia)
+        {
+            return;
+        }
+
         try
         {
             var dialog = new OpenFileDialog
@@ -323,11 +443,19 @@ public partial class MainWindow : FluentWindow
                         "Dialog_WallpaperMediaFilter",
                         "Supported media|*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm|Images|*.png;*.jpg;*.jpeg;*.webp|Videos|*.mp4;*.webm"),
                 CheckFileExists = true,
-                Multiselect = false,
+                Multiselect = true,
             };
             if (dialog.ShowDialog(this) == true)
             {
-                _viewModel.SelectMedia(dialog.FileName);
+                if (dialog.FileNames.Length == 1)
+                {
+                    _localRequest++;
+                    _viewModel.SelectMedia(dialog.FileName);
+                }
+                else
+                {
+                    await OpenLocalPathsAsync(dialog.FileNames);
+                }
             }
         }
         catch (Exception exception)
@@ -420,18 +548,28 @@ public partial class MainWindow : FluentWindow
         ProfileDeleteRequestedEventArgs request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        var title = request.Count == 1
+            ? _text.GetStringOrFallback("Profile_DeleteTitle", "Delete profile?")
+            : string.Format(culture, _text.GetString("ProfileLibrary_DeleteMany"), request.Count);
+        var lines = new List<string>();
+        if (request.Count == 1)
+        {
+            lines.Add(request.ProfileName);
+        }
+
+        if (request.ReassignsRegions)
+        {
+            lines.Add(string.Format(culture,
+                _text.GetString("ProfileLibrary_Replaced"), request.ReplacementProfileName));
+        }
+
         var dialog = new ContentDialog(DialogHost)
         {
-            Title = _text.GetStringOrFallback("Profile_DeleteTitle", "Delete profile?"),
-            Content = new TextBlock
+            Title = title,
+            Content = lines.Count == 0 ? null : new TextBlock
             {
-                Text = string.Format(
-                    System.Globalization.CultureInfo.CurrentCulture,
-                    _text.GetStringOrFallback(
-                        "Profile_DeleteMessage",
-                        "\"{0}\" will be deleted. Regions using it will be rebound to \"{1}\". Media remains in the catalog."),
-                    request.ProfileName,
-                    request.ReplacementProfileName),
+                Text = string.Join(Environment.NewLine, lines),
                 MaxWidth = 500,
                 TextWrapping = TextWrapping.Wrap,
             },
@@ -453,7 +591,7 @@ public partial class MainWindow : FluentWindow
                 return;
             }
 
-            if (_viewModel.Editor.RequiresCdpRisk &&
+            if (_viewModel.RequiresCdpRisk &&
                 !await ShowRiskDialogAsync(allowRevoke: false))
             {
                 return;
@@ -470,6 +608,7 @@ public partial class MainWindow : FluentWindow
     private async Task<bool> ShowWebWallpaperPrivacyDialogAsync(
         CancellationToken cancellationToken)
     {
+        await EnsurePromptHostAsync();
         var content = new StackPanel
         {
             MaxWidth = 540,
@@ -567,6 +706,7 @@ public partial class MainWindow : FluentWindow
 
     private async Task<bool> ShowRiskDialogAsync(bool allowRevoke)
     {
+        await EnsurePromptHostAsync();
         var content = new StackPanel
         {
             MaxWidth = 520,
@@ -645,10 +785,11 @@ public partial class MainWindow : FluentWindow
 
     private async Task ShowSettingsDialogAsync()
     {
-        var content = new SettingsDialogContent(_viewModel, _text);
+        var content = new SettingsDialogContent(_viewModel, _text, System.IO.File.Exists(StableImportPath));
         var resetRequested = false;
         var diagnosticExportRequested = false;
         var restoreBackupRequested = false;
+        Func<Task>? profileAction = null;
         ContentDialog? dialog = null;
 
         content.RiskRevokeRequested += async (_, _) =>
@@ -678,16 +819,31 @@ public partial class MainWindow : FluentWindow
             restoreBackupRequested = true;
             dialog?.Hide(ContentDialogResult.Secondary);
         };
+        content.BackupProfilesRequested += (_, _) =>
+        {
+            profileAction = SaveProfileBackupAsync;
+            dialog?.Hide(ContentDialogResult.Secondary);
+        };
+        content.RestoreProfilesRequested += (_, _) =>
+        {
+            profileAction = RestoreProfileBackupAsync;
+            dialog?.Hide(ContentDialogResult.Secondary);
+        };
+        content.ImportProfilesRequested += (_, _) =>
+        {
+            profileAction = ImportStableProfilesAsync;
+            dialog?.Hide(ContentDialogResult.Secondary);
+        };
 
         dialog = new ContentDialog(DialogHost)
         {
-            Title = _text.GetStringOrFallback("Action_Settings", "Settings"),
             Content = content,
             CloseButtonText = _text.GetStringOrFallback("Action_Close", "Close"),
-            DialogWidth = 640,
-            DialogMaxWidth = 680,
-            DialogMaxHeight = Math.Max(420, ActualHeight - 80),
+            DialogWidth = 576,
+            DialogMaxWidth = 600,
+            DialogMaxHeight = Math.Max(420, ActualHeight - 48),
         };
+        AutomationProperties.SetName(dialog, _text.GetStringOrFallback("Action_Settings", "Settings"));
         _ = await dialog.ShowAsync(CancellationToken.None);
 
         if (restoreBackupRequested)
@@ -710,6 +866,10 @@ public partial class MainWindow : FluentWindow
         else if (diagnosticExportRequested)
         {
             await ExportDiagnosticReportAsync();
+        }
+        else if (profileAction is not null && _viewModel.CanUseProfileBackup)
+        {
+            await profileAction();
         }
     }
 
@@ -796,7 +956,7 @@ public partial class MainWindow : FluentWindow
             {
                 Text = _text.GetStringOrFallback(
                 "Settings_ResetDescription",
-                "This restores the official background and permanently deletes all app settings, recent media, protected backups, enhanced-launch confirmation, appearance preferences, and the enhanced shortcut created by Backdrop."),
+                "Restore the official background and delete this version’s settings, recent items, migration backups and shortcut."),
                 MaxWidth = 520,
                 TextWrapping = TextWrapping.Wrap,
             },
@@ -810,8 +970,21 @@ public partial class MainWindow : FluentWindow
         if (await dialog.ShowAsync(CancellationToken.None) == ContentDialogResult.Primary)
         {
             await _viewModel.ResetEverythingAsync();
+            ForgetWorkbenchSession();
             ApplyTheme();
         }
+    }
+
+    private void ForgetWorkbenchSession()
+    {
+        _localRequest++;
+        _lastGallerySources = [];
+        _lastDocument = null;
+        _lastArtwork = ArtworkRecipe.For(ArtworkPattern.Ridges);
+        _lastSize = ArtworkSize.Sizes[1];
+        CloseExpandedPreview();
+        PreviewTools.Reset();
+        AppWallpaperSources.ClearPreviews();
     }
 
     private async Task<bool> ConfirmDiscardDraftAsync(
@@ -1032,61 +1205,48 @@ public partial class MainWindow : FluentWindow
         e.Handled = true;
     }
 
-    private void Window_Drop(object sender, DragEventArgs e)
+    private async void Window_Drop(object sender, DragEventArgs e)
     {
         PreviewView.SetDropTargetVisible(false);
+        e.Handled = true;
         try
         {
-            if (!_viewModel.CanEdit ||
-                !TryGetSingleDroppedFile(e.Data, out var path))
+            if (!CanOpenLocalMedia || !TryGetDroppedPaths(e.Data, out var paths))
             {
                 e.Effects = DragDropEffects.None;
                 return;
             }
 
-            _viewModel.SelectMedia(path);
             e.Effects = DragDropEffects.Copy;
+            await OpenLocalPathsAsync(paths);
         }
         catch (Exception exception)
         {
             e.Effects = DragDropEffects.None;
             ReportUnexpectedError(exception);
         }
-        finally
-        {
-            e.Handled = true;
-        }
     }
 
     private void UpdateDragState(DragEventArgs e)
     {
-        var valid =
-            _viewModel.CanEdit &&
-            TryGetSingleDroppedFile(e.Data, out _);
+        var valid = CanOpenLocalMedia && TryGetDroppedPaths(e.Data, out _);
         e.Effects = valid ? DragDropEffects.Copy : DragDropEffects.None;
         PreviewView.SetDropTargetVisible(valid);
         e.Handled = true;
     }
 
-    private static bool TryGetSingleDroppedFile(IDataObject data, out string path)
+    internal static bool TryGetDroppedPaths(IDataObject data, out string[] paths)
     {
-        path = string.Empty;
         if (!data.GetDataPresent(DataFormats.FileDrop) ||
-            data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } paths ||
-            string.IsNullOrWhiteSpace(paths[0]) ||
-            !Path.IsPathFullyQualified(paths[0]))
+            data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files ||
+            !Array.TrueForAll(files, LocalMediaCatalog.IsLocalPath))
         {
+            paths = [];
             return false;
         }
 
-        path = paths[0];
-        var extension = Path.GetExtension(path);
-        return extension.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".webp", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".webm", StringComparison.OrdinalIgnoreCase);
+        paths = files;
+        return true;
     }
 
     private void PreviewView_FocusChangeRequested(
@@ -1177,6 +1337,12 @@ public partial class MainWindow : FluentWindow
         var isMobile = UsesStackedLayout(width);
         var useCompactRail = UsesCompactRail(width);
         UpdateWallpaperEngineLibraryLayout(width);
+        if (PreviewTools.EnlargeButton.IsChecked == true)
+        {
+            ArrangeExpandedPreview();
+            return;
+        }
+
         InspectorHost.BorderThickness = isMobile
             ? new Thickness(0)
             : new Thickness(1);
@@ -1207,9 +1373,15 @@ public partial class MainWindow : FluentWindow
         FooterStatusHost.Margin = isMobile
             ? new Thickness(0)
             : new Thickness(0, 0, 16, 0);
-        StatusMessageText.Visibility = isMobile
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        if (isMobile)
+        {
+            StatusMessageText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            StatusMessageText.ClearValue(VisibilityProperty);
+        }
+
         MobileToolbarRow.Height = isMobile
             ? new GridLength(48)
             : new GridLength(0);
@@ -1308,16 +1480,65 @@ public partial class MainWindow : FluentWindow
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         _ = sender;
-        if (e.Key != Key.Escape)
+        if (!e.IsRepeat && TryExecuteWorkbenchShortcut(e.Key, Keyboard.Modifiers))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key != Key.Escape || DialogHost.Content is not null)
         {
             return;
         }
 
-        if (CloseWallpaperEngineLibrary(restoreFocus: true) ||
-            CloseLibraryDrawer(restoreFocus: true))
+        if (StudioHost.Content is WallpaperStudioView { IsPickingSize: true } ||
+            GalleryHost.Content is LocalGalleryView { IsSorting: true })
+        {
+            return;
+        }
+
+        if ((GalleryHost.Content is LocalGalleryView gallery && gallery.CloseLargePreview()) ||
+            (GalleryHost.Content is ProfileLibraryView profiles && profiles.CloseLookStrip()) ||
+            CloseGallery(restoreFocus: true) ||
+            CloseStudio(restoreFocus: true) ||
+            CloseWallpaperEngineLibrary(restoreFocus: true) ||
+            CloseLibraryDrawer(restoreFocus: true) ||
+            CloseExpandedPreview() ||
+            InspectorPane.ClosePresetGallery())
         {
             e.Handled = true;
         }
+        else if (PreviewView.IsComparing)
+        {
+            PreviewView.IsComparing = false;
+            e.Handled = true;
+        }
+    }
+
+    internal bool TryExecuteWorkbenchShortcut(Key key, ModifierKeys modifiers)
+    {
+        if (_studio is not null || GalleryHost.Content is not null || _isWallpaperEngineLibraryOpen ||
+            DialogHost.Content is not null ||
+            Keyboard.FocusedElement is TextBoxBase or System.Windows.Controls.ComboBox { IsDropDownOpen: true })
+        {
+            return false;
+        }
+
+        ICommand? command = (key, modifiers) switch
+        {
+            (Key.S, ModifierKeys.Control) => _viewModel.SaveDraftCommand,
+            (Key.Z, ModifierKeys.Control) => _viewModel.UndoCommand,
+            (Key.Y, ModifierKeys.Control) or
+            (Key.Z, ModifierKeys.Control | ModifierKeys.Shift) => _viewModel.RedoCommand,
+            _ => null,
+        };
+        if (command?.CanExecute(null) != true)
+        {
+            return false;
+        }
+
+        command.Execute(null);
+        return true;
     }
 
     private void UpdateWallpaperEngineLibraryLayout(double width)

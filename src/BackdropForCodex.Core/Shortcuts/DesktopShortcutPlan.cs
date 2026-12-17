@@ -6,18 +6,20 @@ namespace BackdropForCodex.Core.Shortcuts;
 public sealed class DesktopShortcutPlan
 {
     public const string ShortcutFileName = "Codex（动态背景）.lnk";
+    private const string PreviewShortcutFileName = "Codex（动态背景预览）.lnk";
     public const string LaunchArguments = "--launch";
     public const string ShortcutDescription = "使用动态背景启动 Codex";
 
     private DesktopShortcutPlan(
         string targetPath,
         string desktopDirectory,
-        string workingDirectory)
+        string workingDirectory,
+        bool localPreview)
     {
         TargetPath = targetPath;
         DesktopDirectory = desktopDirectory;
         WorkingDirectory = workingDirectory;
-        ShortcutPath = Path.Combine(desktopDirectory, ShortcutFileName);
+        ShortcutPath = Path.Combine(desktopDirectory, localPreview ? PreviewShortcutFileName : ShortcutFileName);
         Arguments = LaunchArguments;
         Description = ShortcutDescription;
     }
@@ -65,7 +67,10 @@ public sealed class DesktopShortcutPlan
     /// <summary>
     /// Builds a deterministic shortcut plan without touching the file system.
     /// </summary>
-    public static DesktopShortcutPlan Create(string executablePath, string desktopDirectory)
+    public static DesktopShortcutPlan Create(string executablePath, string desktopDirectory) =>
+        Create(executablePath, desktopDirectory, localPreview: false);
+
+    private static DesktopShortcutPlan Create(string executablePath, string desktopDirectory, bool localPreview)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(desktopDirectory);
@@ -102,7 +107,8 @@ public sealed class DesktopShortcutPlan
         return new DesktopShortcutPlan(
             normalizedExecutablePath,
             normalizedDesktopDirectory,
-            workingDirectory);
+            workingDirectory,
+            localPreview);
     }
 
     /// <summary>
@@ -111,7 +117,8 @@ public sealed class DesktopShortcutPlan
     /// </summary>
     public static DesktopShortcutPlan ForCurrentProcess(
         string? executablePath = null,
-        string? desktopDirectory = null)
+        string? desktopDirectory = null,
+        bool localPreview = false)
     {
         executablePath ??= Environment.ProcessPath
             ?? throw new InvalidOperationException("Windows did not expose the current executable path.");
@@ -124,6 +131,6 @@ public sealed class DesktopShortcutPlan
             throw new InvalidOperationException("Windows did not expose the user's Desktop directory.");
         }
 
-        return Create(executablePath, desktopDirectory);
+        return Create(executablePath, desktopDirectory, localPreview);
     }
 }

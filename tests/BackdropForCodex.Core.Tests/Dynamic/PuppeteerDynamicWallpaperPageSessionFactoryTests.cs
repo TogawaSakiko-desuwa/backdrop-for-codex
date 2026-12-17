@@ -1430,12 +1430,14 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
             return EncodedStreamSink ?? new RecordingSink(_events);
         }
 
-        public ValueTask<bool> HeartbeatAsync(
+        public ValueTask<DynamicWallpaperHeartbeat> HeartbeatAsync(
             long generation,
             CancellationToken cancellationToken = default)
         {
             _events.Add($"heartbeat:{generation}");
-            return ValueTask.FromResult(HeartbeatResult);
+            return ValueTask.FromResult(HeartbeatResult
+                ? DynamicWallpaperHeartbeat.Active
+                : DynamicWallpaperHeartbeat.Rejected);
         }
     }
 

@@ -141,6 +141,7 @@ public sealed class WallpaperSourceItemViewModel : ObservableObject, IDisposable
     private WallpaperSourceAvailability _baseAvailability;
     private WallpaperSourceAvailability _availability;
     private BitmapSource? _thumbnail;
+    private int _visibleCards;
     private bool _isThumbnailLoading;
     private bool _isThumbnailUnavailable;
     private bool _isDisposed;
@@ -188,6 +189,8 @@ public sealed class WallpaperSourceItemViewModel : ObservableObject, IDisposable
 
     public string DisplayName => Descriptor.DisplayName;
 
+    public string Name => DisplayName;
+
     public WallpaperContentKind ContentKind => Descriptor.ContentKind;
 
     public WallpaperSourceOrigin Origin { get; }
@@ -234,6 +237,23 @@ public sealed class WallpaperSourceItemViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _isThumbnailUnavailable, value);
     }
 
+    internal Task AcquireVisibleThumbnailAsync()
+    {
+        _visibleCards++;
+        return EnsureThumbnailAsync();
+    }
+
+    internal void ReleaseVisibleThumbnail()
+    {
+        if (--_visibleCards == 0)
+        {
+            // The shared LRU owns offscreen images. A view model for every source
+            // must not retain every decoded bitmap after scrolling through the list.
+            CancelThumbnailLoad();
+            Thumbnail = null;
+        }
+    }
+
     public async Task EnsureThumbnailAsync(CancellationToken cancellationToken = default)
     {
         if (_isDisposed || Thumbnail is not null || IsThumbnailLoading)
@@ -268,7 +288,10 @@ public sealed class WallpaperSourceItemViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception) when (IsExpectedThumbnailFailure(exception))
         {
-            IsThumbnailUnavailable = true;
+            if (ReferenceEquals(Volatile.Read(ref _thumbnailCancellation), cancellation))
+            {
+                IsThumbnailUnavailable = true;
+            }
         }
         finally
         {

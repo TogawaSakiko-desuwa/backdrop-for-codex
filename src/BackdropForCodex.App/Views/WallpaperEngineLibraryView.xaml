@@ -12,6 +12,7 @@
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="/BackdropForCodex;component/Themes/WorkbenchTheme.xaml" />
+        <ResourceDictionary Source="/BackdropForCodex;component/Views/GalleryStyles.xaml" />
       </ResourceDictionary.MergedDictionaries>
       <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
 
@@ -79,61 +80,13 @@
         </Style.Triggers>
       </Style>
 
-      <Style x:Key="SourceGridItemStyle" TargetType="ListBoxItem">
-        <Setter Property="Width" Value="216" />
-        <Setter Property="Height" Value="204" />
-        <Setter Property="Margin" Value="8" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        <Setter Property="VerticalContentAlignment" Value="Stretch" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
+      <Style x:Key="SourceGridItemStyle" TargetType="ListBoxItem" BasedOn="{StaticResource GalleryTile}">
+        <Setter Property="ToolTip" Value="{Binding DisplayName}" />
         <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
         <Setter Property="AutomationProperties.ItemStatus"
                 Value="{localization:Loc Source_Ready, Fallback=Ready}" />
         <Setter Property="AutomationProperties.HelpText"
                 Value="{localization:Loc Media_Source, Fallback='Wallpaper source'}" />
-        <Setter Property="Template">
-          <Setter.Value>
-            <ControlTemplate TargetType="ListBoxItem">
-              <Grid>
-                <Border x:Name="CardBorder"
-                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{DynamicResource WorkbenchRadius8}">
-                  <ContentPresenter />
-                </Border>
-                <Border x:Name="SelectionRail"
-                        Width="3"
-                        Margin="1,8,0,8"
-                        HorizontalAlignment="Left"
-                        Background="{DynamicResource AccentFillColorDefaultBrush}"
-                        CornerRadius="2"
-                        Visibility="Collapsed" />
-              </Grid>
-              <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                  <Setter TargetName="CardBorder"
-                          Property="Background"
-                          Value="{DynamicResource CardBackgroundFillColorSecondaryBrush}" />
-                </Trigger>
-                <Trigger Property="IsSelected" Value="True">
-                  <Setter TargetName="CardBorder"
-                          Property="Background"
-                          Value="{DynamicResource ControlFillColorSecondaryBrush}" />
-                  <Setter TargetName="SelectionRail"
-                          Property="Visibility"
-                          Value="Visible" />
-                </Trigger>
-                <Trigger Property="IsEnabled" Value="False">
-                  <Setter Property="Opacity" Value="0.62" />
-                </Trigger>
-              </ControlTemplate.Triggers>
-            </ControlTemplate>
-          </Setter.Value>
-        </Setter>
         <Style.Triggers>
           <DataTrigger Binding="{Binding ContentKind}" Value="Image">
             <Setter Property="AutomationProperties.HelpText"
@@ -179,70 +132,37 @@
       </Style>
 
       <DataTemplate x:Key="SourceCardTemplate">
-        <Grid Margin="8"
-              Loaded="SourceCard_Loaded"
+        <Grid Loaded="SourceCard_Loaded"
+              DataContextChanged="SourceCard_StateChanged"
+              IsVisibleChanged="SourceCard_StateChanged"
               Unloaded="SourceCard_Unloaded">
-          <Grid.RowDefinitions>
-            <RowDefinition Height="120" />
-            <RowDefinition Height="*" />
-          </Grid.RowDefinitions>
-          <Border Background="{DynamicResource WorkbenchStageMatBrush}"
-                  CornerRadius="{DynamicResource WorkbenchRadius6}"
-                  ClipToBounds="True">
-            <Grid>
-              <ui:SymbolIcon Symbol="Image24"
-                             FontSize="28"
-                             Foreground="{DynamicResource WorkbenchStageMutedTextBrush}"
-                             HorizontalAlignment="Center"
-                             VerticalAlignment="Center" />
-              <Image Source="{Binding Thumbnail}"
-                     Stretch="UniformToFill"
-                     RenderOptions.BitmapScalingMode="HighQuality" />
-              <Border HorizontalAlignment="Left"
-                      VerticalAlignment="Top"
-                      Margin="8"
-                      Padding="7,3"
-                      Background="#D911161B"
-                      CornerRadius="{DynamicResource WorkbenchRadius6}"
-                      Visibility="{Binding IsStaticPreview, Converter={StaticResource BooleanToVisibilityConverter}}">
-                <TextBlock Text="{localization:Loc Source_StaticPreview, Fallback='Static preview'}"
-                           FontSize="11"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource WorkbenchStageTextBrush}" />
-              </Border>
-            </Grid>
+          <Border Background="{DynamicResource WorkbenchStageMatBrush}" CornerRadius="8" />
+          <ui:SymbolIcon x:Name="Placeholder" Symbol="Image24" FontSize="28" Visibility="Collapsed"
+                         Foreground="{DynamicResource WorkbenchStageMutedTextBrush}" />
+          <Border CornerRadius="8" RenderOptions.BitmapScalingMode="HighQuality">
+            <Border.Background>
+              <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+            </Border.Background>
           </Border>
-          <Grid Grid.Row="1" Margin="4,9,4,2">
-            <Grid.RowDefinitions>
-              <RowDefinition Height="Auto" />
-              <RowDefinition Height="Auto" />
-              <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-            <TextBlock Text="{Binding DisplayName}"
-                       FontSize="{DynamicResource WorkbenchTypeBody}"
-                       FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis"
-                       ToolTip="{Binding DisplayName}" />
-            <Grid Grid.Row="1" Margin="0,3,0,0">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="12" />
-                <ColumnDefinition Width="*" />
-              </Grid.ColumnDefinitions>
-              <TextBlock Style="{StaticResource ContentKindTextStyle}" />
-              <Border Grid.Column="1"
-                      Width="2"
-                      Height="2"
-                      Background="{DynamicResource TextFillColorSecondaryBrush}"
-                      CornerRadius="1"
-                      VerticalAlignment="Center" />
-              <TextBlock Grid.Column="2" Style="{StaticResource OriginTextStyle}" />
-            </Grid>
-            <TextBlock Grid.Row="2"
-                       Margin="0,3,0,0"
-                       Style="{StaticResource AvailabilityTextStyle}" />
-          </Grid>
+          <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="9" Padding="7,3"
+                  Background="#D911161B" CornerRadius="5"
+                  Visibility="{Binding IsStaticPreview, Converter={StaticResource VisibleWhenTrue}}">
+            <TextBlock Text="{localization:Loc Source_StaticPreview, Fallback='Static preview'}"
+                       FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource WorkbenchStageTextBrush}" />
+          </Border>
+          <Border x:Name="Play" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                  Background="#C711161B" CornerRadius="12" Width="24" Height="24" Margin="9">
+            <ui:SymbolIcon Symbol="Play24" FontSize="14" Foreground="{DynamicResource WorkbenchStageTextBrush}" />
+          </Border>
         </Grid>
+        <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding Thumbnail}" Value="{x:Null}">
+            <Setter TargetName="Placeholder" Property="Visibility" Value="Visible" />
+          </DataTrigger>
+          <DataTrigger Binding="{Binding ContentKind}" Value="Video">
+            <Setter TargetName="Play" Property="Visibility" Value="Visible" />
+          </DataTrigger>
+        </DataTemplate.Triggers>
       </DataTemplate>
     </ResourceDictionary>
   </UserControl.Resources>
@@ -260,103 +180,65 @@
         <RowDefinition Height="64" />
       </Grid.RowDefinitions>
 
-      <Border BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-              BorderThickness="0,0,0,1">
-        <Grid Margin="20,0,12,0">
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-          <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="{localization:Loc Source_LibraryTitle, Fallback='Wallpaper Engine'}"
-                       Style="{DynamicResource WorkbenchTitleTextStyle}" />
-            <TextBlock Margin="0,2,0,0"
-                       Style="{DynamicResource WorkbenchCaptionTextStyle}">
-              <Run Text="{Binding InstalledCount, Mode=OneWay}" />
-              <Run Text="{localization:Loc Source_InstalledCountSuffix, Fallback=' installed projects'}" />
-            </TextBlock>
-          </StackPanel>
-          <ui:Button x:Name="ChooseInstallationButton"
-                     Grid.Column="1"
-                     Height="36"
-                     Margin="0,0,4,0"
-                     Padding="12,0"
-                     Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+      <DockPanel Margin="20,0,12,0">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <ui:Button x:Name="ChooseInstallationButton" Width="36" Height="36" Margin="0,0,4,0"
+                     Style="{DynamicResource WorkbenchIconButtonStyle}"
+                     Visibility="{Binding CanManageWallpaperEngineInstallation, Converter={StaticResource VisibleWhenTrue}}"
                      IsEnabled="{Binding CanManageWallpaperEngineInstallation}"
-                     Content="{localization:Loc Source_ChooseInstallation, Fallback='Choose installation'}"
-                     ToolTip="{localization:Loc Source_ChooseInstallationHelp, Fallback='Choose the verified Wallpaper Engine wallpaper64.exe'}"
+                     ToolTip="{localization:Loc Source_ChooseInstallation, Fallback='Choose installation'}"
                      AutomationProperties.Name="{localization:Loc Source_ChooseInstallation, Fallback='Choose installation'}"
-                     Click="ChooseInstallation_Click" />
-          <ui:Button x:Name="ClearInstallationButton"
-                     Grid.Column="2"
-                     Height="36"
-                     Margin="0,0,4,0"
-                     Padding="12,0"
-                     Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
-                     Visibility="{Binding HasPreferredWallpaperEngineInstallation, Converter={StaticResource BooleanToVisibilityConverter}}"
-                     Content="{localization:Loc Source_UseAutomaticDiscovery, Fallback='Use automatic'}"
-                         ToolTip="{localization:Loc Source_UseAutomaticDiscoveryHelp, Fallback='Search Steam libraries automatically instead.'}"
+                     Click="ChooseInstallation_Click">
+            <ui:SymbolIcon Symbol="FolderOpen24" FontSize="18" />
+          </ui:Button>
+          <ui:Button x:Name="ClearInstallationButton" Width="36" Height="36" Margin="0,0,4,0"
+                     Style="{DynamicResource WorkbenchIconButtonStyle}"
+                     Visibility="{Binding HasPreferredWallpaperEngineInstallation, Converter={StaticResource VisibleWhenTrue}}"
+                     ToolTip="{localization:Loc Source_UseAutomaticDiscoveryHelp, Fallback='Search Steam libraries automatically instead.'}"
                      AutomationProperties.Name="{localization:Loc Source_UseAutomaticDiscovery, Fallback='Use automatic'}"
-                     Click="ClearInstallation_Click" />
-          <ui:Button Grid.Column="3"
-                     Width="36"
-                     Height="36"
-                     Margin="0,0,4,0"
+                     Click="ClearInstallation_Click">
+            <ui:SymbolIcon Symbol="ArrowReset24" FontSize="18" />
+          </ui:Button>
+          <ui:Button x:Name="ShuffleButton" Width="36" Height="36" Margin="0,0,4,0"
+                     Style="{DynamicResource WorkbenchIconButtonStyle}" Click="Shuffle_Click"
+                     IsEnabled="{Binding CanShuffle}"
+                     ToolTip="{localization:Loc Gallery_Shuffle, Fallback='Pick at random'}"
+                     AutomationProperties.Name="{localization:Loc Gallery_Shuffle, Fallback='Pick at random'}">
+            <ui:SymbolIcon Symbol="ArrowShuffle24" FontSize="18" />
+          </ui:Button>
+          <ui:Button Width="36" Height="36" Margin="0,0,4,0"
                      Style="{DynamicResource WorkbenchIconButtonStyle}"
                      Command="{Binding RefreshCommand}"
                      ToolTip="{localization:Loc Action_Refresh, Fallback=Refresh}"
                      AutomationProperties.Name="{localization:Loc Action_Refresh, Fallback=Refresh}">
-            <ui:SymbolIcon Symbol="ArrowClockwise24" />
+            <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="18" />
           </ui:Button>
-          <ui:Button Grid.Column="4"
-                     Width="36"
-                     Height="36"
-                     Style="{DynamicResource WorkbenchIconButtonStyle}"
+          <ui:Button Width="36" Height="36" Style="{DynamicResource WorkbenchIconButtonStyle}"
                      ToolTip="{localization:Loc Action_Close, Fallback=Close}"
                      AutomationProperties.Name="{localization:Loc Action_Close, Fallback=Close}"
                      Click="Close_Click">
-            <ui:SymbolIcon Symbol="Dismiss24" />
+            <ui:SymbolIcon Symbol="Dismiss24" FontSize="18" />
           </ui:Button>
-        </Grid>
-      </Border>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="{localization:Loc Source_LibraryTitle, Fallback='Wallpaper Engine'}"
+                     AutomationProperties.HeadingLevel="Level1" Style="{DynamicResource WorkbenchTitleTextStyle}" />
+          <TextBlock Margin="10,3,0,0" VerticalAlignment="Center" Text="{Binding VisibleItems.Count}"
+                     Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+      </DockPanel>
 
-      <Border Grid.Row="1"
-              Padding="20,12"
-              BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-              BorderThickness="0,0,0,1">
+      <Border Grid.Row="1" Padding="20,0,20,12">
         <Grid>
           <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" MinWidth="220" />
+            <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <Grid Height="36">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="36" />
-              <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <ui:SymbolIcon Symbol="Search24"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center" />
-            <TextBox x:Name="SearchBox"
-                     Grid.Column="1"
-                     MinWidth="184"
-                     Height="36"
-                     BorderThickness="0"
-                     Background="Transparent"
-                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                     ToolTip="{localization:Loc Source_SearchHint, Fallback='Search installed projects'}"
-                     AutomationProperties.Name="{localization:Loc Source_SearchHint, Fallback='Search installed projects'}" />
-            <Border Grid.ColumnSpan="2"
-                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                    BorderThickness="1"
-                    CornerRadius="{DynamicResource WorkbenchRadius6}"
-                    IsHitTestVisible="False" />
-          </Grid>
+          <ui:TextBox x:Name="SearchBox" MinHeight="36"
+                      Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                      PlaceholderText="{localization:Loc Source_SearchHint, Fallback='Search installed projects'}"
+                      AutomationProperties.Name="{localization:Loc Source_SearchHint, Fallback='Search installed projects'}" />
           <ComboBox x:Name="ContentFilterBox"
                     Grid.Column="1"
                     Width="132"
@@ -386,6 +268,9 @@
         </Grid>
       </Border>
 
+      <ProgressBar Grid.Row="1" Height="2" Margin="20,0,20,4" VerticalAlignment="Bottom"
+                   IsIndeterminate="{Binding IsRefreshing}"
+                   Visibility="{Binding IsRefreshing, Converter={StaticResource VisibleWhenTrue}}" />
       <Grid Grid.Row="2">
         <ListBox x:Name="SourceGridList"
                  ItemsSource="{Binding VisibleItems}"
@@ -395,7 +280,7 @@
                  SelectionMode="Single"
                  Background="Transparent"
                  BorderThickness="0"
-                 Padding="12"
+                 Padding="0" Margin="12,0,10,8"
                  ScrollViewer.CanContentScroll="True"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Auto"
@@ -406,7 +291,7 @@
                  SelectionChanged="SourceGridList_SelectionChanged">
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
-              <views:VirtualizingWrapPanel ItemWidth="232" ItemHeight="220" />
+              <views:VirtualizingWrapPanel ItemWidth="248" ItemHeight="178" SizeChanged="Tiles_SizeChanged" />
             </ItemsPanelTemplate>
           </ListBox.ItemsPanel>
         </ListBox>
@@ -421,6 +306,9 @@
                 <DataTrigger Binding="{Binding HasItems, ElementName=SourceGridList}" Value="False">
                   <Setter Property="Visibility" Value="Visible" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding IsRefreshing}" Value="True">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
               </Style.Triggers>
             </Style>
           </StackPanel.Style>
@@ -428,7 +316,7 @@
                          FontSize="32"
                          Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                          HorizontalAlignment="Center" />
-          <TextBlock Margin="0,12,0,0"
+          <TextBlock Margin="0,12,0,0" AutomationProperties.LiveSetting="Polite"
                      TextAlignment="Center">
             <TextBlock.Style>
               <Style TargetType="TextBlock" BasedOn="{StaticResource WorkbenchSectionHeadingTextStyle}">
@@ -453,37 +341,34 @@
               </Style>
             </TextBlock.Style>
           </TextBlock>
-          <TextBlock Margin="0,6,0,0"
-                     TextAlignment="Center"
-                     TextWrapping="Wrap"
-                     AutomationProperties.LiveSetting="Polite">
-            <TextBlock.Style>
-              <Style TargetType="TextBlock" BasedOn="{StaticResource WorkbenchCaptionTextStyle}">
-                <Setter Property="Text" Value="{localization:Loc Source_EmptyMessage, Fallback='Change the filters or refresh Wallpaper Engine projects.'}" />
+          <ui:Button x:Name="ClearFiltersButton" Margin="0,16,0,0" HorizontalAlignment="Center"
+                     Content="{localization:Loc Source_ClearFilters, Fallback='Clear filters'}"
+                     Click="ClearFilters_Click">
+            <ui:Button.Style>
+              <Style TargetType="ui:Button" BasedOn="{StaticResource WorkbenchSecondaryButtonStyle}">
                 <Style.Triggers>
-                  <DataTrigger Binding="{Binding IntegrationAvailability}" Value="InstallationSelectionRequired">
-                    <Setter Property="Text" Value="{localization:Loc Source_InstallationSelectionRequiredMessage, Fallback='Multiple verified installations were found. Choose the one Backdrop should use on this PC.'}" />
-                  </DataTrigger>
-                  <DataTrigger Binding="{Binding IntegrationAvailability}" Value="InstallationSelectionInvalid">
-                    <Setter Property="Text" Value="{localization:Loc Source_InstallationSelectionInvalidMessage, Fallback='The selected installation no longer passes validation. Choose wallpaper64.exe again or return to automatic discovery.'}" />
-                  </DataTrigger>
-                  <DataTrigger Binding="{Binding IntegrationAvailability}" Value="InstallationSelectionFailed">
-            <Setter Property="Text" Value="{localization:Loc Source_InstallationSelectionFailedMessage, Fallback='Your previous choice is still in use. Check the installation and retry.'}" />
-                  </DataTrigger>
-                  <DataTrigger Binding="{Binding IntegrationAvailability}" Value="NotInstalled">
-                    <Setter Property="Text" Value="{localization:Loc Source_NotInstalledMessage, Fallback='Install Wallpaper Engine through Steam, or choose an existing verified installation.'}" />
-                  </DataTrigger>
-                  <DataTrigger Binding="{Binding InstallationAvailabilityReason}" Value="SteamNotFound">
-                    <Setter Property="Text" Value="{localization:Loc Source_SteamNotFoundMessage, Fallback='Steam could not be located from this Windows account. Choose an existing verified Wallpaper Engine installation to continue.'}" />
+                  <DataTrigger Binding="{Binding InstalledCount}" Value="0">
+                    <Setter Property="Visibility" Value="Collapsed" />
                   </DataTrigger>
                 </Style.Triggers>
               </Style>
-            </TextBlock.Style>
-          </TextBlock>
-          <StackPanel Margin="0,16,0,0"
-                      HorizontalAlignment="Center"
-                      Orientation="Horizontal"
-                      Visibility="{Binding CanManageWallpaperEngineInstallation, Converter={StaticResource BooleanToVisibilityConverter}}">
+            </ui:Button.Style>
+          </ui:Button>
+          <StackPanel Margin="0,16,0,0" HorizontalAlignment="Center" Orientation="Horizontal">
+            <StackPanel.Style>
+              <Style TargetType="StackPanel">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding InstalledCount}" Value="0" />
+                      <Condition Binding="{Binding CanManageWallpaperEngineInstallation}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Visibility" Value="Visible" />
+                  </MultiDataTrigger>
+                </Style.Triggers>
+              </Style>
+            </StackPanel.Style>
             <ui:Button Height="36"
                        Padding="14,0"
                        Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
@@ -508,23 +393,43 @@
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <StackPanel VerticalAlignment="Center">
+          <DockPanel Margin="0,0,12,0" VerticalAlignment="Center">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" DataContext="{Binding SelectedItem}">
+              <StackPanel.Style>
+                <Style TargetType="StackPanel">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </StackPanel.Style>
+              <TextBlock Style="{StaticResource ContentKindTextStyle}" VerticalAlignment="Center" Margin="12,0,0,0" />
+              <TextBlock Style="{StaticResource OriginTextStyle}" VerticalAlignment="Center" Margin="10,0,0,0" />
+              <TextBlock VerticalAlignment="Center" Margin="10,0,0,0">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock" BasedOn="{StaticResource AvailabilityTextStyle}">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Availability}" Value="Ready">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </StackPanel>
             <TextBlock Text="{Binding SelectedItem.DisplayName,
                                       FallbackValue={localization:Loc Source_SelectProject, Fallback='Select a project'},
                                       TargetNullValue={localization:Loc Source_SelectProject, Fallback='Select a project'}}"
-                       FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis" />
-            <TextBlock Margin="0,2,0,0"
-                   Text="{localization:Loc Source_AssignHint, Fallback='Selecting a project does not change the current profile. Use the button below to add it.'}"
-                       Style="{DynamicResource WorkbenchCaptionTextStyle}"
-                       TextTrimming="CharacterEllipsis" />
-          </StackPanel>
+                       VerticalAlignment="Center" ToolTip="{Binding SelectedItem.DisplayName}"
+                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
           <ui:Button x:Name="AssignSourceButton"
                      Grid.Column="1"
                      MinWidth="160"
                      Height="40"
-                     Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
-                     IsEnabled="{Binding SelectedItem.CanAssign}"
+                     Appearance="Primary" Style="{DynamicResource WorkbenchPrimaryActionButtonStyle}"
+                     IsEnabled="{Binding SelectedItem.CanAssign, FallbackValue=False}"
                      Content="{localization:Loc Source_UseForProfile, Fallback='Use in current profile'}"
                      AutomationProperties.Name="{localization:Loc Source_UseForProfile, Fallback='Use in current profile'}"
                      Click="Assign_Click" />

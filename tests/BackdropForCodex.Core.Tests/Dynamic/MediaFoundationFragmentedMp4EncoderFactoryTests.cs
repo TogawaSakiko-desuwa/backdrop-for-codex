@@ -6,6 +6,62 @@ namespace BackdropForCodex.Core.Tests.Dynamic;
 public sealed class MediaFoundationFragmentedMp4EncoderFactoryTests
 {
     [Fact]
+    public void LateDriverFailuresCannotSkipTheSecondHardwareModeOrUndoAFallback()
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        Assert.Equal(MediaFoundationEncodingMode.FixedGop, factory.Mode);
+        var failure = factory.RejectMode(MediaFoundationEncodingMode.FixedGop);
+        Assert.Equal(DynamicWallpaperCapabilityReasonCode.EncodingFailed, failure.ReasonCode);
+        _ = factory.RejectMode(MediaFoundationEncodingMode.FixedGop);
+        Assert.Equal(MediaFoundationEncodingMode.RequestKeyFrames, factory.Mode);
+
+        var rejected = new NotSupportedException();
+        failure = factory.RejectMode(MediaFoundationEncodingMode.RequestKeyFrames, rejected);
+        Assert.Equal(DynamicWallpaperCapabilityReasonCode.CodecUnavailable, failure.ReasonCode);
+        Assert.Same(rejected, failure.InnerException);
+        _ = factory.RejectMode(MediaFoundationEncodingMode.FixedGop);
+        Assert.Equal(MediaFoundationEncodingMode.SystemEncoder, factory.Mode);
+    }
+
+    [Fact]
+    public void RejectingQuadHd60LeavesHardwareModesAvailableForLowerAvcLevels()
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        var quadHd60 = H264StreamFormat.For(2560, 1440, 60);
+        _ = factory.RejectMode(MediaFoundationEncodingMode.FixedGop, level: quadHd60.Level);
+        _ = factory.RejectMode(MediaFoundationEncodingMode.RequestKeyFrames, level: quadHd60.Level);
+
+        Assert.Equal(MediaFoundationEncodingMode.SystemEncoder, factory.ModeFor(quadHd60.Level));
+        Assert.Equal(MediaFoundationEncodingMode.FixedGop, factory.ModeFor(H264StreamFormat.For(2560, 1440, 30).Level));
+        Assert.Equal(MediaFoundationEncodingMode.FixedGop, factory.ModeFor(H264StreamFormat.For(1920, 1080, 60).Level));
+        Assert.Equal(MediaFoundationEncodingMode.FixedGop, factory.Mode);
+    }
+
+    [Fact]
+    public async Task SystemEncoderLeavesThePrimaryTierToHardware()
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        _ = factory.RejectMode(MediaFoundationEncodingMode.FixedGop);
+        _ = factory.RejectMode(MediaFoundationEncodingMode.RequestKeyFrames);
+        var profile = DynamicWallpaperRenderProfiles.Primary;
+        var descriptor = new EncodedWallpaperStreamDescriptor(
+            21, "video/mp4; codecs=\"avc1.640028\"", profile.Width, profile.Height, profile.FrameRate);
+
+        var failure = await Assert.ThrowsAsync<DynamicWallpaperUnavailableException>(
+            () => factory.StartAsync(descriptor).AsTask());
+        Assert.Equal(DynamicWallpaperCapabilityReasonCode.CodecUnavailable, failure.ReasonCode);
+    }
+
+    [Theory]
+    [InlineData(120, 240)]
+    [InlineData(144, 144)]
+    [InlineData(240, 240)]
+    public void HighRefreshRatesFitTheNativeFragmentSampleLimit(int frameRate, int samples) =>
+        Assert.Equal(samples, MediaFoundationFragmentCadence.GetSteadyStateFrameCount(
+            frameRate,
+            isPrimary: false));
+
+    [Fact]
     public void EveryAdaptiveRenderProfileIsAcceptedByTheEncoderContract()
     {
         foreach (var profile in DynamicWallpaperRenderProfiles.InPreferenceOrder)
@@ -21,6 +77,21 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactoryTests
                 MediaFoundationFragmentedMp4EncoderFactory.IsSupportedProfile(descriptor),
                 $"The {profile.Width}x{profile.Height}@{profile.FrameRate} profile was rejected.");
         }
+    }
+
+    [Theory]
+    [InlineData(1920, 1080, 60, "64002a")]
+    [InlineData(2560, 1440, 30, "640032")]
+    [InlineData(2560, 1440, 60, "640033")]
+    public void HighRateStreamsMustAdvertiseTheMatchingAvcLevel(
+        int width, int height, int fps, string codec)
+    {
+        var valid = new EncodedWallpaperStreamDescriptor(
+            41, $"video/mp4; codecs=\"avc1.{codec}\"", width, height, fps);
+        var mismatched = new EncodedWallpaperStreamDescriptor(
+            41, DynamicWallpaperActivationFactory.H264MimeType, width, height, fps);
+        Assert.True(MediaFoundationFragmentedMp4EncoderFactory.IsSupportedProfile(valid));
+        Assert.False(MediaFoundationFragmentedMp4EncoderFactory.IsSupportedProfile(mismatched));
     }
 
     [Fact]
@@ -65,6 +136,35 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactoryTests
         {
             Assert.Equal(frame == 14, boundary.RecordFrame());
         }
+    }
+
+    [Fact]
+    public void LivePublicationKeepsFramesAlreadySubmittedForTheNextGroup()
+    {
+        var boundary = new MediaFoundationFragmentBoundaryState(frameRate: 15, isPrimary: false);
+        for (var frame = 0; frame < 15; frame++)
+        {
+            boundary.RecordFrame();
+        }
+
+        boundary.MarkFragmentPublished();
+        for (var frame = 0; frame < 33; frame++)
+        {
+            Assert.Equal(frame >= 29, boundary.RecordFrame());
+        }
+
+        boundary.MarkLiveGroupPublished();
+        Assert.Equal(3, boundary.PendingFrameCount);
+        Assert.Throws<InvalidOperationException>(boundary.MarkLiveGroupPublished);
+        for (var frame = 0; frame < 27; frame++)
+        {
+            Assert.Equal(frame == 26, boundary.RecordFrame());
+        }
+
+        boundary.MarkLiveGroupPublished();
+        Assert.Equal(0, boundary.PendingFrameCount);
+        boundary.ResetForCapturePause();
+        Assert.Equal(15, boundary.RequiredFrameCount);
     }
 
     [Fact]

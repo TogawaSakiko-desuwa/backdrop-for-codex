@@ -55,6 +55,8 @@ public sealed record WallpaperProfileCardItem
 
     public MediaReference? MediaReference => _mediaReference?.Snapshot();
 
+    internal MediaReference? ReferenceSnapshot => _mediaReference;
+
     /// <summary>
     /// Local path consumed only by <see cref="Converters.MediaThumbnailConverter"/>.
     /// </summary>
@@ -73,6 +75,8 @@ public sealed record WallpaperProfileCardItem
 
     public bool IsMissing { get; }
 
+    public bool CanRelink => IsMissing && _mediaReference?.SourceKind == MediaSourceKind.LocalFile;
+
     public string MediaDisplayName { get; }
 
     public string Subtitle { get; }
@@ -83,7 +87,7 @@ public sealed record WallpaperProfileCardItem
 }
 
 /// <summary>
-/// Converts a validated Settings V2 snapshot into immutable profile-strip items.
+/// Converts a validated settings snapshot into immutable profile-strip items.
 /// Runtime and editing state deliberately remain outside this projection.
 /// </summary>
 public sealed class WallpaperProfileCardProjection
@@ -102,30 +106,63 @@ public sealed class WallpaperProfileCardProjection
     public IReadOnlyList<WallpaperProfileCardItem> CreateItems(SettingsV3 settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        var snapshot = settings.CreateSnapshot();
+        return CreateItems(settings.CreateSnapshot(), null, null, null);
+    }
 
+    internal IReadOnlyList<WallpaperProfileCardItem> CreateItems(
+        SettingsV3 snapshot,
+        IReadOnlyList<WallpaperProfileCardItem>? previous,
+        IReadOnlySet<string>? invalidatedPaths,
+        IReadOnlySet<string>? availablePaths)
+    {
         var mediaById = snapshot.MediaCatalog.ToDictionary(media => media.MediaId);
-        var availabilityByMediaId = new Dictionary<Guid, bool>();
-        var globalProfileId = snapshot.RegionBindings[SemanticRegion.Global];
-        var items = snapshot.Profiles
-            .Select(
-                profile => CreateItem(
-                    profile,
-                    profile.ProfileId == globalProfileId,
-                    mediaById,
-                    availabilityByMediaId))
-            .ToArray();
-        return new ReadOnlyCollection<WallpaperProfileCardItem>(items);
+        var availability = new Dictionary<Guid, bool>();
+        var existing = previous?.ToDictionary(item => item.ProfileId);
+        var cards = new WallpaperProfileCardItem[snapshot.Profiles.Count];
+        for (var index = 0; index < cards.Length; index++)
+        {
+            var profile = snapshot.Profiles[index];
+            var prior = existing?.GetValueOrDefault(profile.ProfileId);
+            var media = profile.MediaId is { } id ? mediaById[id] : null;
+            if (media is { SourceKind: MediaSourceKind.LocalFile } local)
+            {
+                if (availablePaths?.Contains(local.SourceIdentifier) == true)
+                {
+                    availability[local.MediaId] = true;
+                }
+                else if (invalidatedPaths?.Contains(local.SourceIdentifier) != true &&
+                         prior is not null && prior.ReferenceSnapshot == local)
+                {
+                    // Renaming one card must not probe every other file. Missing files
+                    // are retried by the workspace; watcher notifications bypass reuse.
+                    if (profile.Name == prior.Name)
+                    {
+                        cards[index] = prior;
+                        continue;
+                    }
+
+                    availability[local.MediaId] = !prior.IsMissing;
+                }
+            }
+            else if (prior is not null && prior.ReferenceSnapshot == media && prior.Name == profile.Name)
+            {
+                // Reordering existing cards must not rescan Workshop projects.
+                cards[index] = prior;
+                continue;
+            }
+
+            cards[index] = CreateItem(profile, mediaById, availability);
+        }
+
+        return new ReadOnlyCollection<WallpaperProfileCardItem>(cards);
     }
 
     private WallpaperProfileCardItem CreateItem(
         WallpaperProfile profile,
-        bool isGlobalProfile,
         Dictionary<Guid, MediaReference> mediaById,
         Dictionary<Guid, bool> availabilityByMediaId)
     {
-        var displayName = isGlobalProfile &&
-            string.Equals(profile.Name, "Global", StringComparison.Ordinal)
+        var displayName = string.Equals(profile.Name, "Global", StringComparison.Ordinal)
                 ? _text.GetStringOrFallback("Profile_DefaultName", "Default")
                 : profile.Name;
         if (profile.MediaId is not { } mediaId)

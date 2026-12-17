@@ -184,6 +184,10 @@ public sealed class WallpaperProfileCardProjectionTests
         Assert.Equal("Global", item.Name);
         Assert.Equal("默认方案", item.DisplayName);
         Assert.Equal("默认方案，官方背景", item.AutomationName);
+        var other = WallpaperProfile.CreateDefault("Another");
+        var afterSwitch = projection.CreateItems(CreateSettings([profile, other], [], other.ProfileId));
+        Assert.Equal(item.DisplayName, afterSwitch[0].DisplayName);
+        Assert.Equal(other.Name, afterSwitch[1].DisplayName);
     }
 
     [Fact]

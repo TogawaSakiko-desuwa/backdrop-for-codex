@@ -3,127 +3,106 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-             MinWidth="520"
-             MaxWidth="600">
-  <Grid>
-    <TabControl>
-      <TabItem Header="{localization:Loc Section_SafetyPrivacy, Fallback='Safety &amp; privacy'}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="4,18,4,4">
-            <ui:Card Margin="0,0,0,12">
-              <StackPanel Margin="16">
-                <TextBlock Style="{StaticResource SectionHeadingStyle}"
-                           Text="{localization:Loc Settings_RiskTitle, Fallback='Local Codex debugging'}" />
-                <TextBlock Margin="0,4,0,8"
-                           Style="{StaticResource CaptionTextStyle}"
-                           Text="{localization:Loc Settings_RiskDescription, Fallback='Review or revoke the local debugging acknowledgement.'}" />
-                <TextBlock x:Name="RiskStateText"
-                           Margin="0,4,0,12"
-                           FontWeight="SemiBold"
-                           TextWrapping="Wrap" />
-                <ui:Button x:Name="RevokeRiskButton"
-                           HorizontalAlignment="Left"
-                           Content="{localization:Loc Action_RevokeRisk, Fallback='Revoke acknowledgement'}"
-                           Click="RevokeRiskButton_Click" />
-              </StackPanel>
-            </ui:Card>
-            <ui:Card x:Name="RecoveryCard" Margin="0,12,0,0">
-              <StackPanel Margin="16">
-                <TextBlock Style="{StaticResource SectionHeadingStyle}"
-                           Text="{localization:Loc Settings_RecoveryTitle, Fallback='Settings recovery'}" />
-                <TextBlock Margin="0,5,0,12"
-                           Style="{StaticResource CaptionTextStyle}"
-                           Text="{localization:Loc Settings_RecoveryDescription, Fallback='A protected backup from an earlier version is available. Restoring it replaces the current settings; the original backup remains unchanged.'}" />
-                <ui:Button x:Name="RestoreBackupButton"
-                           HorizontalAlignment="Left"
-                           Content="{localization:Loc Action_RestoreBackup, Fallback='Restore earlier backup'}"
-                           Click="RestoreBackupButton_Click" />
-              </StackPanel>
-            </ui:Card>
-            <ui:Card>
-              <StackPanel Margin="16">
-                <TextBlock Style="{StaticResource SectionHeadingStyle}"
-                           Text="{localization:Loc Section_Privacy, Fallback='Privacy'}" />
-                <TextBlock Margin="0,4,0,0"
-                           Style="{StaticResource CaptionTextStyle}"
-                     Text="{localization:Loc Settings_PrivacyDescription, Fallback='Backdrop uses no media HTTP server. Local files stay on this device. Scene and Web projects run only inside Wallpaper Engine and may play sound. Backdrop does not enumerate, mute, or change Wallpaper Engine audio sessions, and sends no audio into Codex. Third-party Web wallpapers may access the network. Backdrop sends only captured pixels into Codex and never exposes Codex content to the wallpaper.'}" />
-              </StackPanel>
-            </ui:Card>
-          </StackPanel>
-        </ScrollViewer>
-      </TabItem>
+             Width="476"
+             HorizontalContentAlignment="Stretch"
+             Style="{DynamicResource WorkbenchRootStyle}">
+  <StackPanel Margin="2,0,2,2">
+    <DockPanel Margin="0,0,0,14" LastChildFill="True">
+      <Image Width="34" Height="34" Source="{StaticResource AppIconImage}" />
+      <TextBlock x:Name="VersionText" DockPanel.Dock="Right" Margin="12,0,0,0" MaxWidth="223"
+                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                 Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+      <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
+                 FontWeight="SemiBold" FontSize="20"
+                 Text="{localization:Loc Action_Settings, Fallback=Settings}" />
+    </DockPanel>
 
-      <TabItem Header="{localization:Loc Section_About, Fallback=About}">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="4,18,4,4">
-            <ui:Card Margin="0,0,0,12">
-              <Grid Margin="16">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="56" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <Image Width="44" Height="44"
-                       Source="{StaticResource AppIconImage}" />
-                <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                  <TextBlock Style="{StaticResource SectionHeadingStyle}"
-                             Text="{localization:Loc App_Title, Fallback='Backdrop for Codex'}" />
-                  <TextBlock x:Name="VersionText"
-                             Margin="0,3,0,0"
-                             Style="{StaticResource CaptionTextStyle}" />
-                  <TextBlock Margin="0,6,0,0"
-                             Style="{StaticResource CaptionTextStyle}"
-                             Text="{localization:Loc About_NonAffiliation, Fallback='An independent project. Not affiliated with or endorsed by OpenAI.'}" />
-                </StackPanel>
-              </Grid>
-            </ui:Card>
-            <ui:Card Margin="0,0,0,12">
-              <StackPanel Margin="16">
-                <TextBlock Style="{StaticResource SectionHeadingStyle}"
-                           Text="{localization:Loc Diagnostics_Title, Fallback='Diagnostic report'}" />
-                <TextBlock Margin="0,5,0,12"
-                           Style="{StaticResource CaptionTextStyle}"
-                           Text="{localization:Loc Diagnostics_Description, Fallback='Create a local report to help investigate compatibility and wallpaper connection problems.'}" />
-                <ui:Button HorizontalAlignment="Left"
-                           Content="{localization:Loc Diagnostics_Export, Fallback='Export diagnostic report'}"
-                           Click="DiagnosticExportButton_Click" />
-              </StackPanel>
-            </ui:Card>
-            <ui:Card Margin="0,0,0,12">
-              <StackPanel Margin="16">
-                <TextBlock Style="{StaticResource SectionHeadingStyle}"
-                           Text="{localization:Loc Settings_Licenses, Fallback='Open-source licenses'}" />
-                <TextBlock Margin="0,8,0,0" Text="WPF-UI 4.3.0 — MIT" />
-                <TextBlock Margin="0,4,0,0" Text="WPF-UI.Tray 4.3.0 — MIT" />
-                <TextBlock Margin="0,4,0,0" Text="CommunityToolkit.Mvvm 8.4.2 — MIT" />
-                <TextBlock Margin="0,4,0,0" Text="Microsoft.Extensions.Logging.Abstractions 8.0.0 — MIT" />
-                <TextBlock Margin="0,4,0,0" Text="PuppeteerSharp 25.3.4 — MIT" />
-                <TextBlock Margin="0,8,0,0"
-                           Style="{StaticResource CaptionTextStyle}"
-                           Text="{localization:Loc Settings_ThirdPartyNotices, Fallback='Full notices are included in THIRD_PARTY_NOTICES.md.'}" />
-              </StackPanel>
-            </ui:Card>
-            <ui:Card>
-              <StackPanel Margin="16">
-                <TextBlock Foreground="{DynamicResource SystemFillColorCriticalBrush}"
-                           FontWeight="SemiBold"
-                           Text="{localization:Loc Section_DangerZone, Fallback='Danger zone'}" />
-                <TextBlock x:Name="ProtectedPreferencesNotice"
-                           Margin="0,8,0,0"
-                           Style="{StaticResource CaptionTextStyle}"
-                           TextWrapping="Wrap"
-                           Visibility="Collapsed" />
-                <TextBlock Margin="0,5,0,12"
-                           Style="{StaticResource CaptionTextStyle}"
-                           Text="{localization:Loc Settings_ResetSummary, Fallback='Restore the official background and permanently delete all app settings, recent media, acknowledgements, preferences, shortcuts, and protected backups.'}" />
-                <ui:Button HorizontalAlignment="Left"
-                           Appearance="Danger"
-                           Content="{localization:Loc Action_ResetApp, Fallback='Reset app'}"
-                           Click="ResetButton_Click" />
-              </StackPanel>
-            </ui:Card>
-          </StackPanel>
-        </ScrollViewer>
-      </TabItem>
-    </TabControl>
-  </Grid>
+    <Border CornerRadius="4" Background="{DynamicResource ControlFillColorDefaultBrush}" Margin="0,0,0,6">
+      <Grid MinHeight="42">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="RiskLabel" Margin="12,0,8,0" VerticalAlignment="Center"
+                   Style="{DynamicResource WorkbenchBodyTextStyle}"
+                   Text="{localization:Loc Settings_RiskTitle, Fallback='Local Codex debugging'}"
+                   ToolTip="{localization:Loc Settings_RiskSummary, Fallback='Enhanced launch uses a debugging connection available only on this device.'}" />
+        <TextBlock x:Name="RiskStateText" Grid.Column="1" VerticalAlignment="Center"
+                   AutomationProperties.LabeledBy="{Binding ElementName=RiskLabel}"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,14,0"
+                   AutomationProperties.LiveSetting="Polite" />
+        <ui:Button x:Name="RevokeRiskButton" Grid.Column="2" Margin="0,5,7,5"
+                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                   Content="{localization:Loc Settings_Revoke, Fallback=Revoke}"
+                   AutomationProperties.Name="{localization:Loc Action_RevokeRisk, Fallback='Revoke acknowledgement'}"
+                   Click="RevokeRiskButton_Click" />
+      </Grid>
+    </Border>
+
+    <Border x:Name="ProfileBackupBar" CornerRadius="4" Margin="0,0,0,6"
+            IsEnabled="{Binding CanUseProfileBackup}" Background="{DynamicResource ControlFillColorDefaultBrush}">
+      <DockPanel MinHeight="42">
+        <ui:Button x:Name="RestoreProfilesButton" DockPanel.Dock="Right" Margin="0,5,7,5"
+                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                   ToolTip="{localization:Loc ProfileBackup_RestoreTitle, Fallback='Restore a local profile backup'}"
+                   AutomationProperties.Name="{localization:Loc ProfileBackup_RestoreTitle, Fallback='Restore a local profile backup'}"
+                   Content="{localization:Loc ProfileBackup_Restore, Fallback=Restore}" Click="RestoreProfilesButton_Click" />
+        <ui:Button x:Name="BackupProfilesButton" DockPanel.Dock="Right" Margin="0,5,6,5"
+                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                   ToolTip="{localization:Loc ProfileBackup_SaveTitle, Fallback='Back up profiles for this Windows account'}"
+                   AutomationProperties.Name="{localization:Loc ProfileBackup_SaveTitle, Fallback='Back up profiles for this Windows account'}"
+                   Content="{localization:Loc ProfileBackup_Save, Fallback='Back up'}" Click="BackupProfilesButton_Click" />
+        <ui:Button x:Name="ImportProfilesButton" DockPanel.Dock="Right" Margin="0,5,6,5" Visibility="Collapsed"
+                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                   AutomationProperties.Name="{localization:Loc ProfileBackup_Import, Fallback='From stable'}"
+                   Content="{localization:Loc ProfileBackup_Import, Fallback='From stable'}" Click="ImportProfilesButton_Click" />
+        <TextBlock x:Name="ProfileBackupLabel" Margin="12,0,8,0" VerticalAlignment="Center"
+                   Style="{DynamicResource WorkbenchBodyTextStyle}"
+                   Text="{localization:Loc ProfileBackup_Title, Fallback='Local profile backup'}" />
+      </DockPanel>
+    </Border>
+
+    <Expander x:Name="PrivacyExpander" HorizontalContentAlignment="Stretch" Margin="0,0,0,6"
+              Header="{localization:Loc Section_Privacy, Fallback=Privacy}">
+      <TextBlock Margin="12,8,12,14" LineHeight="22" Style="{DynamicResource WorkbenchBodyTextStyle}"
+                 Text="{localization:Loc Settings_PrivacyDescription, Fallback='Backdrop uses no media HTTP server. Local files stay on this device. Scene and Web projects run only inside Wallpaper Engine and may play sound. Backdrop does not enumerate, mute, or change Wallpaper Engine audio sessions, and sends no audio into Codex. Third-party Web wallpapers may access the network. Backdrop sends only captured pixels into Codex and never exposes Codex content to the wallpaper.'}" />
+    </Expander>
+    <Expander x:Name="LicensesExpander" HorizontalContentAlignment="Stretch"
+              Header="{localization:Loc Settings_Licenses, Fallback='Open-source licenses'}">
+      <StackPanel Margin="12,6,12,14">
+        <TextBlock Style="{DynamicResource WorkbenchBodyTextStyle}"
+                   Text="{localization:Loc About_NonAffiliation, Fallback='An independent project. Not affiliated with or endorsed by OpenAI.'}" />
+        <TextBlock Margin="0,8,0,0" Text="WPF-UI 4.3.0 — MIT" />
+        <TextBlock Margin="0,4,0,0" Text="WPF-UI.Tray 4.3.0 — MIT" />
+        <TextBlock Margin="0,4,0,0" Text="CommunityToolkit.Mvvm 8.4.2 — MIT" />
+        <TextBlock Margin="0,4,0,0" Text="Microsoft.Extensions.Logging.Abstractions 8.0.0 — MIT" />
+        <TextBlock Margin="0,4,0,0" Text="PuppeteerSharp 25.3.4 — MIT" />
+        <TextBlock Margin="0,8,0,0"
+                   Style="{DynamicResource WorkbenchCaptionTextStyle}"
+                   Text="{localization:Loc Settings_ThirdPartyNotices, Fallback='Full notices are included in THIRD_PARTY_NOTICES.md.'}" />
+      </StackPanel>
+    </Expander>
+
+    <StackPanel x:Name="RecoveryCard" Margin="0,14,0,0" Visibility="Collapsed">
+      <TextBlock Margin="0,0,0,8" Style="{DynamicResource WorkbenchBodyTextStyle}"
+                 Text="{localization:Loc Settings_RecoveryDescription, Fallback='A protected backup from an earlier version is available. Restoring it replaces the current settings. The original backup remains unchanged.'}" />
+      <ui:Button x:Name="RestoreBackupButton" HorizontalAlignment="Left"
+                 Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                 Content="{localization:Loc Action_RestoreBackup, Fallback='Restore earlier backup'}"
+                 Click="RestoreBackupButton_Click" />
+    </StackPanel>
+    <TextBlock x:Name="ProtectedPreferencesNotice" Margin="0,12,0,0" Visibility="Collapsed"
+               Style="{DynamicResource WorkbenchBodyTextStyle}" />
+    <DockPanel Margin="0,14,0,0" LastChildFill="False">
+      <ui:Button x:Name="DiagnosticExportButton"
+                 Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                 Content="{localization:Loc Diagnostics_Export, Fallback='Export diagnostic report'}"
+                 Click="DiagnosticExportButton_Click" />
+      <ui:Button x:Name="ResetButton" DockPanel.Dock="Right" Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                 Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                 Content="{localization:Loc Action_ResetApp, Fallback='Reset app'}"
+                 Click="ResetButton_Click" />
+    </DockPanel>
+  </StackPanel>
 </UserControl>

@@ -5,12 +5,47 @@ using Windows.Graphics.DirectX.Direct3D11;
 
 namespace BackdropForCodex.Core.Dynamic;
 
+internal enum MediaFoundationEncodingMode
+{
+    FixedGop,
+    RequestKeyFrames,
+    SystemEncoder,
+}
+
 /// <summary>
 /// Creates hardware-preferred H.264 encoders backed by the Windows Media Foundation platform.
 /// </summary>
 public sealed class MediaFoundationFragmentedMp4EncoderFactory :
     IFragmentedMp4WallpaperEncoderFactory
 {
+    // A device rejecting 1440p60 may still support 1440p30 or 1080p in hardware.
+    private readonly int[] _modesByLevel = new int[byte.MaxValue + 1];
+
+    internal MediaFoundationEncodingMode Mode => ModeFor(40);
+
+    internal MediaFoundationEncodingMode ModeFor(byte level) =>
+        (MediaFoundationEncodingMode)Volatile.Read(ref _modesByLevel[level]);
+
+    // Drivers can accept a GOP hint but silently ignore it. Try explicit IDRs before
+    // falling back to the system encoder on a lower render tier. A stream keeps one
+    // mode for its lifetime so a new codec configuration gets its own MP4 init segment.
+    internal DynamicWallpaperUnavailableException RejectMode(
+        MediaFoundationEncodingMode rejected,
+        Exception? cause = null,
+        byte level = 40)
+    {
+        var next = rejected == MediaFoundationEncodingMode.FixedGop
+            ? MediaFoundationEncodingMode.RequestKeyFrames
+            : MediaFoundationEncodingMode.SystemEncoder;
+        Interlocked.CompareExchange(ref _modesByLevel[level], (int)next, (int)rejected);
+        var reason = rejected == MediaFoundationEncodingMode.FixedGop
+            ? DynamicWallpaperCapabilityReasonCode.EncodingFailed
+            : DynamicWallpaperCapabilityReasonCode.CodecUnavailable;
+        return cause is null
+            ? new DynamicWallpaperUnavailableException(reason)
+            : new DynamicWallpaperUnavailableException(reason, cause);
+    }
+
     public ValueTask<DynamicWallpaperCapability> ProbeAsync(
         CancellationToken cancellationToken = default)
     {
@@ -47,7 +82,14 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!IsSupportedProfile(descriptor))
+        if (H264StreamFormat.Match(descriptor) is not { } format)
+        {
+            throw new DynamicWallpaperUnavailableException(
+                DynamicWallpaperCapabilityReasonCode.CodecUnavailable);
+        }
+
+        var mode = ModeFor(format.Level);
+        if (mode == MediaFoundationEncodingMode.SystemEncoder && format.RequiresHardware)
         {
             throw new DynamicWallpaperUnavailableException(
                 DynamicWallpaperCapabilityReasonCode.CodecUnavailable);
@@ -59,19 +101,11 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             throw new DynamicWallpaperUnavailableException(capability.ReasonCode);
         }
 
-        return new MediaFoundationFragmentedMp4Encoder(descriptor);
+        return new MediaFoundationFragmentedMp4Encoder(descriptor, this, mode, format);
     }
 
     internal static bool IsSupportedProfile(EncodedWallpaperStreamDescriptor descriptor) =>
-        descriptor.MimeType.Contains("avc1.640028", StringComparison.OrdinalIgnoreCase) &&
-        descriptor.Width % 2 == 0 && descriptor.Height % 2 == 0;
-
-    private static bool Matches(
-        EncodedWallpaperStreamDescriptor descriptor,
-        DynamicWallpaperRenderProfile profile) =>
-        descriptor.Width == profile.Width &&
-        descriptor.Height == profile.Height &&
-        Math.Abs(descriptor.FrameRate - profile.FrameRate) < 0.001;
+        H264StreamFormat.Match(descriptor).HasValue;
 
     private static class MediaFoundationHardwareProbe
     {
@@ -227,16 +261,19 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
         ICapturePauseBoundaryFragmentedMp4WallpaperEncoder
     {
         private const int HighProfile = 100;
-        private const int Level40 = 40;
+        private static readonly TimeSpan NativeGroupTimeout = TimeSpan.FromMilliseconds(500);
         private const int MaximumFinalizedChunkBytes =
             EncodedWallpaperStreamBuffer.MaximumBufferedBytes + (1024 * 1024);
 
+        private readonly MediaFoundationFragmentedMp4EncoderFactory _factory;
+        private readonly MediaFoundationEncodingMode _mode;
+        private readonly H264StreamFormat _format;
         private MediaFoundationLifetime? _lifetime;
         // MFByteStream(Stream) creates a managed COM proxy. Keeping it encoder-scoped
         // prevents one proxy from being destroyed while native fragment work retires.
         private MediaFoundationChunkOutput? _chunkOutput;
-        // The next fragment's writer is prepared on its own output while the current fragment
-        // is still being written; the two outputs trade roles when that writer is adopted.
+        // Prepare the steady-state writer while publishing the startup fragment. Its output
+        // is reusable across groups, so the GPU session stays open during normal playback.
         private MediaFoundationChunkOutput? _spareChunkOutput;
         private readonly MediaFoundationFragmentWriterPrefetch<MediaFoundationChunkWriter>
             _nextChunk = new();
@@ -246,23 +283,36 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
         private readonly MediaFoundationFragmentBoundaryState _fragmentBoundary;
         private readonly MediaFoundationEncoderOperationGate _operationGate = new();
         private readonly long _sampleDuration;
-        private readonly bool _isPrimary;
+        private readonly int _steadyGroupFrames;
+        private readonly int _maximumPendingFrames;
+        private bool _previousGroupTimedOut;
         private MediaFoundationChunkWriter? _chunk;
         private bool _completed;
 
         public MediaFoundationFragmentedMp4Encoder(
-            EncodedWallpaperStreamDescriptor descriptor)
+            EncodedWallpaperStreamDescriptor descriptor,
+            MediaFoundationFragmentedMp4EncoderFactory factory,
+            MediaFoundationEncodingMode mode,
+            H264StreamFormat format)
         {
             Descriptor = descriptor;
+            _factory = factory;
+            _mode = mode;
+            _format = format;
             _lifetime = MediaFoundationLifetime.Acquire();
             _chunkOutput = new MediaFoundationChunkOutput(MaximumFinalizedChunkBytes);
             _spareChunkOutput = new MediaFoundationChunkOutput(MaximumFinalizedChunkBytes);
-            _segmenter = new MediaFoundationFragmentedMp4Segmenter(descriptor.Generation);
+            _segmenter = new MediaFoundationFragmentedMp4Segmenter(descriptor.Generation, format.Level);
             _frameOrder = new GenerationScopedWallpaperFrameOrder(descriptor.Generation);
-            _isPrimary = Matches(descriptor, DynamicWallpaperRenderProfiles.Primary);
+            var isPrimary = format.RequiresHardware;
             _fragmentBoundary = new MediaFoundationFragmentBoundaryState(
                 descriptor.FrameRate,
-                _isPrimary);
+                isPrimary);
+            _steadyGroupFrames = MediaFoundationFragmentCadence.GetSteadyStateFrameCount(
+                descriptor.FrameRate,
+                isPrimary);
+            _maximumPendingFrames =
+                _steadyGroupFrames + Math.Max(8, (int)Math.Ceiling(descriptor.FrameRate / 2));
             _sampleDuration = checked((long)Math.Round(
                 TimeSpan.TicksPerSecond / descriptor.FrameRate));
         }
@@ -362,17 +412,28 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 {
                     _chunk = await TakeOrCreateChunkWriterAsync(surfaceFrame.Device)
                         .ConfigureAwait(false);
-                    PrepareNextChunkWriter(surfaceFrame.Device);
+                    if (!_chunk.IsContinuous)
+                    {
+                        PrepareNextChunkWriter(surfaceFrame.Device);
+                    }
                 }
 
-                _chunk.WriteFrame(
-                    surfaceFrame.Buffer,
-                    checked(_sampleDuration * _fragmentBoundary.PendingFrameCount),
-                    _sampleDuration);
-                var fragmentBoundaryReached = _fragmentBoundary.RecordFrame();
-                if (fragmentBoundaryReached)
+                if (_chunk.KeyFrameRequestDue)
                 {
-                    await FlushChunkAsync(output, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        _chunk.RequestKeyFrame();
+                    }
+                    catch (Exception exception) when (IsCodecConfigurationFailure(exception))
+                    {
+                        throw _factory.RejectMode(_mode, exception, _format.Level);
+                    }
+                }
+
+                _chunk.WriteFrame(surfaceFrame.Buffer, _sampleDuration);
+                if (_fragmentBoundary.RecordFrame())
+                {
+                    await PublishReadyGroupAsync(output, cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -422,6 +483,13 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 if (flushPendingFragment)
                 {
                     await FlushChunkAsync(output, cancellationToken).ConfigureAwait(false);
+                }
+                else if (_chunk is not null)
+                {
+                    // A live writer may already have published its last complete group.
+                    // Only a file index and header fixups remain.
+                    _chunk.Dispose();
+                    _chunk = null;
                 }
 
                 _completed = true;
@@ -504,15 +572,32 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             }
         }
 
+        private static bool IsCodecConfigurationFailure(Exception exception) =>
+            exception is SharpGenException or COMException or NotSupportedException;
+
         private async ValueTask<MediaFoundationChunkWriter> TakeOrCreateChunkWriterAsync(
             ComObject device)
         {
+            var hadPreparation = _nextChunk.IsPendingFor(device.NativePointer);
             var prepared = await _nextChunk.TakeAsync(device.NativePointer).ConfigureAwait(false);
             if (prepared is null)
             {
-                return CreateChunkWriter(
-                    device,
-                    _chunkOutput ?? throw new ObjectDisposedException(GetType().Name));
+                var output = _chunkOutput ?? throw new ObjectDisposedException(GetType().Name);
+                if (!hadPreparation)
+                {
+                    return CreateChunkWriter(device, output, groupFrames: 0);
+                }
+
+                // A device may only allow one hardware session. Retry after the startup
+                // writer has retired before deciding that the codec options are unsupported.
+                try
+                {
+                    return CreateChunkWriter(device, output, _steadyGroupFrames);
+                }
+                catch (Exception exception) when (IsCodecConfigurationFailure(exception))
+                {
+                    throw _factory.RejectMode(_mode, exception, _format.Level);
+                }
             }
 
             // The prepared writer owns the spare output. The finished fragment's bytes were
@@ -534,7 +619,7 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 {
                     using (buildDevice)
                     {
-                        return CreateChunkWriter(buildDevice, output);
+                        return CreateChunkWriter(buildDevice, output, _steadyGroupFrames);
                     }
                 });
             }
@@ -547,19 +632,60 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
 
         private MediaFoundationChunkWriter CreateChunkWriter(
             ComObject device,
-            MediaFoundationChunkOutput output) =>
+            MediaFoundationChunkOutput output,
+            int groupFrames) =>
             new(
                 Descriptor.Width,
                 Descriptor.Height,
                 checked((int)Math.Round(Descriptor.FrameRate)),
-                Matches(Descriptor, DynamicWallpaperRenderProfiles.Primary)
-                    ? 8_000_000
-                    : 4_000_000,
+                _format.Bitrate,
                 MaximumFinalizedChunkBytes,
                 HighProfile,
-                Level40,
+                _format.Level,
+                groupFrames,
+                _sampleDuration,
+                _mode,
                 device,
                 output);
+
+        private async ValueTask PublishReadyGroupAsync(
+            IEncodedWallpaperSegmentSink output,
+            CancellationToken cancellationToken)
+        {
+            if (_chunk!.IsContinuous)
+            {
+                var atLimit = _fragmentBoundary.PendingFrameCount >= _maximumPendingFrames;
+                var segments = await _chunkOutput!.WaitForGroupAsync(
+                    _segmenter,
+                    _steadyGroupFrames,
+                    atLimit ? NativeGroupTimeout : TimeSpan.Zero,
+                    cancellationToken).ConfigureAwait(false);
+                if (segments is not null)
+                {
+                    await PublishGroupAsync(segments, output, continuous: true, cancellationToken)
+                        .ConfigureAwait(false);
+                    _fragmentBoundary.MarkLiveGroupPublished();
+                    _previousGroupTimedOut = false;
+                    return;
+                }
+
+                if (!atLimit)
+                {
+                    return;
+                }
+
+                // Drain a single delayed cut. Repeated timeouts would fall back to
+                // opening a native encoder per group, leaking handles on some drivers.
+                if (_previousGroupTimedOut)
+                {
+                    throw _factory.RejectMode(_mode, level: _format.Level);
+                }
+
+                _previousGroupTimedOut = true;
+            }
+
+            await FlushChunkAsync(output, cancellationToken).ConfigureAwait(false);
+        }
 
         private async ValueTask FlushChunkAsync(
             IEncodedWallpaperSegmentSink output,
@@ -578,11 +704,26 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 chunk.Dispose();
             }
 
-            var segments = _segmenter.Split(finalized);
+            await PublishGroupAsync(_segmenter.Split(finalized), output, chunk.IsContinuous, cancellationToken)
+                .ConfigureAwait(false);
+            _fragmentBoundary.MarkFragmentPublished();
+        }
+
+        private async ValueTask PublishGroupAsync(
+            IReadOnlyList<EncodedWallpaperSegment> segments,
+            IEncodedWallpaperSegmentSink output,
+            bool continuous,
+            CancellationToken cancellationToken)
+        {
             try
             {
                 var firstMedia = segments.FirstOrDefault(
                     segment => segment.Kind == EncodedWallpaperSegmentKind.Media);
+                if (firstMedia?.IsKeyFrame != true && continuous)
+                {
+                    throw _factory.RejectMode(_mode, level: _format.Level);
+                }
+
                 _fragmentBoundary.ValidateFragmentForPublication(
                     firstMedia?.IsKeyFrame == true);
                 var publicationResult = await PublishSegmentsAsync(
@@ -600,8 +741,6 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 _segmenter.DiscardPendingBatch();
                 throw;
             }
-
-            _fragmentBoundary.MarkFragmentPublished();
         }
 
         private void DiscardPendingFragmentForCapturePause()
@@ -615,6 +754,7 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             finally
             {
                 _segmenter.DiscardPendingBatch();
+                _previousGroupTimedOut = false;
                 _fragmentBoundary.ResetForCapturePause();
                 _backpressureMonitor.ResetForCapturePause();
                 _chunkOutput!.Reset();
@@ -655,11 +795,21 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
 
         private sealed class MediaFoundationChunkWriter : IDisposable
         {
+            // MF_MPEG4SINK_MIN_FRAGMENT_DURATION (mfidl.h), CODECAPI_AVEncMPVGOPSize
+            // and CODECAPI_AVEncVideoForceKeyFrame (codecapi.h).
+            private static readonly Guid MinimumFragmentDuration =
+                new("A30B570C-8EFD-45E8-94FE-27C84B5BDFF6");
+            private static readonly Guid GopSize =
+                new("95F31B26-95A4-41AA-9303-246A7FC6EEF1");
+            private static readonly Guid ForceKeyFrame =
+                new("398C1B98-8353-475A-9EF2-8F265D260345");
+            private readonly long _keyFramePeriod;
             private readonly MediaFoundationChunkOutput _output;
             private readonly IMFMediaSink _sink;
             private readonly IMFSinkWriter _writer;
             private readonly IMFDXGIDeviceManager _deviceManager;
             private readonly int _pixelByteCount;
+            private long _nextSampleTime;
             private readonly object _disposeSync = new();
             private bool _finalized;
             private bool _writerReleased;
@@ -676,6 +826,9 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 int maximumBytes,
                 int profile,
                 int level,
+                int groupFrames,
+                long sampleDuration,
+                MediaFoundationEncodingMode mode,
                 ComObject device,
                 MediaFoundationChunkOutput output)
             {
@@ -690,6 +843,10 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 }
 
                 _output = output;
+                IsContinuous = groupFrames > 0;
+                _keyFramePeriod = mode == MediaFoundationEncodingMode.RequestKeyFrames
+                    ? checked(groupFrames * sampleDuration)
+                    : 0;
                 _output.Reset();
                 using var outputType = CreateMediaType(
                     VideoFormatGuids.H264,
@@ -712,12 +869,26 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                         outputType,
                         null!,
                         out sink).CheckError();
+                    using var codecParameters = IsContinuous && _keyFramePeriod == 0
+                        ? MediaFactory.MFCreateAttributes(1)
+                        : null;
+                    if (IsContinuous)
+                    {
+                        using var sinkAttributes = sink.QueryInterface<IMFAttributes>();
+                        // The sink rounds the minimum duration against sample timestamps.
+                        // Stay inside the Nth sample, clear of the N+1 half-frame boundary.
+                        var duration = checked((ulong)(
+                            (sampleDuration * groupFrames) - (sampleDuration * 3 / 4)));
+                        sinkAttributes.Set(MinimumFragmentDuration, duration).CheckError();
+                        codecParameters?.Set(GopSize, checked((uint)groupFrames)).CheckError();
+                    }
+
                     deviceManager = MediaFactory.MFCreateDXGIDeviceManager();
                     deviceManager.ResetDevice(device).CheckError();
                     using var attributes = MediaFactory.MFCreateAttributes(4);
                     attributes.Set(
                         SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms,
-                        1u).CheckError();
+                        mode == MediaFoundationEncodingMode.SystemEncoder ? 0u : 1u).CheckError();
                     attributes.Set(SinkWriterAttributeKeys.LowLatency, 1u).CheckError();
                     attributes.Set(SinkWriterAttributeKeys.DisableThrottling, 1u).CheckError();
                     attributes.Set(
@@ -732,7 +903,7 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                         height,
                         frameRate);
                     // Activates the hardware encoder; this costs several frame intervals.
-                    writer.SetInputMediaType(0, inputType, null!);
+                    writer.SetInputMediaType(0, inputType, codecParameters!);
                     writer.BeginWriting();
                 }
                 catch (Exception primaryFailure)
@@ -759,10 +930,20 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 _writer = writer;
             }
 
-            internal void WriteFrame(
-                IMFMediaBuffer surfaceBuffer,
-                long sampleTime,
-                long sampleDuration)
+            internal bool IsContinuous { get; }
+
+            internal bool KeyFrameRequestDue =>
+                _keyFramePeriod > 0 && _nextSampleTime > 0 && _nextSampleTime % _keyFramePeriod == 0;
+
+            internal void RequestKeyFrame()
+            {
+                using var parameters = MediaFactory.MFCreateAttributes(1);
+                parameters.Set(ForceKeyFrame, 1u).CheckError();
+                using var config = _writer.QueryInterface<IMFSinkWriterEncoderConfig>();
+                config.PlaceEncodingParameters(0, parameters);
+            }
+
+            internal void WriteFrame(IMFMediaBuffer surfaceBuffer, long sampleDuration)
             {
                 ArgumentNullException.ThrowIfNull(surfaceBuffer);
                 ObjectDisposedException.ThrowIf(
@@ -777,9 +958,10 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 surfaceBuffer.CurrentLength = _pixelByteCount;
                 using var sample = MediaFactory.MFCreateSample();
                 sample.AddBuffer(surfaceBuffer);
-                sample.SampleTime = sampleTime;
+                sample.SampleTime = _nextSampleTime;
                 sample.SampleDuration = sampleDuration;
                 _writer.WriteSample(0, sample);
+                _nextSampleTime = checked(_nextSampleTime + sampleDuration);
             }
 
             internal byte[] FinalizeAndTakeBytes()
@@ -878,7 +1060,7 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
 
         private sealed class MediaFoundationChunkOutput : IDisposable
         {
-            private readonly BoundedMemoryStream _stream;
+            private readonly MediaFoundationFragmentStream _stream;
             private readonly MFByteStream _byteStream;
             private readonly object _disposeSync = new();
             private bool _byteStreamDisposed;
@@ -888,7 +1070,7 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             internal MediaFoundationChunkOutput(int maximumBytes)
             {
                 MaximumBytes = maximumBytes;
-                _stream = new BoundedMemoryStream(maximumBytes);
+                _stream = new MediaFoundationFragmentStream(maximumBytes);
                 _byteStream = new MFByteStream(_stream, disposeStream: false);
             }
 
@@ -915,6 +1097,13 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 // IMFByteStream also tracks its current position independently.
                 _byteStream.SetCurrentPosition(0);
             }
+
+            internal ValueTask<IReadOnlyList<EncodedWallpaperSegment>?> WaitForGroupAsync(
+                MediaFoundationFragmentedMp4Segmenter segmenter,
+                int requiredFrames,
+                TimeSpan timeout,
+                CancellationToken cancellationToken) =>
+                _stream.WaitForGroupAsync(segmenter, requiredFrames, timeout, cancellationToken);
 
             internal byte[] ToArray()
             {
@@ -1078,105 +1267,6 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                     out nint buffer);
             }
         }
-
-        private sealed class BoundedMemoryStream : Stream
-        {
-            private readonly MemoryStream _inner;
-            private readonly long _maximumLength;
-
-            internal BoundedMemoryStream(int maximumLength)
-            {
-                ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumLength);
-                _maximumLength = maximumLength;
-                _inner = new MemoryStream(Math.Min(maximumLength, 1024 * 1024));
-            }
-
-            public override bool CanRead => _inner.CanRead;
-
-            public override bool CanSeek => _inner.CanSeek;
-
-            public override bool CanWrite => _inner.CanWrite;
-
-            public override long Length => _inner.Length;
-
-            public override long Position
-            {
-                get => _inner.Position;
-                set
-                {
-                    if (value < 0 || value > _maximumLength)
-                    {
-                        throw new IOException("The encoded chunk exceeded its memory bound.");
-                    }
-
-                    _inner.Position = value;
-                }
-            }
-
-            public override void Flush() => _inner.Flush();
-
-            public override int Read(byte[] buffer, int offset, int count) =>
-                _inner.Read(buffer, offset, count);
-
-            public override long Seek(long offset, SeekOrigin origin)
-            {
-                var position = _inner.Seek(offset, origin);
-                if (position < 0 || position > _maximumLength)
-                {
-                    throw new IOException("The encoded chunk exceeded its memory bound.");
-                }
-
-                return position;
-            }
-
-            public override void SetLength(long value)
-            {
-                if (value < 0 || value > _maximumLength)
-                {
-                    throw new IOException("The encoded chunk exceeded its memory bound.");
-                }
-
-                _inner.SetLength(value);
-            }
-
-            public override void Write(byte[] buffer, int offset, int count)
-            {
-                EnsureWritable(count);
-                _inner.Write(buffer, offset, count);
-            }
-
-            public override void Write(ReadOnlySpan<byte> buffer)
-            {
-                EnsureWritable(buffer.Length);
-                _inner.Write(buffer);
-            }
-
-            public override void WriteByte(byte value)
-            {
-                EnsureWritable(1);
-                _inner.WriteByte(value);
-            }
-
-            internal byte[] ToArray() => _inner.ToArray();
-
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing)
-                {
-                    _inner.Dispose();
-                }
-
-                base.Dispose(disposing);
-            }
-
-            private void EnsureWritable(int count)
-            {
-                if (count < 0 || Position > _maximumLength - count)
-                {
-                    throw new IOException("The encoded chunk exceeded its memory bound.");
-                }
-            }
-        }
     }
 }
 
@@ -1266,6 +1356,8 @@ internal sealed class MediaFoundationFragmentWriterPrefetch<TWriter>
     private nint _pendingDevice;
 
     internal bool IsPending => _pending is not null;
+
+    internal bool IsPendingFor(nint device) => IsPending && _pendingDevice == device;
 
     internal void Start(nint device, Func<TWriter> build)
     {
@@ -1359,7 +1451,8 @@ internal static class MediaFoundationFragmentCadence
     internal static int GetSteadyStateFrameCount(double frameRate, bool isPrimary)
     {
         var initialFrameCount = GetInitialFrameCount(frameRate);
-        return isPrimary
+        // A trun is bounded to 240 samples, including non-preset high refresh rates.
+        return isPrimary || initialFrameCount > 120
             ? initialFrameCount
             : checked(initialFrameCount * 2);
     }
@@ -1410,14 +1503,18 @@ internal sealed class MediaFoundationFragmentBoundaryState
 
     internal bool RecordFrame()
     {
-        if (PendingFrameCount >= _requiredFrameCount)
+        PendingFrameCount = checked(PendingFrameCount + 1);
+        return PendingFrameCount >= _requiredFrameCount;
+    }
+
+    internal void MarkLiveGroupPublished()
+    {
+        if (!_hasPublishedFragment || PendingFrameCount < _requiredFrameCount)
         {
-            throw new InvalidOperationException(
-                "The completed fragment must be published before accepting another frame.");
+            throw new InvalidOperationException("No complete live group is pending publication.");
         }
 
-        PendingFrameCount++;
-        return PendingFrameCount == _requiredFrameCount;
+        PendingFrameCount -= _requiredFrameCount;
     }
 
     internal void ValidateFragmentForPublication(bool startsWithKeyFrame)

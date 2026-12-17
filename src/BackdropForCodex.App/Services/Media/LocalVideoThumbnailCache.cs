@@ -14,72 +14,70 @@ namespace BackdropForCodex.App.Services.Media;
 internal static class LocalVideoThumbnailCache
 {
     private const int MaximumCachedItems = 32;
-    private const int ThumbnailWidth = 192;
+    private const int MaximumPreviewSide = 240;
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan FrameSettleDelay = TimeSpan.FromMilliseconds(320);
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private static readonly object CacheGate = new();
-    private static readonly Dictionary<string, BitmapSource?> Cache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LocalThumbnailCache<CachedFrame> Cache = new(MaximumCachedItems);
 
-    public static bool SupportsPath(string? path)
+    internal static void Clear()
     {
-        if (string.IsNullOrWhiteSpace(path))
+        lock (CacheGate)
         {
-            return false;
+            Cache.Clear();
         }
-
-        var extension = Path.GetExtension(path);
-        return extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
-               extension.Equals(".webm", StringComparison.OrdinalIgnoreCase);
     }
+
+    public static bool SupportsPath(string? path) =>
+        path is not null && LocalMediaCatalog.InferKind(path) == MediaKind.Video;
 
     public static async Task<BitmapSource?> LoadAsync(
         string path,
-        ISafeMediaPreviewService previewMedia)
+        ISafeMediaPreviewService previewMedia,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(previewMedia);
+        cancellationToken.ThrowIfCancellationRequested();
         var fullPath = Path.GetFullPath(path);
-        lock (CacheGate)
+        if (GetCached(fullPath) is { } current)
         {
-            if (Cache.TryGetValue(fullPath, out var cached))
-            {
-                return cached;
-            }
+            return current.Image;
         }
 
-        await Gate.WaitAsync().ConfigureAwait(true);
+        await Gate.WaitAsync(cancellationToken).ConfigureAwait(true);
         try
         {
-            lock (CacheGate)
+            if (GetCached(fullPath) is { } cached)
             {
-                if (Cache.TryGetValue(fullPath, out var cached))
-                {
-                    return cached;
-                }
+                return cached.Image;
             }
 
             BitmapSource? frame = null;
+            var generation = MediaThumbnailInvalidationHub.ObserveSource(fullPath);
             try
             {
-                frame = await RenderFrameAsync(fullPath, previewMedia)
+                // Validate off the dispatcher, then keep the lease until the player closes,
+                // including when the item scrolls out of view.
+                using var lease = await Task.Run(() => previewMedia.Acquire(fullPath), cancellationToken)
                     .ConfigureAwait(true);
+                cancellationToken.ThrowIfCancellationRequested();
+                generation = MediaThumbnailInvalidationHub.ObserveSource(fullPath);
+                if (lease.Metadata.Kind == MediaKind.Video)
+                {
+                    frame = await RenderFrameAsync(lease, cancellationToken).ConfigureAwait(true);
+                }
             }
-            catch (Exception)
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
                 // A still frame is optional; the caller keeps its video glyph.
-                frame = null;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             lock (CacheGate)
             {
-                if (Cache.Count >= MaximumCachedItems)
-                {
-                    Cache.Clear();
-                }
-
-                Cache[fullPath] = frame;
+                Cache.Set(fullPath, new CachedFrame(generation, frame, Environment.TickCount64));
             }
 
             return frame;
@@ -90,17 +88,28 @@ internal static class LocalVideoThumbnailCache
         }
     }
 
-    private static async Task<BitmapSource?> RenderFrameAsync(
-        string fullPath,
-        ISafeMediaPreviewService previewMedia)
+    private static CachedFrame? GetCached(string path)
     {
-        // The lease validates the final path and keeps a read-only handle while WPF decodes.
-        using var lease = previewMedia.Acquire(fullPath);
-        if (lease.Metadata.Kind != MediaKind.Video)
+        var generation = MediaThumbnailInvalidationHub.ObserveSource(path);
+        lock (CacheGate)
         {
-            return null;
-        }
+            var cached = Cache.Get(path);
+            if (cached is null || cached.Generation != generation ||
+                (cached.Image is null && Environment.TickCount64 - cached.CreatedAt >= 5_000))
+            {
+                return null;
+            }
 
+            return cached;
+        }
+    }
+
+    private sealed record CachedFrame(long Generation, BitmapSource? Image, long CreatedAt);
+
+    private static async Task<BitmapSource?> RenderFrameAsync(
+        ISafeMediaPreviewLease lease,
+        CancellationToken cancellationToken)
+    {
         var source = lease.CreateVideoSource();
         var player = new MediaPlayer
         {
@@ -115,10 +124,7 @@ internal static class LocalVideoThumbnailCache
         try
         {
             player.Open(source);
-            var completed = await Task
-                .WhenAny(opened.Task, Task.Delay(OpenTimeout))
-                .ConfigureAwait(true);
-            if (!ReferenceEquals(completed, opened.Task) || !await opened.Task.ConfigureAwait(true))
+            if (!await opened.Task.WaitAsync(OpenTimeout, cancellationToken).ConfigureAwait(true))
             {
                 return null;
             }
@@ -140,12 +146,11 @@ internal static class LocalVideoThumbnailCache
             }
 
             player.Position = seek;
-            await Task.Delay(FrameSettleDelay).ConfigureAwait(true);
+            await Task.Delay(FrameSettleDelay, cancellationToken).ConfigureAwait(true);
 
-            var targetWidth = ThumbnailWidth;
-            var targetHeight = Math.Max(
-                1,
-                (int)Math.Round((double)height * targetWidth / width));
+            var scale = (double)MaximumPreviewSide / Math.Max(width, height);
+            var targetWidth = Math.Max(1, (int)Math.Round(width * scale));
+            var targetHeight = Math.Max(1, (int)Math.Round(height * scale));
             var visual = new DrawingVisual();
             using (var context = visual.RenderOpen())
             {

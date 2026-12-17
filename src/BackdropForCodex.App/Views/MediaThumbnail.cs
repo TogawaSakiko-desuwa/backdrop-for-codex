@@ -1,8 +1,7 @@
-using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using BackdropForCodex.App.Converters;
+using System.Windows.Threading;
 using BackdropForCodex.App.Services.Media;
 using BackdropForCodex.Core.Media;
 
@@ -16,8 +15,6 @@ namespace BackdropForCodex.App.Views;
 /// </summary>
 public sealed class MediaThumbnail : FrameworkElement
 {
-    private const int DecodePixelWidth = 192;
-
     public static readonly DependencyProperty ReferenceProperty =
         DependencyProperty.Register(
             nameof(Reference),
@@ -63,17 +60,33 @@ public sealed class MediaThumbnail : FrameworkElement
     public static readonly DependencyProperty HasImageProperty =
         HasImagePropertyKey.DependencyProperty;
 
-    private static readonly MediaThumbnailConverter LocalThumbnails = new();
-
+    private readonly MediaThumbnailLoader _loader;
     private BitmapSource? _bitmap;
-    private int _loadGeneration;
+    private CancellationTokenSource? _loading;
+    private VisibleMediaSubscription? _changes;
 
-    public MediaThumbnail()
+    public MediaThumbnail() : this(MediaThumbnailLoader.Shared)
     {
+    }
+
+    internal MediaThumbnail(MediaThumbnailLoader loader)
+    {
+        _loader = loader;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         SnapsToDevicePixels = true;
-        Loaded += MediaThumbnail_Loaded;
-        Unloaded += MediaThumbnail_Unloaded;
+        Loaded += (_, _) => BeginLoad();
+        Unloaded += (_, _) => StopLoading();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                BeginLoad();
+            }
+            else
+            {
+                StopLoading();
+            }
+        };
     }
 
     public MediaReference? Reference
@@ -166,74 +179,71 @@ public sealed class MediaThumbnail : FrameworkElement
     {
         _ = eventArgs;
         var thumbnail = (MediaThumbnail)dependencyObject;
-        thumbnail.SetBitmap(null);
-        if (thumbnail.IsLoaded)
-        {
-            thumbnail.BeginLoad();
-        }
-    }
-
-    private void MediaThumbnail_Loaded(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        BeginLoad();
-    }
-
-    private void MediaThumbnail_Unloaded(object sender, RoutedEventArgs e)
-    {
-        _ = sender;
-        _ = e;
-        // Results that arrive after this point are discarded by the generation check.
-        _loadGeneration++;
+        thumbnail.StopLoading();
+        thumbnail.BeginLoad();
     }
 
     private void BeginLoad()
     {
-        var generation = ++_loadGeneration;
-        _ = LoadAsync(generation, Reference, LocalPath);
+        if (IsLoaded && IsVisible && !HasImage && _loading is null &&
+            (Reference is not null || !string.IsNullOrEmpty(LocalPath)))
+        {
+            if (!string.IsNullOrEmpty(LocalPath))
+            {
+                _changes ??= new(Dispatcher, LocalPath, Reload);
+            }
+
+            _ = LoadAsync();
+        }
     }
 
-    private async Task LoadAsync(int generation, MediaReference? reference, string? localPath)
+    private void Reload()
     {
-        BitmapSource? bitmap = null;
+        _loading?.Cancel();
+        _ = LoadAsync();
+    }
+
+    private void StopLoading()
+    {
+        _changes?.Detach();
+        _changes = null;
+        var previous = _loading;
+        _loading = null;
+        previous?.Cancel();
+        SetBitmap(null);
+    }
+
+    private async Task LoadAsync()
+    {
+        using var request = new CancellationTokenSource();
+        _loading = request;
         try
         {
-            if (reference is not null)
+            // Coalesce the reference and path bindings on a recycled card before doing I/O.
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            request.Token.ThrowIfCancellationRequested();
+            var bitmap = await _loader.LoadAsync(Reference, LocalPath, request.Token)
+                .ConfigureAwait(true);
+            if (ReferenceEquals(_loading, request))
             {
-                bitmap = await AppWallpaperSources.Thumbnails
-                    .LoadAsync(reference, DecodePixelWidth, CancellationToken.None)
-                    .ConfigureAwait(true);
-            }
-
-            if (bitmap is null && !string.IsNullOrEmpty(localPath))
-            {
-                bitmap = LocalThumbnails.Convert(
-                    localPath,
-                    typeof(ImageSource),
-                    string.Empty,
-                    CultureInfo.InvariantCulture) as BitmapSource;
-            }
-
-            if (bitmap is null && LocalVideoThumbnailCache.SupportsPath(localPath))
-            {
-                bitmap = await LocalVideoThumbnailCache
-                    .LoadAsync(localPath!, AppWallpaperSources.Preview)
-                    .ConfigureAwait(true);
+                SetBitmap(bitmap);
             }
         }
         catch (Exception)
         {
-            // A thumbnail is optional presentation; the placeholder fill stays visible.
-            bitmap = null;
+            // Missing or canceled artwork leaves the placeholder in place.
+            if (ReferenceEquals(_loading, request))
+            {
+                SetBitmap(null);
+            }
         }
-
-        if (generation != _loadGeneration)
+        finally
         {
-            return;
+            if (ReferenceEquals(_loading, request))
+            {
+                _loading = null;
+            }
         }
-
-        SetBitmap(bitmap);
     }
 
     private void SetBitmap(BitmapSource? bitmap)

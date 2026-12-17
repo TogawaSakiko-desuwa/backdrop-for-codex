@@ -206,6 +206,78 @@ public sealed class WallpaperPreviewViewGlassTests
             });
     }
 
+    [Fact]
+    public void ComparisonRevealsTheUnmodifiedSourceWithoutChangingTheEditorTheme()
+    {
+        StaTest.Run(() =>
+        {
+            var view = CreateArrangedPreview(new PreviewState(HasSelectedMedia: true, BlurPx: 12));
+            try
+            {
+                var originalAppBrush = Application.Current.FindResource("ApplicationBackgroundBrush");
+                view.DarkOverlay = .5;
+                view.LightOverlay = .25;
+                view.BackdropSource.Background = new SolidColorBrush(Color.FromRgb(96, 128, 160));
+                view.PreviewThemeOverlay.Visibility = Visibility.Visible;
+                view.ImagePreview.Visibility = Visibility.Visible;
+                view.EmptyPreview.Visibility = Visibility.Collapsed;
+                view.IsLightPreview = true;
+                view.IsComparing = true;
+                view.UpdateLayout();
+                PumpDispatcher(view.Dispatcher);
+
+                Assert.Equal(Visibility.Visible, view.ComparisonSlider.Visibility);
+                Assert.Equal(Visibility.Collapsed, view.FocusInteractionSurface.Visibility);
+                Assert.Equal(.25, view.PreviewThemeOverlay.Opacity, 3);
+                Assert.Same(Brushes.White, view.PreviewThemeOverlay.Background);
+                var light = Assert.IsType<SolidColorBrush>(view.LeftGlassSurface.Background).Color;
+                Assert.True(light.R > 210);
+                var split = Render(view);
+                Assert.Equal(Color.FromRgb(96, 128, 160), GetColor(split, 130, 250));
+                Assert.Equal(Color.FromRgb(96, 128, 160), GetColor(split, 310, 175));
+                Assert.InRange(GetColor(split, 655, 175).R, 134, 138);
+
+                view.IsLightPreview = false;
+                view.ComparisonSlider.Value = .78;
+                view.UpdateLayout();
+                PumpDispatcher(view.Dispatcher);
+                var dark = Assert.IsType<SolidColorBrush>(view.LeftGlassSurface.Background).Color;
+                Assert.True(dark.R < 90);
+                Assert.Same(Brushes.Black, view.PreviewThemeOverlay.Background);
+                Assert.Equal(.5, view.PreviewThemeOverlay.Opacity, 3);
+                var shifted = Render(view);
+                Assert.Equal(Color.FromRgb(96, 128, 160), GetColor(shifted, 655, 175));
+                Assert.InRange(GetColor(shifted, 845, 175).R, 46, 50);
+                Assert.Same(originalAppBrush, Application.Current.FindResource("ApplicationBackgroundBrush"));
+
+                view.IsComparing = false;
+                Assert.Equal(Visibility.Collapsed, view.ComparisonSlider.Visibility);
+                Assert.Equal(Visibility.Visible, view.FocusInteractionSurface.Visibility);
+                Assert.Null(view.PreviewThemeOverlay.Clip);
+                Assert.Null(view.PreviewChromeLayer.Clip);
+                Assert.IsType<GeometryGroup>(view.GlassBlurClipHost.Clip);
+            }
+            finally
+            {
+                view.ReleaseMedia();
+            }
+
+            static RenderTargetBitmap Render(WallpaperPreviewView preview)
+            {
+                var result = new RenderTargetBitmap(960, 540, 96, 96, PixelFormats.Pbgra32);
+                result.Render(preview);
+                return result;
+            }
+
+            static Color GetColor(RenderTargetBitmap image, int x, int y)
+            {
+                var pixel = new byte[4];
+                image.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+                return Color.FromArgb(pixel[3], pixel[2], pixel[1], pixel[0]);
+            }
+        });
+    }
+
     private static RenderedPreview RenderCheckerboard(double blurPx)
     {
         var view = CreateArrangedPreview(

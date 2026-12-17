@@ -7,15 +7,21 @@ internal static class InjectionTemplateResources
 {
     internal const string InstallScriptResourceName =
         "BackdropForCodex.Core.Injection.Templates.Install.js";
+    internal const string SurfaceClassScriptResourceName =
+        "BackdropForCodex.Core.Injection.Templates.IndexSurfaceClasses.js";
     internal const string WallpaperStyleResourceName =
         "BackdropForCodex.Core.Injection.Templates.Wallpaper.css";
 
     private static readonly Lazy<string> InstallScriptTemplateValue =
         new(() => ReadRequired(InstallScriptResourceName));
+    private static readonly Lazy<string> SurfaceClassScriptValue =
+        new(() => ReadRequired(SurfaceClassScriptResourceName));
     private static readonly Lazy<string> WallpaperStyleTemplateValue =
         new(() => ReadRequired(WallpaperStyleResourceName));
 
     internal static string InstallScriptTemplate => InstallScriptTemplateValue.Value;
+
+    internal static string SurfaceClassScript => SurfaceClassScriptValue.Value;
 
     internal static string WallpaperStyleTemplate => WallpaperStyleTemplateValue.Value;
 

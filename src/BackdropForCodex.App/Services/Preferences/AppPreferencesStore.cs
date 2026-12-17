@@ -84,21 +84,8 @@ public sealed class AppPreferencesStore : IAppPreferencesStore
         _testHooks = testHooks;
     }
 
-    public static AppPreferencesStore CreateForCurrentUser()
-    {
-        var localAppData = Environment.GetFolderPath(
-            Environment.SpecialFolder.LocalApplicationData,
-            Environment.SpecialFolderOption.DoNotVerify);
-        if (string.IsNullOrWhiteSpace(localAppData))
-        {
-            throw new AppPreferencesStoreException(
-                AppPreferencesStoreOperation.Read,
-                "The UI preferences location is unavailable.");
-        }
-
-        return new AppPreferencesStore(
-            Path.Combine(localAppData, SettingsDirectoryName, SettingsFileName));
-    }
+    public static AppPreferencesStore CreateForCurrentUser() =>
+        new(AppStoragePaths.ForCurrentUser().Preferences);
 
     public async Task<AppPreferencesV1> LoadAsync(
         CancellationToken cancellationToken = default)

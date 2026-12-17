@@ -611,6 +611,15 @@ public sealed class SettingsRepository : ISettingsRepository
         ExpectedDocumentState? expectedDocument = null)
     {
         var documentBytes = _documentCodec.SerializeVersion3(settings);
+        if (expectedDocument is { Exists: true } && expectedDocument.Bytes.AsSpan().SequenceEqual(documentBytes))
+        {
+            // A repeated Apply still validates the exact file that was inspected. Avoid
+            // creating, flushing and replacing a temporary copy of identical bytes.
+            cancellationToken.ThrowIfCancellationRequested();
+            await EnsureExpectedDocumentUnchangedAsync(expectedDocument, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         var directoryPath = Path.GetDirectoryName(_settingsPath)
             ?? throw new SettingsRepositoryException(
                 "The settings location has no parent directory.");

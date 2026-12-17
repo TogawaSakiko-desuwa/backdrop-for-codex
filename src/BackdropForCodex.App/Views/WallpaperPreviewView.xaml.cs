@@ -9,6 +9,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using BackdropForCodex.App.Models;
 using BackdropForCodex.App.Services.Media;
+using BackdropForCodex.App.Services.Studio;
 using BackdropForCodex.Core.Media;
 using BackdropForCodex.Core.Settings;
 using Wpf.Ui.Appearance;
@@ -23,6 +24,14 @@ public sealed partial class WallpaperPreviewView : UserControl
 {
     internal const double PreviewDesignWidth = 960;
     internal const double PreviewDesignHeight = 540;
+
+    private static readonly DependencyPropertyKey ViewportRatioPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(ViewportRatio), typeof(double), typeof(WallpaperPreviewView),
+            new PropertyMetadata(PreviewDesignWidth / PreviewDesignHeight));
+
+    public static readonly DependencyProperty ViewportRatioProperty = ViewportRatioPropertyKey.DependencyProperty;
+    private Size _selectedViewport = new(PreviewDesignWidth, PreviewDesignHeight);
+    private double _minimumHeight = 220;
     internal const double IdleFocusIndicatorOpacity = 0.58;
 
     public static readonly DependencyProperty MediaReferenceProperty =
@@ -31,6 +40,13 @@ public sealed partial class WallpaperPreviewView : UserControl
             typeof(MediaReference),
             typeof(WallpaperPreviewView),
             new PropertyMetadata(null, PreviewMediaPropertyChanged));
+
+    public static readonly DependencyProperty MediaRevisionProperty =
+        DependencyProperty.Register(
+            nameof(MediaRevision),
+            typeof(long),
+            typeof(WallpaperPreviewView),
+            new PropertyMetadata(0L, PreviewMediaPropertyChanged));
 
     public static readonly DependencyProperty MediaPathProperty =
         DependencyProperty.Register(
@@ -98,7 +114,8 @@ public sealed partial class WallpaperPreviewView : UserControl
     private readonly DispatcherTimer _focusFadeTimer;
     private readonly ISafeMediaPreviewService _previewMedia;
     private readonly IWallpaperThumbnailPreviewService _thumbnailPreview;
-    private ISafeMediaPreviewLease? _previewLease;
+    private DirectMediaPreview? _previewLease;
+    private CancellationTokenSource? _directRequest;
     private CancellationTokenSource? _thumbnailCancellation;
     private bool _glassClipUpdatePending;
     private bool _isDraggingFocus;
@@ -144,6 +161,39 @@ public sealed partial class WallpaperPreviewView : UserControl
 
     public event EventHandler<WallpaperFocusChangeRequestedEventArgs>? FocusChangeRequested;
 
+    internal event Action<ArtworkPattern?>? StudioRequested;
+
+    public event RoutedEventHandler? OpenFileRequested;
+
+    private async void EmptyPreview_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is not true || RidgesArt.ImageSource is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            RidgesArt.ImageSource = await ArtworkThumbnails.GetAsync(ArtworkPattern.Ridges);
+            SilkArt.ImageSource = await ArtworkThumbnails.GetAsync(ArtworkPattern.Silk);
+            AuroraArt.ImageSource = await ArtworkThumbnails.GetAsync(ArtworkPattern.Aurora);
+        }
+        catch (Exception)
+        {
+            // Keep both actions available even on a system unable to create thumbnails.
+            RidgesSample.Visibility = SilkSample.Visibility = AuroraSample.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void Sample_Click(object sender, RoutedEventArgs e) =>
+        StudioRequested?.Invoke(sender == RidgesSample
+            ? ArtworkPattern.Ridges
+            : sender == SilkSample ? ArtworkPattern.Silk : ArtworkPattern.Aurora);
+
+    private void OpenStudio_Click(object sender, RoutedEventArgs e) => StudioRequested?.Invoke(null);
+
+    private void OpenFile_Click(object sender, RoutedEventArgs e) => OpenFileRequested?.Invoke(this, e);
+
     /// <summary>
     /// The sampled wallpaper layer (media plus theme veil) without the Codex mock, for the
     /// stage's ambient field.
@@ -154,6 +204,12 @@ public sealed partial class WallpaperPreviewView : UserControl
     {
         get => ((MediaReference?)GetValue(MediaReferenceProperty))?.Snapshot();
         set => SetValue(MediaReferenceProperty, value?.Snapshot());
+    }
+
+    public long MediaRevision
+    {
+        get => (long)GetValue(MediaRevisionProperty);
+        set => SetValue(MediaRevisionProperty, value);
     }
 
     /// <summary>
@@ -216,9 +272,43 @@ public sealed partial class WallpaperPreviewView : UserControl
 
     public double SurfaceMinimumHeight
     {
-        get => PreviewHost.MinHeight;
-        set => PreviewHost.MinHeight = Math.Max(0, value);
+        get => _minimumHeight;
+        set
+        {
+            _minimumHeight = Math.Max(0, value);
+            UpdateHostMinimum();
+        }
     }
+
+    public double ViewportRatio => (double)GetValue(ViewportRatioProperty);
+
+    internal void SelectViewport(Size size)
+    {
+        _selectedViewport = size;
+        UpdateViewport();
+    }
+
+    private void UpdateViewport()
+    {
+        // The empty artwork picker always keeps its original canvas.
+        var size = HasMediaPreview ? _selectedViewport : new Size(PreviewDesignWidth, PreviewDesignHeight);
+        if (PreviewCard.Width == size.Width && PreviewCard.Height == size.Height)
+        {
+            return;
+        }
+
+        var portrait = size.Width < size.Height;
+        PreviewRail.Visibility = portrait ? Visibility.Collapsed : Visibility.Visible;
+        PreviewRailColumn.Width = new GridLength(portrait ? 0 : 200);
+        PreviewRailGutter.Width = new GridLength(portrait ? 0 : 8);
+        PreviewCard.Width = size.Width;
+        PreviewCard.Height = size.Height;
+        SetValue(ViewportRatioPropertyKey, size.Width / size.Height);
+        UpdateHostMinimum();
+    }
+
+    private void UpdateHostMinimum() =>
+        PreviewHost.MinHeight = ViewportRatio > PreviewDesignWidth / PreviewDesignHeight ? 0 : _minimumHeight;
 
     public void SetDropTargetVisible(bool isVisible) =>
         DropOverlay.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
@@ -247,8 +337,13 @@ public sealed partial class WallpaperPreviewView : UserControl
         DependencyObject dependencyObject,
         DependencyPropertyChangedEventArgs eventArgs)
     {
-        _ = eventArgs;
-        ((WallpaperPreviewView)dependencyObject).ScheduleMediaRefresh();
+        var view = (WallpaperPreviewView)dependencyObject;
+        if (eventArgs.Property == MediaRevisionProperty)
+        {
+            view._previewReference = null;
+        }
+
+        view.ScheduleMediaRefresh();
     }
 
     private static void PreviewLayoutPropertyChanged(
@@ -337,7 +432,10 @@ public sealed partial class WallpaperPreviewView : UserControl
             () =>
             {
                 _mediaRefreshPending = false;
-                RefreshMedia();
+                if (IsLoaded)
+                {
+                    RefreshMedia();
+                }
             });
     }
 
@@ -365,56 +463,64 @@ public sealed partial class WallpaperPreviewView : UserControl
 
         _previewReference = reference;
         _previewKind = kind;
-        StopAndClearPreview();
+        var direct = kind is MediaKind.Image or MediaKind.Video;
+        StopAndClearPreview(replacingMedia: direct);
         if (reference is null)
         {
             return;
         }
 
-        if (kind is not (MediaKind.Image or MediaKind.Video))
+        if (direct)
         {
-            if (reference.LastKnownContentKind is
-                WallpaperContentKind.Scene or WallpaperContentKind.Web)
+            _ = LoadDirectPreviewAsync(reference);
+        }
+        else if (reference.LastKnownContentKind is WallpaperContentKind.Scene or WallpaperContentKind.Web)
+        {
+            BeginStaticThumbnailPreview(reference);
+        }
+        else
+        {
+            ShowPreviewUnavailable();
+        }
+    }
+
+    private async Task LoadDirectPreviewAsync(MediaReference reference)
+    {
+        using var request = new CancellationTokenSource();
+        _directRequest = request;
+        DirectMediaPreview? pending = null;
+        try
+        {
+            pending = await DirectMediaPreview.ReadAsync(_previewMedia, reference, 1600, request.Token);
+            if (_directRequest != request || !Equals(_previewReference, reference))
             {
-                BeginStaticThumbnailPreview(reference);
                 return;
             }
 
-            ShowPreviewUnavailable();
-            return;
-        }
-
-        ISafeMediaPreviewLease? pendingLease = null;
-        try
-        {
-            pendingLease = _previewMedia.Acquire(reference);
-            if (pendingLease.Metadata.Kind != kind)
+            if (pending.Video is { } video)
             {
-                throw new MediaValidationException(
-                    "The validated media kind does not match the preview request.");
-            }
-
-            if (kind == MediaKind.Video)
-            {
-                VideoPreview.Source = pendingLease.CreateVideoSource();
+                VideoPreview.Source = video;
                 VideoPreview.Position = TimeSpan.Zero;
                 VideoPreview.Visibility = Visibility.Visible;
-                EmptyPreview.Visibility = Visibility.Collapsed;
-                PreviewThemeOverlay.Visibility = Visibility.Visible;
                 _videoPreviewSelected = true;
-                _previewLease = pendingLease;
-                pendingLease = null;
+                _previewLease = pending;
+                pending = null;
                 SetPreviewFallbackBounds(VideoPreview);
+                SetPreviewAvailable(true);
                 UpdatePreviewThemeOverlay();
                 SynchronizePreviewPlayback();
                 return;
             }
 
-            var bitmap = pendingLease.LoadBitmap(decodePixelWidth: 1600);
+            if (pending.Image is not { } bitmap)
+            {
+                ShowPreviewUnavailable();
+                return;
+            }
+
             ImagePreview.Source = bitmap;
             ImagePreview.Visibility = Visibility.Visible;
-            EmptyPreview.Visibility = Visibility.Collapsed;
-            PreviewThemeOverlay.Visibility = Visibility.Visible;
+            SetPreviewAvailable(true);
             _previewMediaWidth = bitmap.PixelWidth;
             _previewMediaHeight = bitmap.PixelHeight;
             _previewMediaReady = true;
@@ -422,17 +528,26 @@ public sealed partial class WallpaperPreviewView : UserControl
             ShowIdleFocusIndicator();
             UpdatePreviewThemeOverlay();
         }
-        catch (Exception exception) when (IsUnavailablePreviewException(exception))
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            ShowPreviewUnavailable();
+            // Another source was chosen or the view was unloaded.
         }
-        catch (Exception exception) when (IsControlledPreviewException(exception))
+        catch (Exception exception) when (
+            IsUnavailablePreviewException(exception) || IsControlledPreviewException(exception) ||
+            exception is InvalidOperationException or WallpaperEngineProjectUnavailableException)
         {
-            ShowPreviewFailure();
+            if (_directRequest == request)
+            {
+                ShowPreviewUnavailable();
+            }
         }
         finally
         {
-            DisposePreviewLease(pendingLease);
+            DisposePreviewLease(pending);
+            if (_directRequest == request)
+            {
+                _directRequest = null;
+            }
         }
     }
 
@@ -475,6 +590,12 @@ public sealed partial class WallpaperPreviewView : UserControl
         ];
         foreach (var surface in glassSurfaces)
         {
+            // WPF can retain the last layout bounds of a collapsed ancestor.
+            if (surface == LeftGlassSurface && PreviewRail.Visibility == Visibility.Collapsed)
+            {
+                continue;
+            }
+
             if (surface.ActualWidth <= 0 || surface.ActualHeight <= 0)
             {
                 continue;
@@ -495,7 +616,8 @@ public sealed partial class WallpaperPreviewView : UserControl
             geometry.Freeze();
         }
 
-        GlassBlurClipHost.Clip = geometry;
+        _glassGeometry = geometry;
+        UpdateComparisonClips();
     }
 
     private void MediaViewport_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -513,10 +635,18 @@ public sealed partial class WallpaperPreviewView : UserControl
         UpdateFocusIndicatorPosition();
     }
 
+    private bool IsCurrentVideo => _videoPreviewSelected &&
+        _previewLease?.Video is { } source && source == VideoPreview.Source;
+
     private void VideoPreview_MediaOpened(object sender, RoutedEventArgs e)
     {
         _ = sender;
         _ = e;
+        if (!IsCurrentVideo)
+        {
+            return;
+        }
+
         _previewMediaWidth = VideoPreview.NaturalVideoWidth;
         _previewMediaHeight = VideoPreview.NaturalVideoHeight;
         _previewMediaReady =
@@ -545,6 +675,11 @@ public sealed partial class WallpaperPreviewView : UserControl
     {
         _ = sender;
         _ = e;
+        if (!IsCurrentVideo)
+        {
+            return;
+        }
+
         try
         {
             VideoPreview.Position = TimeSpan.Zero;
@@ -560,7 +695,10 @@ public sealed partial class WallpaperPreviewView : UserControl
     {
         _ = sender;
         _ = e;
-        ShowPreviewFailure();
+        if (IsCurrentVideo)
+        {
+            ShowPreviewUnavailable();
+        }
     }
 
     private void ApplyPreviewLayout()
@@ -620,20 +758,6 @@ public sealed partial class WallpaperPreviewView : UserControl
         _ = Dispatcher.BeginInvoke(UpdatePreviewThemeOverlay);
     }
 
-    private void UpdatePreviewThemeOverlay()
-    {
-        var applicationTheme = ApplicationThemeManager.GetAppTheme();
-        var systemTheme = ApplicationThemeManager.GetSystemTheme();
-        var overlay = PreviewThemeOverlayResolver.Resolve(
-            applicationTheme,
-            systemTheme,
-            DarkOverlay,
-            LightOverlay);
-        PreviewThemeOverlay.Background =
-            overlay.IsLight ? Brushes.White : Brushes.Black;
-        PreviewThemeOverlay.Opacity = overlay.Opacity;
-    }
-
     private void SynchronizePreviewPlayback()
     {
         if (!_videoPreviewSelected || VideoPreview.Source is null)
@@ -659,8 +783,12 @@ public sealed partial class WallpaperPreviewView : UserControl
         }
     }
 
-    private void StopAndClearPreview()
+    private void StopAndClearPreview(bool replacingMedia = false)
     {
+        _videoPreviewSelected = false;
+        var direct = _directRequest;
+        _directRequest = null;
+        direct?.Cancel();
         var thumbnailCancellation = Interlocked.Exchange(
             ref _thumbnailCancellation,
             null);
@@ -688,14 +816,19 @@ public sealed partial class WallpaperPreviewView : UserControl
         ImagePreview.Source = null;
         ImagePreview.Visibility = Visibility.Collapsed;
         VideoPreview.Visibility = Visibility.Collapsed;
-        PreviewThemeOverlay.Visibility = Visibility.Collapsed;
-        EmptyPreview.Visibility = Visibility.Visible;
+        // A replacement should not flash the start artwork or close an expanded
+        // preview. Only an actual empty or failed selection dismisses the tools.
+        if (!replacingMedia)
+        {
+            SetPreviewAvailable(false);
+        }
+
+        EmptyPreview.Visibility = replacingMedia ? Visibility.Collapsed : Visibility.Visible;
         UnavailablePreview.Visibility = Visibility.Collapsed;
         StaticPreviewPill.Visibility = Visibility.Collapsed;
         _previewMediaWidth = 0;
         _previewMediaHeight = 0;
         _previewMediaReady = false;
-        _videoPreviewSelected = false;
         _isDraggingFocus = false;
         HideFocusIndicator();
     }
@@ -747,7 +880,7 @@ public sealed partial class WallpaperPreviewView : UserControl
             EmptyPreview.Visibility = Visibility.Collapsed;
             UnavailablePreview.Visibility = Visibility.Collapsed;
             StaticPreviewPill.Visibility = Visibility.Visible;
-            PreviewThemeOverlay.Visibility = Visibility.Visible;
+            SetPreviewAvailable(true);
             _previewMediaWidth = bitmap.PixelWidth;
             _previewMediaHeight = bitmap.PixelHeight;
             _previewMediaReady = true;
@@ -804,7 +937,7 @@ public sealed partial class WallpaperPreviewView : UserControl
         }.Snapshot();
     }
 
-    private static void DisposePreviewLease(ISafeMediaPreviewLease? lease)
+    private static void DisposePreviewLease(DirectMediaPreview? lease)
     {
         if (lease is null)
         {

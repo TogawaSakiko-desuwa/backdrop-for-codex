@@ -1,3 +1,4 @@
+using static BackdropForCodex.Core.Tests.Infrastructure.EdgeBrowserContractHarness;
 using System.Text.Json;
 using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Dynamic;
@@ -73,6 +74,48 @@ public sealed class PuppeteerDynamicWallpaperPageSessionBrowserContractTests
             await page.EvaluateExpressionAsync(
                 "document.dispatchEvent(new Event('visibilitychange'))");
             await AssertPlaybackCallsAsync(page, expectedPlayCalls: 4, expectedPauseCalls: 4);
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task HeartbeatReportsOnlyVerifiedHiddenAndPausedStreamsAsIdle()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallFixtureAsync(page);
+            const long generation = 905;
+            var verified = new PuppeteerDynamicWallpaperVerifiedPage(page);
+            await using var sink = new PuppeteerEncodedWallpaperPageSink(page);
+            await using var buffer = BufferWithStartup(generation);
+            await using var session = await EncodedWallpaperPageStreamLease.StartAsync(
+                buffer, sink, new DynamicWallpaperInjectionOptions(generation));
+            await page.EvaluateExpressionAsync(
+                """
+                (() => {
+                  const media = document.querySelector("video");
+                  Object.defineProperties(media, {
+                    currentSrc: { get: () => media.src },
+                    readyState: { value: 4 },
+                    videoWidth: { value: 2560 },
+                    videoHeight: { value: 1440 },
+                    paused: { value: true, writable: true },
+                    error: { value: null }
+                  });
+                  __backdropPlaybackFixture.setDocumentHidden(false);
+                })()
+                """);
+
+            Assert.Equal(DynamicWallpaperHeartbeat.Active, await verified.HeartbeatAsync(generation));
+            await page.EvaluateExpressionAsync(
+                "__backdropPlaybackFixture.setDocumentHidden(true); document.querySelector('video').paused = false");
+            Assert.Equal(DynamicWallpaperHeartbeat.Active, await verified.HeartbeatAsync(generation));
+            await page.EvaluateExpressionAsync("document.querySelector('video').paused = true");
+            Assert.Equal(DynamicWallpaperHeartbeat.HiddenAndPaused, await verified.HeartbeatAsync(generation));
+            Assert.Equal(DynamicWallpaperHeartbeat.Rejected, await verified.HeartbeatAsync(generation + 1));
+            await page.EvaluateExpressionAsync("document.querySelector('video').dataset.codexWallpaperOwner = 'other'");
+            Assert.Equal(DynamicWallpaperHeartbeat.Rejected, await verified.HeartbeatAsync(generation));
+            await page.EvaluateExpressionAsync("document.querySelector('video').dataset.codexWallpaperOwner = 'codex-wallpaper'");
         });
     }
 
@@ -214,62 +257,6 @@ public sealed class PuppeteerDynamicWallpaperPageSessionBrowserContractTests
             requireCurrentGlobalBaseline: true,
             readiness.TargetIdentity);
 
-    private static async Task<CdpTargetDescriptor> DescribeTargetAsync(IPage page)
-    {
-        var session = await page.CreateCDPSessionAsync();
-        try
-        {
-            var response = await session.SendAsync<JsonElement>("Target.getTargetInfo");
-            var targetId = response.GetProperty("targetInfo").GetProperty("targetId")
-                .GetString();
-            Assert.False(string.IsNullOrWhiteSpace(targetId));
-            return new CdpTargetDescriptor(
-                targetId!,
-                "page",
-                "Codex",
-                page.Url,
-                $"ws://127.0.0.1/devtools/page/{targetId}");
-        }
-        finally
-        {
-            await session.DetachAsync();
-        }
-    }
-
-    private static VerifiedCdpEndpoint Endpoint(
-        IBrowser browser,
-        Uri browserWebSocketUri,
-        params (CdpTargetDescriptor Target, CdpTargetClassification Classification)[] targets)
-    {
-        var identity = Codex.CodexSecurityValidatorTests.GetIdentity();
-        var baseUriBuilder = new UriBuilder(browserWebSocketUri)
-        {
-            Scheme = Uri.UriSchemeHttp,
-            Path = "/",
-            Query = string.Empty,
-        };
-        return new VerifiedCdpEndpoint(
-            new CdpEndpointCandidate(
-                browser.Process?.Id ?? 1234,
-                "ChatGPT.exe",
-                identity.PackageFamilyName,
-                identity.PackageFullName,
-                DateTimeOffset.UtcNow,
-                WindowsCodexProcessSnapshotSource.CurrentSessionId,
-                baseUriBuilder.Uri),
-            new CdpBrowserVersion(
-                "Chrome/140.0.0.0",
-                "1.3",
-                null,
-                null,
-                browserWebSocketUri.AbsoluteUri),
-            browserWebSocketUri,
-            targets.Select(item => new ClassifiedCdpTarget(
-                item.Target,
-                item.Classification)).ToArray(),
-            identity);
-    }
-
     private static Task InstallFixtureAsync(IPage page) =>
         page.SetContentAsync(
             """
@@ -320,6 +307,7 @@ public sealed class PuppeteerDynamicWallpaperPageSessionBrowserContractTests
                   });
                   class TestSourceBuffer extends EventTarget {
                     constructor() { super(); this.updating = false; }
+                    get buffered() { return { length: 0 }; }
                     appendBuffer() {
                       this.updating = true;
                       queueMicrotask(() => {

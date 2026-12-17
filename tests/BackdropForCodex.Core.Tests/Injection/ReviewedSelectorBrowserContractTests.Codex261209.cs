@@ -110,6 +110,75 @@ public sealed partial class ReviewedSelectorBrowserContractTests
         });
     }
 
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task Codex261212_SharedPaneKeepsTheBackingClearWhenActivePageMovesInsideMain()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await LoadFixtureAsync(page, Codex261209Fixture);
+            await AddOwnedStyleAsync(page, BuildStyleSheet(), initializeOwnership: true);
+            AssertClear(await ReadSnapshotsAsync(page), "backing");
+
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const workspace = document.querySelector('[data-app-shell-workspace="true"]');
+                  workspace.parentElement.replaceWith(workspace);
+                  workspace.dataset.appShellWorkspaceRow = 'true';
+                })()
+                """);
+            var current = await ReadSnapshotsAsync(page);
+            AssertClear(current, "frame");
+            AssertClear(current, "backing");
+
+            // In a shared workspace the active marker is inside the pane. The previous
+            // conversation can remain mounted beside it, including its own active marker.
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const wrapper = document.querySelector('[data-app-shell-active-page="true"]');
+                  const pane = wrapper.querySelector('[data-app-shell-main-pane]');
+                  const inner = pane.firstElementChild;
+                  const retained = document.querySelector('[data-app-shell-active-page="false"]');
+                  const oldPane = retained.querySelector('[data-app-shell-main-pane]');
+                  oldPane.appendChild(document.createElement('div')).dataset.appShellActivePage = 'true';
+                  wrapper.removeAttribute('data-app-shell-active-page');
+                  inner.dataset.appShellActivePage = 'true';
+                })()
+                """);
+            var shared = await ReadSnapshotsAsync(page);
+            AssertClear(shared, "frame");
+            AssertClear(shared, "backing");
+            AssertNative(shared, "unmarked", "interactive", "card", "editor");
+            Assert.Empty((await ReadCssomProbeAsync(page)).InvalidSelectors);
+
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const pane = document.querySelector('[data-app-shell-main-pane]');
+                  pane.firstElementChild.dataset.appShellActivePage = 'false';
+                  pane.appendChild(document.createElement('aside')).appendChild(document.createElement('div'))
+                    .dataset.appShellActivePage = 'true';
+                })()
+                """);
+            AssertNative(await ReadSnapshotsAsync(page), "backing");
+
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const pane = document.querySelector('[data-app-shell-main-pane]');
+                  pane.firstElementChild.dataset.appShellActivePage = 'true';
+                  pane.closest('main').dataset.appShellMainSurface = 'browser';
+                })()
+                """);
+            AssertNative(await ReadSnapshotsAsync(page), "backing");
+            await page.EvaluateExpressionAsync("""
+                document.querySelector('main[data-app-shell-main-surface]').dataset.appShellMainSurface = 'default'
+                """);
+            AssertClear(await ReadSnapshotsAsync(page), "backing");
+            Assert.True(await page.EvaluateExpressionAsync<bool>(InjectionScriptBuilder.BuildCapabilityDowngrade(
+                Generation, CreateCapabilities(glassAvailable: false, advancedAvailable: false))));
+            AssertClear(await ReadSnapshotsAsync(page), "backing");
+        });
+    }
+
     // Reduced 26.1209 shell. The right panel and settings share the same workspace backing.
     private const string Codex261209Fixture =
         $$"""

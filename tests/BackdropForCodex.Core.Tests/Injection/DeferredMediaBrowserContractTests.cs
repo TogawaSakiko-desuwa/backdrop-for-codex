@@ -2,6 +2,7 @@ using BackdropForCodex.Core.Injection;
 using BackdropForCodex.Core.Tests.Infrastructure;
 using PuppeteerSharp;
 using Xunit;
+using static BackdropForCodex.Core.Tests.Injection.BrowserMediaFixture;
 
 namespace BackdropForCodex.Core.Tests.Injection;
 
@@ -172,7 +173,12 @@ public sealed class DeferredMediaBrowserContractTests
             InjectionScriptBuilder.BuildActivateMedia(generation));
     }
 
-    private static async Task WaitUntilAsync(IPage page, string condition)
+    private sealed record ActivationReceipt(bool Applied, bool Pending);
+}
+
+internal static class BrowserMediaFixture
+{
+    internal static async Task WaitUntilAsync(IPage page, string condition)
     {
         for (var attempt = 0; attempt < 50; attempt++)
         {
@@ -189,7 +195,7 @@ public sealed class DeferredMediaBrowserContractTests
             """));
     }
 
-    private static async Task<byte[]> RecordVideoAsync(IPage page)
+    internal static async Task<byte[]> RecordVideoAsync(IPage page)
     {
         var base64 = await page.EvaluateExpressionAsync<string>("""
             (async () => {
@@ -216,5 +222,4 @@ public sealed class DeferredMediaBrowserContractTests
         return Convert.FromBase64String(base64);
     }
 
-    private sealed record ActivationReceipt(bool Applied, bool Pending);
 }

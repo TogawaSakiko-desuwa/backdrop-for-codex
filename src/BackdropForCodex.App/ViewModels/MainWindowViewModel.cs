@@ -25,7 +25,7 @@ namespace BackdropForCodex.App.ViewModels;
 /// Owns editable, persisted, and active wallpaper state independently so a failed launch can still
 /// be represented as "saved, but not active".
 /// </summary>
-public sealed class MainWindowViewModel : ObservableObject, IDisposable
+public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 {
     private const int MaximumPendingProfileMediaInvalidations = 256;
 
@@ -64,6 +64,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     private readonly IWallpaperApplicationService _wallpaper;
+    private readonly WallpaperDraftHistory _history = new();
     private readonly IWallpaperApplicationCapabilitySource? _capabilitySource;
     private readonly IUserFacingErrorMapper _errorMapper;
     private readonly IAppTextProvider _text;
@@ -85,7 +86,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private bool _refreshAllProfileCardsForMediaInvalidation;
     private int _missingProfileMediaProbeFailureCount;
     private Task? _initializationTask;
-    private Task<WebWallpaperPrivacyAuthorization>? _webPrivacyPromptTask;
+    private Task<bool>? _webPrivacyPromptTask;
+    private readonly Lock _operationGate = new();
     private CancellationTokenSource? _operationCancellation;
     private WallpaperOperationProgress _operationProgress =
         WallpaperOperationProgress.Idle;
@@ -99,13 +101,16 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     private bool _canRetryStatusApply;
     private bool _hasStatusDetails;
     private bool _isDisposed;
+    private bool _loadingInitialProfiles;
     private WallpaperRuntimePhase _runtimePhase = WallpaperRuntimePhase.Idle;
     private WallpaperProfileCardItem? _selectedProfileCard;
     private bool _isSynchronizingProfileSelection;
     private Guid? _profileCardsGlobalProfileId;
+    private IReadOnlyList<MediaReference> _profileCardsCatalog = [];
     private string _profileCardsTextSignature = string.Empty;
     private bool _sourceDiscoveryStatusActive;
-    private long _latestApplySequence;
+    private bool _showingRegionStatus;
+    private WallpaperRuntimeSurface? _lastRegionSurface;
     private long _statusAnnouncementVersion;
 
     public MainWindowViewModel(
@@ -129,6 +134,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             AppWallpaperSources.Registry;
         _profileProjection = new WallpaperProfileCardProjection(_text, mediaPreview);
         Editor = new WallpaperEditorViewModel(_text, mediaPreview);
+        Regions = new RegionBindingsViewModel(wallpaper, _text, () => CanEditDraft);
         Settings = new SettingsManagementViewModel(
             wallpaper,
             preferencesStore,
@@ -154,6 +160,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             _capabilitySource.CapabilitiesChanged += Wallpaper_CapabilitiesChanged;
         }
 
+        UndoCommand = new RelayCommand(() => NavigateHistory(redo: false), () => CanEditDraft && _history.CanUndo);
+        RedoCommand = new RelayCommand(() => NavigateHistory(redo: true), () => CanEditDraft && _history.CanRedo);
+        SaveDraftCommand = new AsyncRelayCommand(SaveDraftAsync, CanSaveDraft);
         TogglePauseCommand = new AsyncRelayCommand(TogglePauseAsync, CanTogglePause);
         DisableCommand = new AsyncRelayCommand(DisableAsync, CanDisable);
         CancelCommand =
@@ -191,9 +200,17 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public WallpaperEditorViewModel Editor { get; }
 
+    public RegionBindingsViewModel Regions { get; }
+
     public WallpaperSourceLibraryViewModel SourceLibrary { get; }
 
     public SettingsManagementViewModel Settings { get; }
+
+    public IRelayCommand UndoCommand { get; }
+
+    public IRelayCommand RedoCommand { get; }
+
+    public IAsyncRelayCommand SaveDraftCommand { get; }
 
     public IAsyncRelayCommand TogglePauseCommand { get; }
 
@@ -215,7 +232,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     public IAsyncRelayCommand<WallpaperProfileCardItem> DeleteProfileCommand { get; }
 
-    public ObservableCollection<WallpaperProfileCardItem> ProfileCards { get; } = [];
+    private readonly ProfileCardCollection _profileCards = [];
+
+    public ObservableCollection<WallpaperProfileCardItem> ProfileCards => _profileCards;
 
     public WallpaperProfileCardItem? SelectedProfileCard
     {
@@ -230,7 +249,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             }
 
             _wallpaper.SelectProfile(value.ProfileId);
-            Editor.ApplySettings(_wallpaper.Workspace.Draft);
+            Editor.ApplyWorkspace(_wallpaper.Workspace);
             QueueReferenceAvailabilityRefresh(Editor.SelectedMediaReference);
         }
     }
@@ -280,12 +299,34 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         !HasProtectedSettings &&
         OperationProgress.Stage != WallpaperOperationStage.Resetting;
 
+    private bool UsesRegionSwitching => RegionWallpaperPlan.IsActive(_wallpaper.Workspace.Draft);
+
+    public bool RequiresCdpRisk =>
+        (Editor.HasSelectedMedia || UsesRegionSwitching) && !Editor.AcceptedCdpRisk;
+
+    internal bool RequiresShortcutCdpRisk =>
+        !SavedDesired.AcceptedCdpRisk &&
+        (SavedDesired.ResolveProfile(SemanticRegion.Global).MediaId.HasValue || RegionWallpaperPlan.IsActive(SavedDesired));
+
+    private MediaReference? LaunchMedia(RuntimeLaunchMode launchMode)
+    {
+        if (launchMode == RuntimeLaunchMode.ManualApply)
+        {
+            return Editor.SelectedMediaReference;
+        }
+
+        var saved = _wallpaper.Workspace.SavedDesired;
+        return saved.ResolveProfile(SemanticRegion.Global).MediaId is { } id ? saved.FindMedia(id) : null;
+    }
+
     public bool CanSubmitApply =>
         !HasProtectedSettings &&
-        (Editor.SelectedMediaReference is not { } selectedMedia ||
+        (UsesRegionSwitching ||
+         Editor.SelectedMediaReference is not { } selectedMedia ||
          SourceLibrary.CanActivate(selectedMedia)) &&
         OperationProgress.Stage is not
             WallpaperOperationStage.Resetting and not
+            WallpaperOperationStage.Saving and not
             WallpaperOperationStage.Restoring;
 
     public bool CanClearSelectedMedia => CanEditDraft && Editor.HasSelectedMedia;
@@ -318,6 +359,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     internal CompatibilityCapabilities? CompatibilityCapabilities =>
         (_wallpaper as IWallpaperApplicationCapabilitySource)?.Capabilities;
+
+    private bool OnlyGlobalAvailable =>
+        CompatibilityCapabilities is { Global.IsAvailable: true, Regions.IsAvailable: false };
+
+    private string RegionUnavailableTitle =>
+        _text.GetStringOrFallback("Region_UnavailableTitle", "Page recognition unavailable");
 
     internal WallpaperCompatibilitySnapshot WallpaperCompatibility =>
         _capabilitySource?.Compatibility ?? WallpaperCompatibilitySnapshot.NotEvaluated;
@@ -391,6 +438,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 return;
             }
 
+            _showingRegionStatus = false;
             CanRetryStatusApply = false;
             HasStatusDetails = false;
         }
@@ -431,16 +479,53 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                     : _text.GetStringOrFallback("Workspace_ActivationFailed", "Activation failed");
             }
 
+            if (workspace.RuntimeSurface.Region is { MediaUnavailable: true })
+            {
+                var fallback = DescribeRegionFallback(workspace.RuntimeSurface);
+                return IsDraftDirty
+                    ? $"{fallback} · {_text.GetStringOrFallback("Workspace_DraftUnsaved", "Unsaved changes")}"
+                    : fallback;
+            }
+
             if (IsDraftDirty)
             {
-                return _text.GetStringOrFallback("Workspace_DraftUnsaved", "Draft has unsaved changes");
+                return _text.GetStringOrFallback("Workspace_DraftUnsaved", "Unsaved changes");
             }
 
             if (IsSavedButInactive)
             {
-                return _text.GetStringOrFallback(
-                    "Workspace_SavedNotActive",
-                    "Saved, not activated");
+                if (workspace.ActiveSnapshot is null &&
+                    workspace.SavedDesired.ResolveProfile(SemanticRegion.Global).MediaId is null &&
+                    !RegionWallpaperPlan.IsActive(workspace.SavedDesired))
+                {
+                    return _text.GetStringOrFallback("Workspace_Official", "Official background");
+                }
+
+                return _text.GetStringOrFallback("Workspace_SavedPending", "Saved · Pending");
+            }
+
+            if (workspace.RuntimeSurface.Region is { } region &&
+                workspace.ActiveSnapshot is { } active)
+            {
+                if (OnlyGlobalAvailable)
+                {
+                    return RegionUnavailableTitle;
+                }
+
+                var page = region.Applied switch
+                {
+                    SemanticRegion.Home => _text.GetStringOrFallback("Region_Home", "Home"),
+                    SemanticRegion.Conversation => _text.GetStringOrFallback("Region_Conversation", "Conversation"),
+                    _ => _text.GetStringOrFallback("Region_Global", "Global"),
+                };
+                var name = workspace.RuntimeSurface.MediaId is null
+                    ? _text.GetStringOrFallback("Workspace_Official", "Official background")
+                    : active.ResolveProfile(region.Applied).Name switch
+                    {
+                        "Global" => _text.GetStringOrFallback("Profile_DefaultName", "Default"),
+                        var profileName => profileName,
+                    };
+                return $"{page} · {name}";
             }
 
             if (workspace.RuntimeSurface.Kind ==
@@ -492,6 +577,43 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     public void SetFocus(double focusX, double focusY) =>
         Editor.SetFocus(focusX, focusY);
 
+    internal void BeginEditGesture() => _history.BeginGesture(_wallpaper.Workspace);
+
+    internal void EndEditGesture()
+    {
+        _history.EndGesture(_wallpaper.Workspace);
+        NotifyHistoryChanged();
+    }
+
+    private void NavigateHistory(bool redo)
+    {
+        if (!CanEditDraft)
+        {
+            return;
+        }
+
+        _history.Navigate(redo, _wallpaper.Workspace, RestoreDraft);
+        NotifyHistoryChanged();
+    }
+
+    private void RestoreDraft(SettingsV3 target)
+    {
+        var previousMedia = Editor.SelectedMediaReference;
+        _wallpaper.ReplaceDraft(target);
+        Editor.ApplyWorkspace(_wallpaper.Workspace);
+        Settings.RefreshWorkspace();
+        if (previousMedia != Editor.SelectedMediaReference)
+        {
+            QueueReferenceAvailabilityRefresh(Editor.SelectedMediaReference);
+        }
+    }
+
+    private void NotifyHistoryChanged()
+    {
+        UndoCommand.NotifyCanExecuteChanged();
+        RedoCommand.NotifyCanExecuteChanged();
+    }
+
     public void ResetFocus() => Editor.ResetFocus();
 
     public void NudgeFocus(double horizontalDelta, double verticalDelta) =>
@@ -505,7 +627,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         _wallpaper.ClearMedia(SelectedProfileCard.ProfileId);
-        Editor.ApplySettings(_wallpaper.Workspace.Draft);
+        Editor.ApplyWorkspace(_wallpaper.Workspace);
         QueueReferenceAvailabilityRefresh(reference: null);
     }
 
@@ -516,10 +638,10 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var profile = _wallpaper.CreateProfile(
+        _wallpaper.CreateProfile(
             _text.GetStringOrFallback("Action_NewProfile", "New profile"));
-        Editor.ApplySettings(_wallpaper.Workspace.Draft);
-        RefreshProfileCards(profile.ProfileId);
+        Editor.ApplyWorkspace(_wallpaper.Workspace);
+        SynchronizeProfileCards();
         RestoreProfileFocus?.Invoke();
     }
 
@@ -530,11 +652,11 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var profile = _wallpaper.DuplicateProfile(
+        _wallpaper.DuplicateProfile(
             item.ProfileId,
             _text.GetStringOrFallback("Profile_CopySuffix", "Copy"));
-        Editor.ApplySettings(_wallpaper.Workspace.Draft);
-        RefreshProfileCards(profile.ProfileId);
+        Editor.ApplyWorkspace(_wallpaper.Workspace);
+        SynchronizeProfileCards();
         RestoreProfileFocus?.Invoke();
     }
 
@@ -556,34 +678,17 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var profile = _wallpaper.RenameProfile(item.ProfileId, newName);
-        RefreshProfileCards(profile.ProfileId);
+        _wallpaper.RenameProfile(item.ProfileId, newName);
+        SynchronizeProfileCards();
         RestoreProfileFocus?.Invoke();
     }
 
     private async Task DeleteProfileAsync(WallpaperProfileCardItem? item)
     {
-        if (!CanEditDraft || item is null || ProfileCards.Count <= 1)
+        if (item is not null && await RemoveProfilesAsync(new HashSet<Guid> { item.ProfileId }))
         {
-            return;
+            RestoreProfileFocus?.Invoke();
         }
-
-        var replacement = ProfileCards.First(card => card.ProfileId != item.ProfileId);
-        var request = new ProfileDeleteRequestedEventArgs(
-            item.ProfileId,
-            item.Name,
-            replacement.ProfileId,
-            replacement.Name);
-        if (DeleteProfilePromptAsync is null ||
-            !await DeleteProfilePromptAsync(request).ConfigureAwait(true))
-        {
-            return;
-        }
-
-        _wallpaper.DeleteProfile(item.ProfileId, replacement.ProfileId);
-        Editor.ApplySettings(_wallpaper.Workspace.Draft);
-        RefreshProfileCards(replacement.ProfileId);
-        RestoreProfileFocus?.Invoke();
     }
 
     public Task InitializeAsync()
@@ -678,24 +783,19 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var preserveCurrentOperation = IsBusy;
-        if (!preserveCurrentOperation)
-        {
-            BeginOperation(
-            _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
-            cancellationToken,
-            WallpaperOperationStage.Saving);
-        }
-
+        var operation = IsBusy
+            ? null
+            : BeginOperation(
+                _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
+                cancellationToken,
+                WallpaperOperationStage.Saving);
         try
         {
             var saved = await Settings
                 .SaveRiskAcceptanceAsync(
                     SavedDesired,
                     accepted: true,
-                    preserveCurrentOperation
-                        ? cancellationToken
-                        : _operationCancellation!.Token)
+                    operation?.Token ?? cancellationToken)
                 .ConfigureAwait(true);
             Settings.SetPersistedSettings(saved, synchronizeEditor: false);
             Editor.SetRiskAccepted(accepted: true);
@@ -708,9 +808,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if (!preserveCurrentOperation)
+            if (operation is not null)
             {
-                EndOperation();
+                EndOperation(operation);
             }
         }
     }
@@ -723,7 +823,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        BeginOperation(
+        var operation = BeginOperation(
             _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
             cancellationToken,
             WallpaperOperationStage.Saving);
@@ -733,7 +833,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 .SaveRiskAcceptanceAsync(
                     SavedDesired,
                     accepted: false,
-                    _operationCancellation!.Token)
+                    operation.Token)
                 .ConfigureAwait(true);
             Settings.SetPersistedSettings(saved, synchronizeEditor: false);
             Editor.SetRiskAccepted(accepted: false);
@@ -746,7 +846,41 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            EndOperation();
+            EndOperation(operation);
+        }
+    }
+
+    private bool CanSaveDraft() => CanEditDraft && IsDraftDirty && !IsBusy;
+
+    private async Task SaveDraftAsync()
+    {
+        if (!CanSaveDraft())
+        {
+            return;
+        }
+
+        var operation = BeginOperation(
+            _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
+            CancellationToken.None,
+            WallpaperOperationStage.Saving);
+        var cancellation = operation.Token;
+        try
+        {
+            await _wallpaper.SaveDraftAsync(cancellation).ConfigureAwait(true);
+            // The workspace publishes the saved snapshot and any still-newer edits together.
+            // Do not reload the editor or replace it with the submitted snapshot.
+            Settings.RefreshWorkspace();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            ShowError(_errorMapper.Map(exception, UserFacingOperation.SaveWallpaperSettings));
+        }
+        finally
+        {
+            EndOperation(operation);
         }
     }
 
@@ -758,7 +892,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        if (Editor.HasSelectedMedia && Editor.IsMediaMissing)
+        if (Editor.HasSelectedMedia && Editor.IsMediaMissing && !UsesRegionSwitching)
         {
             ShowStatus(
                 _text.GetStringOrFallback("Status_MissingTitle", "Media unavailable"),
@@ -770,14 +904,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         var privacyAuthorization =
-            await PrepareWebWallpaperPrivacyAuthorizationAsync(cancellationToken)
+            await PrepareWebWallpaperPrivacyAuthorizationAsync(RuntimeLaunchMode.ManualApply, cancellationToken)
                 .ConfigureAwait(true);
         if (!privacyAuthorization.IsAuthorized)
         {
             return false;
         }
 
-        if (Editor.HasSelectedMedia && !Editor.AcceptedCdpRisk)
+        if (RequiresCdpRisk)
         {
             ShowStatus(
                 _text.GetStringOrFallback("Status_RiskRequiredTitle", "Review enhanced launch"),
@@ -804,7 +938,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return AutoLaunchOutcome.Failed;
         }
 
-        if (Editor.HasSelectedMedia && Editor.IsMediaMissing)
+        if (!RegionWallpaperPlan.IsActive(SavedDesired) &&
+            LaunchMedia(RuntimeLaunchMode.EnhancedShortcut) is { SourceKind: MediaSourceKind.LocalFile } local &&
+            !IsProfileMediaAvailable(local))
         {
             ShowStatus(
                 _text.GetStringOrFallback("Status_AutoLaunchNeedsMediaTitle", "Wallpaper needs attention"),
@@ -816,14 +952,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         var privacyAuthorization =
-            await PrepareWebWallpaperPrivacyAuthorizationAsync(cancellationToken)
+            await PrepareWebWallpaperPrivacyAuthorizationAsync(RuntimeLaunchMode.EnhancedShortcut, cancellationToken)
                 .ConfigureAwait(true);
         if (!privacyAuthorization.IsAuthorized)
         {
             return AutoLaunchOutcome.NeedsPrivacyAcknowledgement;
         }
 
-        if (Editor.HasSelectedMedia && !Editor.AcceptedCdpRisk)
+        if (RequiresShortcutCdpRisk)
         {
             ShowStatus(
                 _text.GetStringOrFallback("Status_RiskRequiredTitle", "Review enhanced launch"),
@@ -844,61 +980,67 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     }
 
     internal async Task<bool> EnsureWebWallpaperPrivacyAcknowledgedAsync(
+        RuntimeLaunchMode launchMode = RuntimeLaunchMode.ManualApply,
         CancellationToken cancellationToken = default) =>
-        (await PrepareWebWallpaperPrivacyAuthorizationAsync(cancellationToken)
+        (await PrepareWebWallpaperPrivacyAuthorizationAsync(launchMode, cancellationToken)
             .ConfigureAwait(true)).IsAuthorized;
 
-    private Task<WebWallpaperPrivacyAuthorization>
+    private async Task<WebWallpaperPrivacyAuthorization>
         PrepareWebWallpaperPrivacyAuthorizationAsync(
+            RuntimeLaunchMode launchMode,
             CancellationToken cancellationToken)
     {
-        if (Editor.SelectedMediaReference is null)
+        // Automatic switching exclusively resolves direct media. The coordinator rejects
+        // projects that change delivery kind and handles missing files per page.
+        var selected = LaunchMedia(launchMode);
+        var switching = launchMode == RuntimeLaunchMode.EnhancedShortcut
+            ? RegionWallpaperPlan.IsActive(SavedDesired)
+            : UsesRegionSwitching;
+        if (selected is null || switching)
         {
-            return Task.FromResult(WebWallpaperPrivacyAuthorization.Authorized());
+            return WebWallpaperPrivacyAuthorization.Authorized();
         }
 
-        lock (_webPrivacyPromptLock)
+        // Share the privacy notice, never the result of resolving a specific project.
+        // The saved shortcut and the current editor can point at different projects.
+        var preflight = await ResolveWebWallpaperPrivacyRequirementAsync(selected, cancellationToken)
+            .ConfigureAwait(true);
+        if (!preflight.IsAvailable || !IsCurrent())
         {
-            if (Editor.SelectedMediaReference is null)
+            ShowStatus(
+                _text.GetStringOrFallback("Status_MissingTitle", "Media unavailable"),
+                _text.GetStringOrFallback(
+                    "Status_ProfileMediaMissingMessage",
+                    "The saved file no longer exists. Choose another file or clear this profile's media."),
+                UiStatusTone.Warning);
+            return WebWallpaperPrivacyAuthorization.Rejected;
+        }
+
+        if (preflight.RequiresAcknowledgement)
+        {
+            Task<bool> notice;
+            lock (_webPrivacyPromptLock)
             {
-                return Task.FromResult(WebWallpaperPrivacyAuthorization.Authorized());
+                notice = _webPrivacyPromptTask ??= ConfirmWebWallpaperPrivacyAsync(cancellationToken);
             }
 
-            return _webPrivacyPromptTask ??=
-                ConfirmWebWallpaperPrivacyAsync(cancellationToken);
+            if (!await notice.WaitAsync(cancellationToken).ConfigureAwait(true) || !IsCurrent())
+            {
+                return WebWallpaperPrivacyAuthorization.Rejected;
+            }
         }
+
+        return WebWallpaperPrivacyAuthorization.Authorized(preflight.ExpectedSourceResolution);
+
+        bool IsCurrent() => LaunchMedia(launchMode) is { } current && IdentifiesSameSource(selected, current);
     }
 
-    private async Task<WebWallpaperPrivacyAuthorization>
-        ConfirmWebWallpaperPrivacyAsync(
-        CancellationToken cancellationToken)
+    private async Task<bool> ConfirmWebWallpaperPrivacyAsync(CancellationToken cancellationToken)
     {
-        // Yield once so the shared task is published before a synchronous test or dialog seam completes.
+        // Publish the shared task before a synchronous prompt completes.
         await Task.Yield();
         try
         {
-            var preflight =
-                await ResolveWebWallpaperPrivacyRequirementAsync(cancellationToken)
-                    .ConfigureAwait(true);
-            if (!preflight.IsAvailable)
-            {
-                ShowStatus(
-                    _text.GetStringOrFallback(
-                        "Status_MissingTitle",
-                        "Media unavailable"),
-                    _text.GetStringOrFallback(
-                        "Status_ProfileMediaMissingMessage",
-                        "The saved file no longer exists. Choose another file or clear this profile's media."),
-                    UiStatusTone.Warning);
-                return WebWallpaperPrivacyAuthorization.Rejected;
-            }
-
-            if (!preflight.RequiresAcknowledgement)
-            {
-                return WebWallpaperPrivacyAuthorization.Authorized(
-                    preflight.ExpectedSourceResolution);
-            }
-
             var prompt = WebWallpaperPrivacyPromptAsync;
             if (prompt is null || !await prompt(cancellationToken).ConfigureAwait(true))
             {
@@ -910,14 +1052,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                         "Status_WebPrivacyRequiredMessage",
                         "Confirm the Web wallpaper privacy notice before applying."),
                     UiStatusTone.Warning);
-                return WebWallpaperPrivacyAuthorization.Rejected;
+                return false;
             }
 
             await Settings
                 .AcknowledgeWebWallpaperPrivacyNoticeAsync(cancellationToken)
                 .ConfigureAwait(true);
-            return WebWallpaperPrivacyAuthorization.Authorized(
-                preflight.ExpectedSourceResolution);
+            return true;
         }
         finally
         {
@@ -930,14 +1071,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private async Task<WebWallpaperPrivacyPreflight>
         ResolveWebWallpaperPrivacyRequirementAsync(
+        MediaReference selected,
         CancellationToken cancellationToken)
     {
-        var selected = Editor.SelectedMediaReference?.Snapshot();
-        if (selected is null)
-        {
-            return WebWallpaperPrivacyPreflight.Available();
-        }
-
         if (selected.SourceKind is not (
                 MediaSourceKind.WallpaperEngineLocalProject or
                 MediaSourceKind.WallpaperEngineWorkshopProject))
@@ -953,12 +1089,6 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             var resolution = await _sourceRegistry
                 .ResolveRequiredAsync(selected, cancellationToken)
                 .ConfigureAwait(true);
-            var current = Editor.SelectedMediaReference;
-            if (current is null || !IdentifiesSameSource(selected, current))
-            {
-                return WebWallpaperPrivacyPreflight.Unavailable;
-            }
-
             return WebWallpaperPrivacyPreflight.Available(
                 requiresAcknowledgement:
                     !Preferences.HasAcknowledgedWebWallpaperPrivacyNotice &&
@@ -998,7 +1128,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        BeginOperation(
+        var operation = BeginOperation(
             _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
             cancellationToken,
             WallpaperOperationStage.Saving);
@@ -1008,13 +1138,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 .RemoveRecentAsync(
                     SavedDesired,
                     mediaPath,
-                    _operationCancellation!.Token)
+                    operation.Token)
                 .ConfigureAwait(true);
             Settings.SetPersistedSettings(saved, synchronizeEditor: false);
         }
         finally
         {
-            EndOperation();
+            EndOperation(operation);
         }
     }
 
@@ -1028,7 +1158,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        BeginOperation(
+        var operation = BeginOperation(
             _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
             cancellationToken,
             WallpaperOperationStage.Saving);
@@ -1038,13 +1168,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 .RemoveRecentAsync(
                     SavedDesired,
                     mediaId,
-                    _operationCancellation!.Token)
+                    operation.Token)
                 .ConfigureAwait(true);
             Settings.SetPersistedSettings(saved, synchronizeEditor: false);
         }
         finally
         {
-            EndOperation();
+            EndOperation(operation);
         }
     }
 
@@ -1055,7 +1185,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var operationStarted = false;
+        CancellationTokenSource? operation = null;
         try
         {
             await InitializeAsync().ConfigureAwait(true);
@@ -1064,15 +1194,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            BeginOperation(
+            operation = BeginOperation(
                 _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
                 CancellationToken.None,
                 WallpaperOperationStage.Saving);
-            operationStarted = true;
             var saved = await Settings
                 .ClearRecentsAsync(
                     SavedDesired,
-                    _operationCancellation!.Token)
+                    operation.Token)
                 .ConfigureAwait(true);
             Settings.SetPersistedSettings(saved, synchronizeEditor: false);
             ShowStatus(
@@ -1088,9 +1217,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if (operationStarted)
+            if (operation is not null)
             {
-                EndOperation();
+                EndOperation(operation);
             }
         }
     }
@@ -1120,7 +1249,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        BeginOperation(
+        var operation = BeginOperation(
             _text.GetStringOrFallback("Stage_Resetting", "Resetting Backdrop for Codex…"),
             cancellationToken,
             WallpaperOperationStage.Resetting);
@@ -1132,24 +1261,24 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 async () =>
                 {
                     _ = await _wallpaper
-                        .RestoreOfficialAsync(_operationCancellation!.Token)
+                        .RestoreOfficialAsync(operation.Token)
                         .ConfigureAwait(true);
                 },
                 failures).ConfigureAwait(true);
             await TryStepAsync(
                 async () =>
                 {
-                    var saved = await Settings
-                        .ResetWallpaperSettingsAsync(_operationCancellation!.Token)
+                    _ = await Settings
+                        .ResetWallpaperSettingsAsync(operation.Token)
                         .ConfigureAwait(true);
-                    _ = saved;
+                    _history.Reset(_wallpaper.Workspace);
                 },
                 failures).ConfigureAwait(true);
             await TryStepAsync(
-                () => Settings.ResetPreferencesAsync(_operationCancellation!.Token),
+                () => Settings.ResetPreferencesAsync(operation.Token),
                 failures).ConfigureAwait(true);
 
-            _operationCancellation!.Token.ThrowIfCancellationRequested();
+            operation.Token.ThrowIfCancellationRequested();
             try
             {
                 _ = _wallpaper.DeleteOwnedShortcut();
@@ -1191,7 +1320,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                         UserFacingOperation.General));
             }
 
-            EndOperation();
+            EndOperation(operation);
         }
     }
 
@@ -1204,17 +1333,19 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        BeginOperation(
+        var operation = BeginOperation(
             _text.GetStringOrFallback("Stage_Saving", "Saving settings…"),
             cancellationToken,
             WallpaperOperationStage.Saving);
         try
         {
             var restored = await Settings
-                .RestoreVersion1BackupAsync(_operationCancellation!.Token)
+                .RestoreVersion1BackupAsync(operation.Token)
                 .ConfigureAwait(true);
             Settings.SetPersistedSettings(restored, synchronizeEditor: false);
             Settings.ApplySavedSettingsToEditor(restored);
+            _history.Reset(_wallpaper.Workspace);
+            NotifyHistoryChanged();
             ShowStatus(
                 _text.GetStringOrFallback("Status_BackupRestoredTitle", "Earlier backup restored"),
                 _text.GetStringOrFallback(
@@ -1231,7 +1362,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            EndOperation();
+            EndOperation(operation);
         }
     }
 
@@ -1252,22 +1383,53 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             ShowError(_errorMapper.Map(exception));
         }
 
-        var wallpaperSettings = await Settings
-            .InitializeWallpaperSettingsAsync(CancellationToken.None)
-            .ConfigureAwait(true);
-        Settings.SetPersistedSettings(
-            wallpaperSettings.Settings,
-            synchronizeEditor: false);
-        if (wallpaperSettings.Error is not null)
+        _loadingInitialProfiles = true;
+        try
         {
-            ShowError(
-                _errorMapper.Map(
-                    wallpaperSettings.Error,
-                    UserFacingOperation.LoadWallpaperSettings));
+            var wallpaperSettings = await Settings
+                .InitializeWallpaperSettingsAsync(CancellationToken.None)
+                .ConfigureAwait(true);
+            Settings.SetPersistedSettings(
+                wallpaperSettings.Settings,
+                synchronizeEditor: false);
+            if (wallpaperSettings.Error is not null)
+            {
+                ShowError(
+                    _errorMapper.Map(
+                        wallpaperSettings.Error,
+                        UserFacingOperation.LoadWallpaperSettings));
+            }
+
+            Settings.ApplySavedSettingsToEditor(SavedDesired);
+            _history.Reset(_wallpaper.Workspace);
+            NotifyHistoryChanged();
+
+            var draft = _wallpaper.Workspace.Draft;
+            if (draft.Profiles.Count > 8)
+            {
+                // Loading a saved album may inspect hundreds of files. Build the immutable
+                // projection on a worker and publish it once on the original UI context.
+                var signature = GetProfileCardsTextSignature();
+                var cards = await Task.Run(() => _profileProjection.CreateItems(draft, null, null, null))
+                    .ConfigureAwait(true);
+                if (!_isDisposed && ReferenceEquals(draft, _wallpaper.Workspace.Draft) &&
+                    signature == GetProfileCardsTextSignature())
+                {
+                    PublishProfileCards(draft, cards, signature);
+                }
+            }
+        }
+        finally
+        {
+            _loadingInitialProfiles = false;
         }
 
-        Settings.ApplySavedSettingsToEditor(SavedDesired);
-        RefreshProfileCards();
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        SynchronizeProfileCards();
         await SourceLibrary
             .RefreshActivationAvailabilityAsync(CancellationToken.None)
             .ConfigureAwait(true);
@@ -1276,7 +1438,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 Editor.SelectedMediaReference,
                 CancellationToken.None)
             .ConfigureAwait(true);
-        Settings.SetRuntimeActivity(_wallpaper.IsActive);
+        Settings.RefreshWorkspace();
         IsPaused = _wallpaper.IsPaused;
     }
 
@@ -1285,23 +1447,25 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         WallpaperSourceResolution? expectedSourceResolution,
         CancellationToken cancellationToken)
     {
-        var applySequence = Interlocked.Increment(ref _latestApplySequence);
-        BeginOperation(_text.GetStringOrFallback("Stage_Validating", "Validating media and Codex…"), cancellationToken);
-        var operationToken = _operationCancellation!.Token;
+        var operation = BeginOperation(
+            _text.GetStringOrFallback("Stage_Validating", "Validating media and Codex…"),
+            cancellationToken);
+        var operationToken = operation.Token;
         ShortcutNeedsRetry = false;
         try
         {
             var result = await _wallpaper
                 .ApplyAsync(launchMode, expectedSourceResolution, operationToken)
                 .ConfigureAwait(true);
-            if (applySequence != Volatile.Read(ref _latestApplySequence))
+            if (!IsCurrentOperation(operation))
             {
                 return false;
             }
 
             IsPaused = false;
             ShortcutNeedsRetry =
-                result.Outcome == RuntimeActivationOutcome.MediaActive &&
+                (result.Outcome == RuntimeActivationOutcome.MediaActive ||
+                 result.Outcome == RuntimeActivationOutcome.Official && result.Surface.Region is not null) &&
                 !result.ShortcutReady;
 
             if (result.Outcome == RuntimeActivationOutcome.Superseded)
@@ -1370,6 +1534,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 Settings.SetActive(result.ActiveSnapshot);
             }
 
+            if (result.Surface.Region is not null)
+            {
+                ShowRegionStatus(result.Surface, result.ShortcutReady);
+                return true;
+            }
+
             if (result.Outcome == RuntimeActivationOutcome.Official)
             {
                 ShowStatus(
@@ -1418,7 +1588,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (OperationCanceledException) when (operationToken.IsCancellationRequested)
         {
-            if (applySequence == Volatile.Read(ref _latestApplySequence))
+            if (IsCurrentOperation(operation))
             {
                 ShowStatus(
                     _text.GetStringOrFallback("Status_ApplyCanceledTitle", "Apply canceled"),
@@ -1432,9 +1602,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception)
         {
-            if (applySequence == Volatile.Read(ref _latestApplySequence))
+            if (IsCurrentOperation(operation))
             {
-                Settings.SetRuntimeActivity(_wallpaper.IsActive);
+                Settings.RefreshWorkspace();
                 IsPaused = _wallpaper.IsPaused;
                 ShowError(
                     _errorMapper.Map(
@@ -1447,12 +1617,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            if (applySequence == Volatile.Read(ref _latestApplySequence))
+            if (IsCurrentOperation(operation))
             {
-                Settings.SetRuntimeActivity(_wallpaper.IsActive);
+                Settings.RefreshWorkspace();
                 IsPaused = _wallpaper.IsPaused;
-                EndOperation();
             }
+            EndOperation(operation);
         }
     }
 
@@ -1463,7 +1633,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        BeginOperation(
+        var operation = BeginOperation(
             _text.GetStringOrFallback("Stage_Updating", "Updating playback…"),
             CancellationToken.None,
             WallpaperOperationStage.Updating);
@@ -1471,9 +1641,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             var pause = !IsPaused;
             await _wallpaper
-                .SetPausedAsync(pause, _operationCancellation!.Token)
+                .SetPausedAsync(pause, operation.Token)
                 .ConfigureAwait(true);
-            Settings.SetRuntimeActivity(_wallpaper.IsActive);
+            Settings.RefreshWorkspace();
             IsPaused = _wallpaper.IsActive && _wallpaper.IsPaused;
             ShowStatus(
                 IsPaused
@@ -1490,13 +1660,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception)
         {
-            Settings.SetRuntimeActivity(_wallpaper.IsActive);
+            Settings.RefreshWorkspace();
             IsPaused = _wallpaper.IsActive && _wallpaper.IsPaused;
             ShowError(_errorMapper.Map(exception, UserFacingOperation.ApplyWallpaper));
         }
         finally
         {
-            EndOperation();
+            EndOperation(operation);
         }
     }
 
@@ -1507,18 +1677,18 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        BeginOperation(
+        var operation = BeginOperation(
             _text.GetStringOrFallback("Stage_Restoring", "Restoring the official Codex background…"),
             CancellationToken.None,
             WallpaperOperationStage.Restoring);
         try
         {
             var result = await _wallpaper
-                .RestoreOfficialAsync(_operationCancellation!.Token)
+                .RestoreOfficialAsync(operation.Token)
                 .ConfigureAwait(true);
             if (result.Surface.Kind != WallpaperRuntimeSurfaceKind.Official)
             {
-                Settings.SetRuntimeActivity(_wallpaper.IsActive);
+                Settings.RefreshWorkspace();
                 IsPaused = _wallpaper.IsPaused;
                 var mappedError = result.Error is { } runtimeError
                     ? _errorMapper.Map(
@@ -1538,7 +1708,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            Settings.SetRuntimeActivity(isActive: false);
+            Settings.RefreshWorkspace();
             IsPaused = false;
             ShowStatus(
                 _text.GetStringOrFallback("Status_RestoredTitle", "Official background restored"),
@@ -1549,13 +1719,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
         catch (Exception exception)
         {
-            Settings.SetRuntimeActivity(_wallpaper.IsActive);
+            Settings.RefreshWorkspace();
             IsPaused = _wallpaper.IsPaused;
             ShowError(_errorMapper.Map(exception, UserFacingOperation.RestoreWallpaper));
         }
         finally
         {
-            EndOperation();
+            EndOperation(operation);
         }
     }
 
@@ -1636,19 +1806,19 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             switch (eventArgs.Phase)
             {
                 case WallpaperRuntimePhase.Active:
-                    Settings.SetRuntimeActivity(isActive: true);
+                    Settings.RefreshWorkspace();
                     IsPaused = false;
                     break;
                 case WallpaperRuntimePhase.Paused:
-                    Settings.SetRuntimeActivity(isActive: true);
+                    Settings.RefreshWorkspace();
                     IsPaused = true;
                     break;
                 case WallpaperRuntimePhase.Idle:
-                    Settings.SetRuntimeActivity(isActive: false);
+                    Settings.RefreshWorkspace();
                     IsPaused = false;
                     break;
                 case WallpaperRuntimePhase.Faulted:
-                    Settings.SetRuntimeActivity(_wallpaper.IsActive);
+                    Settings.RefreshWorkspace();
                     IsPaused = _wallpaper.IsActive && _wallpaper.IsPaused;
                     if (!IsBusy ||
                         OperationProgress.Stage == WallpaperOperationStage.Saving)
@@ -1683,11 +1853,13 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         if (eventArgs.PropertyName is
             nameof(SettingsManagementViewModel.ConfigurationState))
         {
-            var draft = _wallpaper.Workspace.Draft;
-            if (!ProfileCardsMatchDraft(draft))
+            if (OperationProgress.Stage != WallpaperOperationStage.Resetting && !HasProtectedSettings)
             {
-                RefreshProfileCards();
+                _history.Observe(_wallpaper.Workspace);
             }
+
+            SynchronizeProfileCards();
+            SynchronizeRegionStatus();
 
             OnPropertyChanged(nameof(ApplyButtonText));
             OnPropertyChanged(nameof(WorkspaceStatusText));
@@ -1799,21 +1971,69 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         string.Equals(StatusTitle, title, StringComparison.Ordinal) &&
         string.Equals(StatusMessage, message, StringComparison.Ordinal);
 
-    private void RefreshProfileCards(Guid? selectedProfileId = null)
+    private void SynchronizeProfileCards()
+    {
+        if (_loadingInitialProfiles)
+        {
+            return;
+        }
+
+        // A command may have already published the workspace before it returns. Always
+        // follow the editor's Global selection, even when editing another card's name.
+        if (!ProfileCardsMatchDraft(_wallpaper.Workspace.Draft))
+        {
+            RefreshProfileCards();
+        }
+        else if (_profileCardsGlobalProfileId != _wallpaper.Workspace.Draft.RegionBindings[SemanticRegion.Global])
+        {
+            _profileCardsGlobalProfileId = _wallpaper.Workspace.Draft.RegionBindings[SemanticRegion.Global];
+            _isSynchronizingProfileSelection = true;
+            try
+            {
+                SelectedProfileCard = ProfileCards.First(card => card.ProfileId == _profileCardsGlobalProfileId);
+            }
+            finally
+            {
+                _isSynchronizingProfileSelection = false;
+            }
+
+            Regions.Refresh(ProfileCards);
+        }
+        else
+        {
+            Regions.Refresh();
+        }
+    }
+
+    private void RefreshProfileCards(
+        bool refreshSelectedFile = false,
+        IReadOnlySet<string>? invalidatedPaths = null,
+        bool invalidateAll = false)
     {
         var draft = _wallpaper.Workspace.Draft;
-        var selectedId = selectedProfileId ??
-            draft.ResolveProfile(SemanticRegion.Global).ProfileId;
-        var cards = _profileProjection.CreateItems(draft);
+        var selectedId = draft.RegionBindings[SemanticRegion.Global];
+        var signature = GetProfileCardsTextSignature();
+        var reusable = !invalidateAll && _profileCardsTextSignature == signature ? ProfileCards : null;
+        var cards = _profileProjection.CreateItems(draft, reusable, invalidatedPaths, _validatedGalleryPaths);
+        if (refreshSelectedFile && cards.FirstOrDefault(card => card.ProfileId == selectedId) is
+            { PreviewPath: { } path } selected)
+        {
+            Editor.RefreshSelectedFile(path, selected.IsMissing);
+        }
 
+        PublishProfileCards(draft, cards, signature);
+    }
+
+    private void PublishProfileCards(
+        SettingsV3 draft,
+        IReadOnlyList<WallpaperProfileCardItem> cards,
+        string signature)
+    {
+        var selectedId = draft.RegionBindings[SemanticRegion.Global];
         _isSynchronizingProfileSelection = true;
         try
         {
-            ProfileCards.Clear();
-            foreach (var card in cards)
-            {
-                ProfileCards.Add(card);
-            }
+            _profileCards.ReplaceAll(cards);
 
             SelectedProfileCard =
                 ProfileCards.FirstOrDefault(card => card.ProfileId == selectedId) ??
@@ -1824,8 +2044,10 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             _isSynchronizingProfileSelection = false;
         }
 
-        _profileCardsGlobalProfileId = draft.RegionBindings[SemanticRegion.Global];
-        _profileCardsTextSignature = GetProfileCardsTextSignature();
+        _profileCardsGlobalProfileId = selectedId;
+        _profileCardsCatalog = draft.MediaCatalog;
+        _profileCardsTextSignature = signature;
+        Regions.Refresh(cards);
         UpdateMissingProfileMediaProbe(cards);
         DeleteProfileCommand.NotifyCanExecuteChanged();
     }
@@ -1834,10 +2056,6 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     {
         var profiles = draft.Profiles;
         if (ProfileCards.Count != profiles.Count ||
-            !draft.RegionBindings.TryGetValue(
-                SemanticRegion.Global,
-                out var globalProfileId) ||
-            _profileCardsGlobalProfileId != globalProfileId ||
             !string.Equals(
                 _profileCardsTextSignature,
                 GetProfileCardsTextSignature(),
@@ -1846,7 +2064,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        var mediaById = draft.MediaCatalog.ToDictionary(media => media.MediaId);
+        // On composition-only edits the immutable entries are identical. Avoid
+        // allocating a dictionary and validating a copy of every card's media.
+        var changedCatalog = ReferenceEquals(_profileCardsCatalog, draft.MediaCatalog) ||
+            _profileCardsCatalog.SequenceEqual(draft.MediaCatalog)
+            ? null
+            : draft.MediaCatalog.ToDictionary(media => media.MediaId);
         for (var index = 0; index < profiles.Count; index++)
         {
             var profile = profiles[index];
@@ -1858,19 +2081,14 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                 return false;
             }
 
-            MediaReference? expectedMedia = null;
-            if (profile.MediaId is { } mediaId &&
-                !mediaById.TryGetValue(mediaId, out expectedMedia))
-            {
-                return false;
-            }
-
-            if (!Equals(card.MediaReference, expectedMedia))
+            if (changedCatalog is not null && profile.MediaId is { } mediaId &&
+                (!changedCatalog.TryGetValue(mediaId, out var media) || !Equals(card.ReferenceSnapshot, media)))
             {
                 return false;
             }
         }
 
+        _profileCardsCatalog = draft.MediaCatalog;
         return true;
     }
 
@@ -2055,7 +2273,8 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
     internal void NotifyProfileMediaChanged(string path)
     {
         path = Path.GetFullPath(path);
-        if (IsProfileMediaPath(path))
+        if (IsProfileMediaPath(path) ||
+            Settings.Recents.Any(item => string.Equals(path, item.Path, StringComparison.OrdinalIgnoreCase)))
         {
             MediaThumbnailInvalidationHub.InvalidateSource(path);
         }
@@ -2133,11 +2352,20 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             try
             {
-                if (!_isDisposed &&
-                    (refreshAll || invalidatedPaths.Any(IsProfileMediaPath)))
+                if (_isDisposed)
                 {
-                    RefreshProfileCards(SelectedProfileCard?.ProfileId);
+                    return;
                 }
+
+                var paths = refreshAll ? null : invalidatedPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (paths is null || ProfileCards.Any(card => card.PreviewPath is { } path && paths.Contains(path)))
+                {
+                    var selectedChanged = Editor.SelectedMediaPath is { } selected &&
+                        (paths is null || paths.Contains(selected));
+                    RefreshProfileCards(selectedChanged, paths, refreshAll);
+                }
+
+                Settings.RefreshRecentAvailability(paths);
             }
             catch (Exception exception) when (
                 exception is not OutOfMemoryException and not AccessViolationException)
@@ -2157,6 +2385,25 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
+    private sealed class ProfileCardCollection : ObservableCollection<WallpaperProfileCardItem>
+    {
+        public void ReplaceAll(IReadOnlyList<WallpaperProfileCardItem> items)
+        {
+            // Publish one complete list to the rail and page pickers. In particular,
+            // never expose an intermediate empty collection while importing a folder.
+            CheckReentrancy();
+            Items.Clear();
+            foreach (var item in items)
+            {
+                Items.Add(item);
+            }
+
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+    }
+
     private bool IsProfileMediaPath(string path)
     {
         var draft = _wallpaper.Workspace.Draft;
@@ -2173,18 +2420,26 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
                     StringComparison.OrdinalIgnoreCase));
     }
 
-    private void BeginOperation(
+    // Two authorized applies can resume from the same prompt together. The owner
+    // keeps its linked source until its own work completes, even after replacement.
+    private CancellationTokenSource BeginOperation(
         string stage,
         CancellationToken cancellationToken,
         WallpaperOperationStage operationStage = WallpaperOperationStage.Validating)
     {
-        IsStatusOpen = false;
-        _operationCancellation?.Dispose();
-        _operationCancellation =
-            CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        OperationStage = stage;
-        OperationProgress = WallpaperOperationProgress.Begin(operationStage);
+        var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        lock (_operationGate)
+        {
+            _operationCancellation = operation;
+            IsStatusOpen = false;
+            OperationStage = stage;
+            OperationProgress = WallpaperOperationProgress.Begin(operationStage);
+        }
+        return operation;
     }
+
+    private bool IsCurrentOperation(CancellationTokenSource operation) =>
+        ReferenceEquals(Volatile.Read(ref _operationCancellation), operation);
 
     private void AdvanceOperation(WallpaperRuntimePhase phase)
     {
@@ -2206,21 +2461,39 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         OperationProgress = OperationProgress.AdvanceTo(nextStage);
     }
 
-    private void EndOperation()
+    private void EndOperation(CancellationTokenSource operation)
     {
-        OperationProgress = OperationProgress.Complete();
-        OperationStage = string.Empty;
-        _operationCancellation?.Dispose();
-        _operationCancellation = null;
+        using (operation)
+        {
+            lock (_operationGate)
+            {
+                if (IsCurrentOperation(operation))
+                {
+                    _operationCancellation = null;
+                    OperationProgress = OperationProgress.Complete();
+                    OperationStage = string.Empty;
+                }
+            }
+        }
     }
 
     private void CancelCurrentOperation()
     {
+        var operation = Volatile.Read(ref _operationCancellation);
+        if (operation is null)
+        {
+            return;
+        }
+
         try
         {
             OperationProgress = OperationProgress.RequestCancellation();
-            _wallpaper.CancelLatestApply();
-            _operationCancellation?.Cancel();
+            if (IsCurrentOperation(operation) && OperationProgress.Stage != WallpaperOperationStage.Saving)
+            {
+                _wallpaper.CancelLatestApply();
+            }
+
+            operation.Cancel();
         }
         catch (ObjectDisposedException)
         {
@@ -2228,11 +2501,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool CanTogglePause() =>
-        !IsBusy &&
+    private bool CanTogglePause() => !IsBusy && HasPausableWallpaper;
+
+    public bool HasPausableWallpaper =>
         IsActive &&
         ActiveSnapshot is { } active &&
-        active.ResolveProfile(SemanticRegion.Global).MediaId is { } mediaId &&
+        _wallpaper.Workspace.RuntimeSurface.MediaId is { } mediaId &&
         active.FindMedia(mediaId) is { } media &&
         (media.LastKnownKind == MediaKind.Video ||
          media.LastKnownContentKind is
@@ -2248,8 +2522,9 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
              WallpaperContentKind.Scene or WallpaperContentKind.Web);
 
     private bool CanDisable() =>
-        OperationProgress.Stage != WallpaperOperationStage.Resetting &&
-        (_wallpaper.Workspace.RuntimeSurface.Kind !=
+        OperationProgress.Stage is not (WallpaperOperationStage.Resetting or WallpaperOperationStage.Saving) &&
+        (_wallpaper.Workspace.RuntimeSurface.Region is not null ||
+         _wallpaper.Workspace.RuntimeSurface.Kind !=
              WallpaperRuntimeSurfaceKind.Official ||
          OperationProgress.Stage is
              WallpaperOperationStage.Validating or
@@ -2261,6 +2536,10 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
     private void NotifyCommandStateChanged()
     {
+        NotifyHistoryChanged();
+        OnPropertyChanged(nameof(CanUseProfileBackup));
+        OnPropertyChanged(nameof(HasPausableWallpaper));
+        SaveDraftCommand.NotifyCanExecuteChanged();
         TogglePauseCommand.NotifyCanExecuteChanged();
         DisableCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
@@ -2290,8 +2569,62 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         HasStatusDetails = true;
     }
 
-    private void ShowStatus(string title, string message, UiStatusTone tone)
+    private string DescribeRegionFallback(WallpaperRuntimeSurface surface) =>
+        surface.MediaId is null
+            ? _text.GetStringOrFallback("Region_FallbackOfficial", "Media unavailable · Official background")
+            : _text.GetStringOrFallback("Region_FallbackGlobal", "Media unavailable · Using global profile");
+
+    private void SynchronizeRegionStatus()
     {
+        var previous = _lastRegionSurface;
+        var surface = ConfigurationState.Surface;
+        _lastRegionSurface = surface.Region is null ? null : surface;
+        if (IsBusy || surface.Region is not { } region ||
+            (IsStatusOpen && !_showingRegionStatus && StatusTone is UiStatusTone.Warning or UiStatusTone.Error) ||
+            (previous?.Region == region && previous.MediaId.HasValue == surface.MediaId.HasValue))
+        {
+            return;
+        }
+
+        // A successful Apply should give way to the live footer on the next page.
+        // A dismissed fallback must not reappear on every editor change or heartbeat.
+        if (region.MediaUnavailable ||
+            (_showingRegionStatus && (OnlyGlobalAvailable || ShortcutNeedsRetry)))
+        {
+            ShowRegionStatus(surface, !ShortcutNeedsRetry);
+        }
+        else if (_showingRegionStatus)
+        {
+            IsStatusOpen = false;
+        }
+    }
+
+    private void ShowRegionStatus(WallpaperRuntimeSurface surface, bool shortcutReady)
+    {
+        var globalOnly = OnlyGlobalAvailable;
+        var unavailable = surface.Region is { MediaUnavailable: true };
+        var title = unavailable
+            ? DescribeRegionFallback(surface)
+            : globalOnly
+                ? RegionUnavailableTitle
+                : _text.GetStringOrFallback("Region_ActiveTitle", "Page switching enabled");
+        var message = unavailable
+            ? _text.GetStringOrFallback("Region_FallbackHelp", "Check the media and apply again. Applying also saves any draft edits.")
+            : globalOnly
+                ? _text.GetStringOrFallback("Region_UnavailableMessage", "Using the global profile. Apply again when the Codex workspace is visible.")
+                : _text.GetStringOrFallback("Region_ActiveMessage", "Other pages use the global profile. Restore the official background to stop switching.");
+        if (!shortcutReady)
+        {
+            message += " " + _text.GetStringOrFallback("Region_ShortcutFailed", "The desktop shortcut could not be updated. You can retry it.");
+        }
+
+        var warning = globalOnly || unavailable || !shortcutReady;
+        ShowStatus(title, message, warning ? UiStatusTone.Warning : UiStatusTone.Success, regionStatus: true);
+    }
+
+    private void ShowStatus(string title, string message, UiStatusTone tone, bool regionStatus = false)
+    {
+        _showingRegionStatus = regionStatus;
         CanRetryStatusApply = false;
         HasStatusDetails = false;
         StatusTitle = title;
@@ -2312,6 +2645,15 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(CompatibilityCapabilities));
             OnPropertyChanged(nameof(WallpaperCompatibility));
+            OnPropertyChanged(nameof(WorkspaceStatusText));
+            OnPropertyChanged(nameof(FooterStatusText));
+            if (IsActive && eventArgs.Previous.Regions.IsAvailable && OnlyGlobalAvailable &&
+                _wallpaper.Workspace.RuntimeSurface is { Region: not null } surface)
+            {
+                ShowRegionStatus(surface, !ShortcutNeedsRetry);
+                return;
+            }
+
             var visualCapabilityDropped =
                 (eventArgs.Previous.GlassStyle.IsAvailable &&
                  !eventArgs.Current.GlassStyle.IsAvailable) ||
@@ -2427,7 +2769,7 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
             failures.Add(exception);
         }
 
-        Settings.SetRuntimeActivity(_wallpaper.IsActive);
+        Settings.RefreshWorkspace();
         IsPaused = _wallpaper.IsActive && _wallpaper.IsPaused;
         ShortcutNeedsRetry = false;
     }
@@ -2463,9 +2805,12 @@ public sealed class MainWindowViewModel : ObservableObject, IDisposable
 
         SourceLibrary.Dispose();
         Settings.Dispose();
-        _operationCancellation?.Cancel();
-        _operationCancellation?.Dispose();
-        _operationCancellation = null;
+        lock (_operationGate)
+        {
+            var active = _operationCancellation;
+            _operationCancellation = null;
+            active?.Cancel();
+        }
         GC.SuppressFinalize(this);
     }
 
@@ -2495,6 +2840,10 @@ public sealed class ProfileDeleteRequestedEventArgs(
     public string ProfileName { get; } = profileName;
 
     public Guid ReplacementProfileId { get; set; } = replacementProfileId;
+
+    public int Count { get; init; } = 1;
+
+    public bool ReassignsRegions { get; init; }
 
     public string ReplacementProfileName { get; } = replacementProfileName;
 

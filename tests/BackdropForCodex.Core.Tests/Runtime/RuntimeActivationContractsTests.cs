@@ -30,7 +30,7 @@ public sealed class RuntimeActivationContractsTests
             DynamicWallpaperCapabilityReasonCode.FallbackRenderTierUnavailable,
             error.DynamicReasonCode);
         Assert.Equal(
-            "The 720p dynamic wallpaper tier could not sustain 15 frames per second.",
+            "The fallback dynamic wallpaper tier could not sustain its frame rate.",
             error.Message);
         Assert.Equal(
             typeof(DynamicWallpaperUnavailableException).FullName,

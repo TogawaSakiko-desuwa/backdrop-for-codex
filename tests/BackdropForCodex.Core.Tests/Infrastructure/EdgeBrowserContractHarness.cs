@@ -1,3 +1,5 @@
+using BackdropForCodex.Core.Codex;
+using Xunit;
 using PuppeteerSharp;
 using System.Diagnostics;
 using System.Net;
@@ -8,21 +10,78 @@ namespace BackdropForCodex.Core.Tests.Infrastructure;
 
 internal static class EdgeBrowserContractHarness
 {
-    internal static Task WithPageAsync(Func<IPage, Task> test)
+    internal static async Task<CdpTargetDescriptor> DescribeTargetAsync(IPage page)
+    {
+        var session = await page.CreateCDPSessionAsync();
+        try
+        {
+            var response = await session.SendAsync<JsonElement>("Target.getTargetInfo");
+            var targetId = response.GetProperty("targetInfo").GetProperty("targetId")
+                .GetString();
+            Assert.False(string.IsNullOrWhiteSpace(targetId));
+            return new CdpTargetDescriptor(
+                targetId!,
+                "page",
+                "Codex",
+                page.Url,
+                $"ws://127.0.0.1/devtools/page/{targetId}");
+        }
+        finally
+        {
+            await session.DetachAsync();
+        }
+    }
+
+    internal static VerifiedCdpEndpoint Endpoint(
+        IBrowser browser,
+        Uri browserWebSocketUri,
+        params (CdpTargetDescriptor Target, CdpTargetClassification Classification)[] targets)
+    {
+        var identity = Codex.CodexSecurityValidatorTests.GetIdentity();
+        var baseUriBuilder = new UriBuilder(browserWebSocketUri)
+        {
+            Scheme = Uri.UriSchemeHttp,
+            Path = "/",
+            Query = string.Empty,
+        };
+        return new VerifiedCdpEndpoint(
+            new CdpEndpointCandidate(
+                browser.Process?.Id ?? 1234,
+                "ChatGPT.exe",
+                identity.PackageFamilyName,
+                identity.PackageFullName,
+                DateTimeOffset.UtcNow,
+                WindowsCodexProcessSnapshotSource.CurrentSessionId,
+                baseUriBuilder.Uri),
+            new CdpBrowserVersion(
+                "Chrome/140.0.0.0",
+                "1.3",
+                null,
+                null,
+                browserWebSocketUri.AbsoluteUri),
+            browserWebSocketUri,
+            targets.Select(item => new ClassifiedCdpTarget(
+                item.Target,
+                item.Classification)).ToArray(),
+            identity);
+    }
+
+    internal static Task WithPageAsync(Func<IPage, Task> test, int protocolTimeoutMs = 5_000)
     {
         ArgumentNullException.ThrowIfNull(test);
-        return WithPageCoreAsync((page, _) => test(page));
+        return WithPageCoreAsync((page, _) => test(page), protocolTimeoutMs);
     }
 
     internal static async Task WithPageAndWebSocketEndpointAsync(
         Func<IPage, Uri, Task> test)
     {
         ArgumentNullException.ThrowIfNull(test);
-        await WithPageCoreAsync(test);
+        await WithPageCoreAsync(test, protocolTimeoutMs: 5_000);
     }
 
     private static async Task WithPageCoreAsync(
-        Func<IPage, Uri, Task> test)
+        Func<IPage, Uri, Task> test,
+        int protocolTimeoutMs)
     {
         ArgumentNullException.ThrowIfNull(test);
         var port = ReserveLoopbackPort();
@@ -45,7 +104,7 @@ internal static class EdgeBrowserContractHarness
             {
                 BrowserWSEndpoint = endpoint.AbsoluteUri,
                 DefaultViewport = null,
-                ProtocolTimeout = 5_000,
+                ProtocolTimeout = protocolTimeoutMs,
                 AcceptInsecureCerts = false,
                 NetworkEnabled = false,
             });
@@ -122,13 +181,11 @@ internal static class EdgeBrowserContractHarness
 
                 return;
             }
-            catch (IOException) when (attempt < 9)
+            catch (Exception exception) when (
+                attempt < 9 && exception is IOException or UnauthorizedAccessException)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(100));
-            }
-            catch (UnauthorizedAccessException) when (attempt < 9)
-            {
-                await Task.Delay(TimeSpan.FromMilliseconds(100));
+                // The browser can exit before its storage utility releases the profile files.
+                await Task.Delay(TimeSpan.FromMilliseconds(100 * (attempt + 1)));
             }
         }
     }

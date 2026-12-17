@@ -96,7 +96,8 @@ the wallpaper is the only thing in the window that is allowed to be loud.
 ## Layout
 
 - Title bar 48 DIP. Command bar at the bottom with status on the left and
-  Pause, Restore official, and the single accent Apply button (44 DIP) on the right.
+  contextual playback controls, Save, Restore official, and the single accent
+  Apply button (44 DIP) on the right.
 - Library rail 224 DIP; collapses to a 56 DIP icon rail between 960 and 1279 DIP;
   below 960 DIP the panes stack and the rail opens as a drawer.
 - The stage carries an ambient field: the preview's wallpaper layer (without the Codex
@@ -106,10 +107,10 @@ the wallpaper is the only thing in the window that is allowed to be loud.
   also hidden without media.
 - The stage spans the whole workbench behind the panes. Library and inspector float on
   it as 12 DIP radius cards with a 12 DIP gutter (column widths are pane width plus the
-  gutter). The 16:9 preview sits in the remaining space with the same 12 DIP gutter and a
-  single 1 DIP hairline; there is no header, inset frame, or shadow.
-- Inspector: profile name pinned at the top (20 DIP display), then three groups
-  separated by 1 DIP dividers: Wallpaper, Composition, Readability.
+  gutter). The preview starts at 16:9 and fits the selected aspect ratio into the
+  remaining space. Keep the 12 DIP gutter and a single 1 DIP hairline.
+- The inspector pins the profile name and undo and redo controls at the top.
+  Separate Wallpaper, Composition, and Readability with 1 DIP dividers.
 - Spacing stays on an 8 DIP rhythm with 4 DIP half steps; 24 DIP between groups.
 
 ## Components
@@ -118,7 +119,7 @@ the wallpaper is the only thing in the window that is allowed to be loud.
 
 - Group captions are 12 DIP semibold in the secondary text color. Group actions
   (refresh, clear) sit on the caption row.
-- Profile card: 16:9 thumbnail (image, or a video glyph on a neutral tile), name
+- Profile card: 16:9 thumbnail (a window glyph for the official background), name
   below in 14 DIP semibold, caption only for the official background or a missing
   file, an overflow button that appears on hover or selection.
 - Recent row: 64 by 36 thumbnail, name, optional caption, hover-only remove button.
@@ -135,12 +136,33 @@ the wallpaper is the only thing in the window that is allowed to be loud.
   header, one user bubble and assistant text, and a composer at the bottom. The
   translucent surfaces share one `PanelOpacity` and a 1 DIP stroke so they stay
   legible without media.
-- Media name pill bottom left; static-preview pill bottom right when the preview is
-  a thumbnail rather than live output.
+- Keep the file name in the inspector. Reserve the static preview badge for a
+  project thumbnail that could be mistaken for live output.
+- A single compact toolbar below the frame switches between light and dark
+  surfaces, changes aspect ratio, compares the original, and expands the view.
+  The split handle appears during comparison. These changes stay in the preview.
 - Crop focus reticle: 40 DIP, idles at 58 percent opacity, full while dragging. It is
   shown only while the pointer is over the preview or the focus surface has keyboard
   focus, so it never sits on the artwork at rest.
-- Empty and unavailable states are two lines of text in theme colors. No icon tiles.
+- An empty profile shows a fan of three selectable studio samples and source
+  actions. Unavailable media has a single centered label. File selection and
+  relinking stay in their usual places.
+
+### Wallpaper studio
+
+Keep the [original studio layout](docs/images/backdrop-preview-studio.png) across
+window sizes. The large canvas sits above a single row of four pattern tiles.
+Eight palettes occupy two columns on the right, followed by hue and brightness.
+Keep size and Save and use in the top action row. Allow the palette panel to
+scroll on short screens. The image is the preview for every adjustment.
+
+### Media and profile libraries
+
+Use the [gallery grid](docs/images/backdrop-preview-gallery.png) for browsing
+multiple files and organizing profiles. Keep thumbnail proportions consistent,
+let search and selection share the available space, and expose batch actions
+when there is a selection. Actions stay within the library so the editor
+retains its three columns.
 
 ### Inspector
 
@@ -150,7 +172,13 @@ the wallpaper is the only thing in the window that is allowed to be loud.
 - Readability holds panel opacity, background blur, and the dark and light theme
   overlays. Composition holds media fit and, for Crop to fill, the crop focus with a
   Center button. The focus hint is a tooltip on that row.
-- Safety and privacy copy lives in Settings, not in the inspector.
+- The optional [page switcher](docs/images/backdrop-preview-regions.png) lives
+  in Wallpaper. Show the global selection and Home and Conversation pickers
+  only when enabled. Each picker has a thumbnail, a profile name, and an
+  accessible page label. Keep version-specific instructions in the
+  [upgrade notes](docs/ROADMAP.md).
+- The CDP risk notice and third-party privacy controls stay in Settings and
+  activation dialogs.
 
 ### Buttons
 

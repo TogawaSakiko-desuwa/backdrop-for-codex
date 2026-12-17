@@ -26,7 +26,26 @@ internal static class PresentationEvidenceScriptBuilder
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
-    internal static string Build()
+    // Sample only the visible, reviewed work surface. Neither route nor message data
+    // leaves the page. Inactive panes and embedded views cannot supply a region signal.
+    private const string RegionProbe = """
+        const surface = shellStructure ? shellCandidates[0].candidate : null;
+        const containsVisible = selector => surface &&
+          Array.from(surface.querySelectorAll(selector)).some(signal =>
+            signal.closest(probe.mainSelector) === surface &&
+            !signal.closest('aside, [data-app-shell-focus-area="right-panel"], [data-app-shell-active-page="false"], [role="tabpanel"]') &&
+            isDisplayed(signal) && getComputedStyle(signal).visibility === "visible");
+        const workPage = Boolean(surface &&
+          surface.matches('main[data-app-shell-main-surface="default"]') &&
+          !containsVisible('[data-settings-panel]'));
+        const homeSurface = workPage &&
+          containsVisible('[data-home-ambient-suggestions], section[class~="group/home-suggestions"]');
+        const conversationSurface = workPage &&
+          containsVisible('.thread-scroll-container > [data-thread-scroll-footer="true"], ' +
+            '.thread-scroll-container > .pointer-events-none.absolute.inset-x-0.bottom-0 > [data-thread-scroll-footer="true"]');
+        """;
+
+    internal static string Build(bool observeRegions = false)
     {
         var payload = JsonSerializer.Serialize(
             new ProbeDefinition(
@@ -81,6 +100,7 @@ internal static class PresentationEvidenceScriptBuilder
                       Number(shellHeader) +
                       Number(mainViewport);
                     return Object.freeze({
+                      candidate,
                       typedMain,
                       shellHeader,
                       mainViewport,
@@ -99,6 +119,7 @@ internal static class PresentationEvidenceScriptBuilder
               const mainViewportPresent = shellEvidence.some(
                 evidence => evidence.mainViewport);
               const shellCandidateAmbiguous = shellCandidates.length > 1;
+              {{(observeRegions ? RegionProbe : string.Empty)}}
               const cssApi = globalThis.CSS;
               const backdropFilterSupported = Boolean(
                 cssApi && typeof cssApi.supports === "function" &&
@@ -108,6 +129,7 @@ internal static class PresentationEvidenceScriptBuilder
                 cssApi && typeof cssApi.supports === "function" &&
                 cssApi.supports("selector(:has(*))"));
               return JSON.stringify({
+                {{(observeRegions ? "regionProbeEnabled: true, homeSurface, conversationSurface," : string.Empty)}}
                 globalStructure,
                 shellStructure,
                 awaitingMain: Boolean(appRoot && !main),

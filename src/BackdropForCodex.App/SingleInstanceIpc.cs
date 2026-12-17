@@ -15,7 +15,7 @@ internal enum SingleInstanceCommand : byte
 
 internal sealed record SingleInstanceIdentity(string MutexName, string PipeName)
 {
-    public static SingleInstanceIdentity ForCurrentUserSession()
+    public static SingleInstanceIdentity ForCurrentUserSession(bool localPreview = false)
     {
         using var windowsIdentity = WindowsIdentity.GetCurrent();
         using var process = Process.GetCurrentProcess();
@@ -27,11 +27,11 @@ internal sealed record SingleInstanceIdentity(string MutexName, string PipeName)
 
         var identityBytes = Encoding.UTF8.GetBytes($"{userIdentity}|{process.SessionId}");
         var suffix = Convert.ToHexString(SHA256.HashData(identityBytes))[..24];
-        // Keep these names stable across display-name changes so old and new builds cannot
-        // run side by side and compete for the same Codex page.
+        // Both builds compete for the same Codex page. Share the mutex, but only
+        // forward commands to a process using the same settings directory.
         return new SingleInstanceIdentity(
             $"Local\\CodexWallpaper.Singleton.{suffix}",
-            $"CodexWallpaper.Commands.{suffix}");
+            localPreview ? $"CodexWallpaper.Commands.Preview.{suffix}" : $"CodexWallpaper.Commands.{suffix}");
     }
 }
 

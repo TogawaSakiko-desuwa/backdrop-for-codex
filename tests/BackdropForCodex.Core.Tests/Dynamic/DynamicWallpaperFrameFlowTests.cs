@@ -65,6 +65,52 @@ public sealed class DynamicWallpaperFrameFlowTests
     }
 
     [Fact]
+    public void SixtyFpsAcceptsQuantizedCapturesWithoutRepeatingOrDrifting()
+    {
+        var pacer = new FixedPointWallpaperFramePacer(60);
+        pacer.Start(TimeSpan.Zero);
+        for (var i = 1; i <= 60 * 60; i++)
+        {
+            var refresh = i * 90 / 60;
+            var arrival = TimeSpan.FromTicks((long)refresh * TimeSpan.TicksPerSecond / 90);
+            Assert.True(pacer.TryTakeDueSample(arrival, out _, out var reanchored, hasNewFrame: true));
+            Assert.False(reanchored);
+            Assert.False(pacer.TryTakeDueSample(arrival, out var wait, out _, hasNewFrame: false));
+            Assert.True(wait > TimeSpan.Zero);
+        }
+
+        // An early capture never moves the clock. A quiet source gets a bounded
+        // grace period, then the same surface is sent to keep playback alive.
+        var minute = TimeSpan.FromMinutes(1);
+        Assert.False(pacer.TryTakeDueSample(minute, out var remaining, out _));
+        Assert.Equal(TimeSpan.FromMilliseconds(25), remaining);
+        Assert.True(pacer.TryTakeDueSample(minute + remaining, out _, out _));
+    }
+
+    [Fact]
+    public void SixtyFpsLimitsFasterSourcesAndReanchorsAfterSuspension()
+    {
+        var pacer = new FixedPointWallpaperFramePacer(60);
+        pacer.Start(TimeSpan.Zero);
+        var taken = 0;
+        for (var frame = 1; frame <= 1200; frame++)
+        {
+            var now = TimeSpan.FromTicks(frame * (long)TimeSpan.TicksPerSecond / 120);
+            if (pacer.TryTakeDueSample(now, out _, out _, hasNewFrame: true))
+            {
+                taken++;
+            }
+        }
+
+        Assert.Equal(600, taken);
+        var resumed = TimeSpan.FromSeconds(30);
+        Assert.True(pacer.TryTakeDueSample(resumed, out _, out var reanchored, hasNewFrame: true));
+        Assert.True(reanchored);
+        Assert.False(pacer.TryTakeDueSample(resumed, out var delay, out _, hasNewFrame: true));
+        Assert.InRange(delay, TimeSpan.FromMilliseconds(8), TimeSpan.FromMilliseconds(9));
+    }
+
+    [Fact]
     public void FixedPointPacerHandsOutMissedSlotsOnTheAbsoluteClock()
     {
         var pacer = new FixedPointWallpaperFramePacer(frameRate: 15);

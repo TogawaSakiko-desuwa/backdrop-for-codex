@@ -41,6 +41,9 @@
   <data name="Dialog_RenameProfileTitle" xml:space="preserve"><value>Rename profile</value></data>
   <data name="Action_DeleteProfile" xml:space="preserve"><value>Delete</value></data>
   <data name="Action_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Action_MinimizeWindow" xml:space="preserve"><value>Minimize</value></data>
+  <data name="Action_MaximizeWindow" xml:space="preserve"><value>Maximize</value></data>
+  <data name="Action_RestoreWindow" xml:space="preserve"><value>Restore</value></data>
   <data name="Action_Confirm" xml:space="preserve"><value>Confirm</value></data>
   <data name="Action_GotIt" xml:space="preserve"><value>Got it</value></data>
   <data name="Action_Reset" xml:space="preserve"><value>Reset</value></data>
@@ -106,6 +109,8 @@
   <data name="Section_About" xml:space="preserve"><value>About</value></data>
   <data name="Section_DangerZone" xml:space="preserve"><value>Danger zone</value></data>
   <data name="Label_Fit" xml:space="preserve"><value>Media fit</value></data>
+  <data name="Label_SceneQuality" xml:space="preserve"><value>Scene quality</value></data>
+  <data name="SceneQuality_Auto" xml:space="preserve"><value>Auto</value></data>
   <data name="Label_Focus" xml:space="preserve"><value>Crop focus</value></data>
   <data name="Hint_FocusControl" xml:space="preserve"><value>Drag the marker or use the arrow keys. Hold Shift for larger steps.</value></data>
   <data name="Action_CenterFocus" xml:space="preserve"><value>Center</value></data>
@@ -144,8 +149,7 @@
   <data name="Profile_RenamePrompt" xml:space="preserve"><value>Enter a profile name (1–128 characters).</value></data>
   <data name="Profile_NameRequired" xml:space="preserve"><value>The profile name cannot be empty.</value></data>
   <data name="Profile_DeleteTitle" xml:space="preserve"><value>Delete profile?</value></data>
-  <data name="Profile_DeleteMessage" xml:space="preserve"><value>"{0}" will be deleted. Regions using it will be rebound to "{1}". Media remains in the catalog.</value></data>
-  <data name="Workspace_DraftUnsaved" xml:space="preserve"><value>Draft has unsaved changes</value></data>
+  <data name="Workspace_DraftUnsaved" xml:space="preserve"><value>Unsaved changes</value></data>
   <data name="Workspace_SavedNotActive" xml:space="preserve"><value>Saved, not activated</value></data>
   <data name="Workspace_MediaActive" xml:space="preserve"><value>Media running</value></data>
   <data name="Workspace_Official" xml:space="preserve"><value>Official background</value></data>
@@ -156,8 +160,6 @@
   <data name="Hint_SupportedFormats" xml:space="preserve"><value>PNG, JPEG, WebP, MP4, or WebM</value></data>
   <data name="Hint_NoMedia" xml:space="preserve"><value>Choose an image or video as the background</value></data>
   <data name="Preview_Unavailable_Title" xml:space="preserve"><value>Preview unavailable</value></data>
-  <data name="Preview_Unavailable_Message" xml:space="preserve"><value>This source cannot be previewed here. It can still be applied.</value></data>
-  <data name="Hint_NoRecentMedia" xml:space="preserve"><value>No recent media yet.</value></data>
   <data name="Hint_MissingMedia" xml:space="preserve"><value>This file is no longer available on this device.</value></data>
   <data name="Hint_MissingMediaCompact" xml:space="preserve"><value>Missing</value></data>
   <data name="Status_Ready" xml:space="preserve"><value>Ready</value></data>
@@ -241,8 +243,8 @@
   <data name="Settings_RiskSummary" xml:space="preserve"><value>Enhanced launch uses a debugging connection available only on this device.</value></data>
   <data name="Risk_Detail" xml:space="preserve"><value>The connection remains open until Codex exits. Before applying a wallpaper, Backdrop verifies the official app, running process, Windows session, connection, and target Codex window.</value></data>
   <data name="Risk_Acknowledgement" xml:space="preserve"><value>I understand and want to continue</value></data>
-  <data name="Risk_AcknowledgementSaved" xml:space="preserve"><value>Acknowledgement saved</value></data>
-  <data name="Risk_NotAcknowledged" xml:space="preserve"><value>Not confirmed. You will be asked before enhanced launch.</value></data>
+  <data name="Risk_AcknowledgementSaved" xml:space="preserve"><value>Confirmed</value></data>
+  <data name="Risk_NotAcknowledged" xml:space="preserve"><value>Unconfirmed</value></data>
   <data name="Risk_Revoked" xml:space="preserve"><value>The acknowledgement has been revoked. You will be asked again before the next enhanced launch.</value></data>
   <data name="Settings_ProtectedPreferencesFuture" xml:space="preserve"><value>App preferences use newer schema version {0} and are read-only. Use Reset app to replace them.</value></data>
   <data name="Settings_ProtectedPreferencesUnreadable" xml:space="preserve"><value>App preferences could not be safely read and are protected from replacement. Use Reset app to replace them.</value></data>
@@ -256,7 +258,7 @@
   <data name="Settings_Licenses" xml:space="preserve"><value>Open-source licenses</value></data>
   <data name="Settings_ThirdPartyNotices" xml:space="preserve"><value>Full notices are included in THIRD_PARTY_NOTICES.md.</value></data>
   <data name="Settings_ResetTitle" xml:space="preserve"><value>Reset Backdrop for Codex?</value></data>
-  <data name="Settings_ResetDescription" xml:space="preserve"><value>This restores the official background and permanently deletes all app settings, recent media, protected backups, enhanced-launch confirmation, appearance preferences, and the enhanced shortcut created by Backdrop.</value></data>
+  <data name="Settings_ResetDescription" xml:space="preserve"><value>Restore the official background and delete this version’s settings, recent items, migration backups and shortcut.</value></data>
   <data name="Settings_ResetSummary" xml:space="preserve"><value>Restore the official background and permanently delete all app settings, recent media, acknowledgements, preferences, shortcuts, and protected backups.</value></data>
   <data name="Exit_DirtyTitle" xml:space="preserve"><value>Discard draft and exit?</value></data>
   <data name="Exit_DirtyMessage" xml:space="preserve"><value>The current profile draft has unsaved changes. Exit will discard them without applying.</value></data>
@@ -273,7 +275,7 @@
   <data name="Tray_FirstCloseTitle" xml:space="preserve"><value>Still running</value></data>
   <data name="Tray_FirstCloseMessage" xml:space="preserve"><value>Backdrop for Codex moved to the notification area so the wallpaper can stay active.</value></data>
   <data name="Error_Title" xml:space="preserve"><value>Something needs attention</value></data>
-  <data name="Error_InstanceAlreadyRunning_Message" xml:space="preserve"><value>Backdrop for Codex is already running, but its notification-area instance could not be reached. Open it from the notification area and retry.</value></data>
+  <data name="Error_InstanceAlreadyRunning_Message" xml:space="preserve"><value>Exit Backdrop from the notification area and try again.</value></data>
   <data name="Error_ShutdownCleanupFailed_Message" xml:space="preserve"><value>The official background could not be confirmed before exit. Exit Codex completely to close the local debugging connection.</value></data>
   <data name="Error_StartupFailed_Message" xml:space="preserve"><value>Backdrop for Codex could not start. Confirm this is Windows 11 x64 and retry.</value></data>
   <data name="Error_Unexpected_Message" xml:space="preserve"><value>The action could not be completed.</value></data>
@@ -342,4 +344,133 @@
   <data name="Section_Composition" xml:space="preserve"><value>Composition</value></data>
   <data name="Section_Readability" xml:space="preserve"><value>Readability</value></data>
   <data name="Hint_DropTarget" xml:space="preserve"><value>Drop to use it here</value></data>
+  <data name="Region_Enable" xml:space="preserve"><value>Switch by page</value></data>
+  <data name="Region_Help" xml:space="preserve"><value>Other pages use your global profile.</value></data>
+  <data name="Region_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="Region_Conversation" xml:space="preserve"><value>Conversation</value></data>
+  <data name="Region_Global" xml:space="preserve"><value>Global</value></data>
+  <data name="Region_FollowGlobal" xml:space="preserve"><value>Use global profile</value></data>
+  <data name="Region_OfficialChoice" xml:space="preserve"><value>{0} · Official</value></data>
+  <data name="Region_GlobalHint" xml:space="preserve"><value>Global · {0}</value></data>
+  <data name="Region_DynamicHint" xml:space="preserve"><value>Switching pauses for Scene and Web profiles.</value></data>
+  <data name="Region_FallbackOfficial" xml:space="preserve"><value>Media unavailable · Official background</value></data>
+  <data name="Region_FallbackGlobal" xml:space="preserve"><value>Media unavailable · Using global profile</value></data>
+  <data name="Region_FallbackHelp" xml:space="preserve"><value>Check the media and apply again. Applying also saves any draft edits.</value></data>
+  <data name="Region_ActiveTitle" xml:space="preserve"><value>Page switching enabled</value></data>
+  <data name="Region_UnavailableTitle" xml:space="preserve"><value>Page recognition unavailable</value></data>
+  <data name="Region_UnavailableMessage" xml:space="preserve"><value>Using the global profile. Apply again when the Codex workspace is visible.</value></data>
+  <data name="Region_ActiveMessage" xml:space="preserve"><value>Other pages use the global profile. Restore the official background to stop switching.</value></data>
+  <data name="Region_ShortcutFailed" xml:space="preserve"><value>The desktop shortcut could not be updated. You can retry it.</value></data>
+  <data name="Studio_Title" xml:space="preserve"><value>Wallpaper studio</value></data>
+  <data name="Studio_Pattern" xml:space="preserve"><value>Design</value></data>
+  <data name="Studio_Palette" xml:space="preserve"><value>Palette</value></data>
+  <data name="Studio_Pattern_Ridges" xml:space="preserve"><value>Dawn</value></data>
+  <data name="Studio_Pattern_Silk" xml:space="preserve"><value>Silk</value></data>
+  <data name="Studio_Pattern_Aurora" xml:space="preserve"><value>Aurora</value></data>
+  <data name="Studio_Pattern_Orbit" xml:space="preserve"><value>Orbit</value></data>
+  <data name="Studio_Palette_Dusk" xml:space="preserve"><value>Dusk</value></data>
+  <data name="Studio_Palette_Ocean" xml:space="preserve"><value>Ocean</value></data>
+  <data name="Studio_Palette_Iris" xml:space="preserve"><value>Iris</value></data>
+  <data name="Studio_Palette_Ember" xml:space="preserve"><value>Amber</value></data>
+  <data name="Studio_Palette_Lagoon" xml:space="preserve"><value>Lagoon</value></data>
+  <data name="Studio_Palette_Forest" xml:space="preserve"><value>Forest</value></data>
+  <data name="Studio_Palette_Clay" xml:space="preserve"><value>Clay</value></data>
+  <data name="Studio_Palette_Moon" xml:space="preserve"><value>Moonlit</value></data>
+  <data name="Studio_Hue" xml:space="preserve"><value>Hue</value></data>
+  <data name="Studio_Brightness" xml:space="preserve"><value>Brightness</value></data>
+  <data name="Studio_Back" xml:space="preserve"><value>Back to preview</value></data>
+  <data name="Studio_Reset" xml:space="preserve"><value>Reset design</value></data>
+  <data name="Studio_Vary" xml:space="preserve"><value>New variation</value></data>
+  <data name="Studio_Resolution" xml:space="preserve"><value>Resolution</value></data>
+  <data name="Studio_Render" xml:space="preserve"><value>Save and use</value></data>
+  <data name="Studio_Png" xml:space="preserve"><value>PNG image|*.png</value></data>
+  <data name="Studio_PreviewFailed" xml:space="preserve"><value>Preview unavailable</value></data>
+  <data name="Studio_WriteFailed" xml:space="preserve"><value>Try another folder or file name.</value></data>
+  <data name="Studio_Exporting" xml:space="preserve"><value>Saving…</value></data>
+  <data name="Studio_OpenFile" xml:space="preserve"><value>Open file</value></data>
+  <data name="Action_Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Action_SaveShortcut" xml:space="preserve"><value>Save (Ctrl+S)</value></data>
+  <data name="Workspace_SavedPending" xml:space="preserve"><value>Saved · Pending</value></data>
+  <data name="Action_Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Action_Redo" xml:space="preserve"><value>Redo</value></data>
+  <data name="Action_UndoShortcut" xml:space="preserve"><value>Undo (Ctrl+Z)</value></data>
+  <data name="Action_RedoShortcut" xml:space="preserve"><value>Redo (Ctrl+Y)</value></data>
+  <data name="Preview_Split" xml:space="preserve"><value>Comparison divider</value></data>
+  <data name="Preview_Dark" xml:space="preserve"><value>Dark preview</value></data>
+  <data name="Preview_Light" xml:space="preserve"><value>Light preview</value></data>
+  <data name="Preview_Compare" xml:space="preserve"><value>Compare with original</value></data>
+  <data name="Preview_Expand" xml:space="preserve"><value>Expand preview</value></data>
+  <data name="Preview_Restore" xml:space="preserve"><value>Back to editor (Esc)</value></data>
+  <data name="Preset_Clear" xml:space="preserve"><value>Clear</value></data>
+  <data name="Preset_Balanced" xml:space="preserve"><value>Balanced</value></data>
+  <data name="Preset_Frost" xml:space="preserve"><value>Frost</value></data>
+  <data name="Preset_Focus" xml:space="preserve"><value>Focus</value></data>
+  <data name="Preset_Custom" xml:space="preserve"><value>Custom</value></data>
+  <data name="Preset_Choose" xml:space="preserve"><value>Readability presets</value></data>
+  <data name="Gallery_Title" xml:space="preserve"><value>Local gallery</value></data>
+  <data name="Gallery_Browse" xml:space="preserve"><value>Open folder</value></data>
+  <data name="Gallery_Search" xml:space="preserve"><value>Search files</value></data>
+  <data name="Gallery_All" xml:space="preserve"><value>All</value></data>
+  <data name="Gallery_Images" xml:space="preserve"><value>Images</value></data>
+  <data name="Gallery_Videos" xml:space="preserve"><value>Videos</value></data>
+  <data name="Gallery_Multiple" xml:space="preserve"><value>Select</value></data>
+  <data name="Gallery_Done" xml:space="preserve"><value>Done</value></data>
+  <data name="Gallery_SelectAll" xml:space="preserve"><value>Select all</value></data>
+  <data name="Gallery_Clear" xml:space="preserve"><value>Clear selection</value></data>
+  <data name="Gallery_Sort" xml:space="preserve"><value>Sort by</value></data>
+  <data name="Gallery_Name" xml:space="preserve"><value>Name</value></data>
+  <data name="Gallery_Newest" xml:space="preserve"><value>Newest</value></data>
+  <data name="Gallery_Shuffle" xml:space="preserve"><value>Pick at random</value></data>
+  <data name="Gallery_Selected" xml:space="preserve"><value>{0} selected</value></data>
+  <data name="Gallery_Use" xml:space="preserve"><value>Use wallpaper</value></data>
+  <data name="Gallery_Create" xml:space="preserve"><value>Create profiles</value></data>
+  <data name="Gallery_CreateSingle" xml:space="preserve"><value>New profile</value></data>
+  <data name="Gallery_NoFiles" xml:space="preserve"><value>No images or videos</value></data>
+  <data name="Gallery_NoResults" xml:space="preserve"><value>No matches</value></data>
+  <data name="Gallery_Unavailable" xml:space="preserve"><value>Folder unavailable</value></data>
+  <data name="Gallery_ReadError" xml:space="preserve"><value>Can’t open {0}</value></data>
+  <data name="Gallery_SaveLimit" xml:space="preserve"><value>Select fewer files</value></data>
+  <data name="Gallery_Retry" xml:space="preserve"><value>Selection changed. Try again.</value></data>
+  <data name="Gallery_ShowingLimit" xml:space="preserve"><value>Showing the first {0} files</value></data>
+  <data name="Gallery_FailedCount" xml:space="preserve"><value>{0} unavailable</value></data>
+  <data name="Gallery_Preview" xml:space="preserve"><value>Preview</value></data>
+  <data name="Gallery_Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Gallery_Next" xml:space="preserve"><value>Next</value></data>
+  <data name="Gallery_Play" xml:space="preserve"><value>Play</value></data>
+  <data name="Gallery_Pause" xml:space="preserve"><value>Pause</value></data>
+  <data name="ProfileLibrary_Title" xml:space="preserve"><value>Profile library</value></data>
+  <data name="ProfileLibrary_Search" xml:space="preserve"><value>Search profiles or files</value></data>
+  <data name="ProfileLibrary_Current" xml:space="preserve"><value>Global</value></data>
+  <data name="ProfileLibrary_Dynamic" xml:space="preserve"><value>Live</value></data>
+  <data name="ProfileLibrary_Missing" xml:space="preserve"><value>Missing</value></data>
+  <data name="ProfileLibrary_Front" xml:space="preserve"><value>Move to front</value></data>
+  <data name="ProfileLibrary_Open" xml:space="preserve"><value>Use profile</value></data>
+  <data name="ProfileLibrary_Look" xml:space="preserve"><value>Appearance</value></data>
+  <data name="ProfileLibrary_DeleteMany" xml:space="preserve"><value>Delete {0} profiles?</value></data>
+  <data name="ProfileLibrary_Replaced" xml:space="preserve"><value>Switch affected pages to “{0}”.</value></data>
+  <data name="ProfileLibrary_Locate" xml:space="preserve"><value>Locate file</value></data>
+  <data name="ProfileLibrary_MatchFolder" xml:space="preserve"><value>Match folder</value></data>
+  <data name="ProfileLibrary_Relink" xml:space="preserve"><value>Relink</value></data>
+  <data name="ProfileLibrary_RelinkReview" xml:space="preserve"><value>Matched {0} of {1} profiles</value></data>
+  <data name="ProfileLibrary_NoMatch" xml:space="preserve"><value>No matching files</value></data>
+  <data name="Settings_Revoke" xml:space="preserve"><value>Revoke</value></data>
+  <data name="Source_ClearFilters" xml:space="preserve"><value>Clear filters</value></data>
+  <data name="Preview_Aspect" xml:space="preserve"><value>Preview aspect ratio</value></data>
+  <data name="ProfileBackup_Title" xml:space="preserve"><value>Local profile backup</value></data>
+  <data name="ProfileBackup_Save" xml:space="preserve"><value>Back up</value></data>
+  <data name="ProfileBackup_Restore" xml:space="preserve"><value>Restore</value></data>
+  <data name="ProfileBackup_Filter" xml:space="preserve"><value>Backdrop profiles (*.backdrop)|*.backdrop</value></data>
+  <data name="ProfileBackup_SaveTitle" xml:space="preserve"><value>Back up profiles for this Windows account</value></data>
+  <data name="ProfileBackup_RestoreTitle" xml:space="preserve"><value>Restore a local profile backup</value></data>
+  <data name="ProfileBackup_Confirm" xml:space="preserve"><value>Replace your draft with {0} profiles?</value></data>
+  <data name="ProfileBackup_ConfirmOne" xml:space="preserve"><value>Replace your draft with one profile?</value></data>
+  <data name="ProfileBackup_Load" xml:space="preserve"><value>Load draft</value></data>
+  <data name="ProfileBackup_Written" xml:space="preserve"><value>Profiles backed up</value></data>
+  <data name="ProfileBackup_NoChange" xml:space="preserve"><value>Profiles already match</value></data>
+  <data name="ProfileBackup_WriteFailed" xml:space="preserve"><value>Couldn’t save the backup</value></data>
+  <data name="ProfileBackup_ReadFailed" xml:space="preserve"><value>Couldn’t open this backup</value></data>
+  <data name="ProfileBackup_Import" xml:space="preserve"><value>From stable</value></data>
+  <data name="ProfileBackup_ImportConfirm" xml:space="preserve"><value>Replace the draft with {0} profiles from the stable release?</value></data>
+  <data name="ProfileBackup_ImportConfirmOne" xml:space="preserve"><value>Replace the draft with 1 profile from the stable release?</value></data>
+  <data name="ProfileBackup_ImportFailed" xml:space="preserve"><value>Couldn’t read the stable profiles</value></data>
 </root>

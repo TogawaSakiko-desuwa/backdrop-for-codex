@@ -1,3 +1,4 @@
+using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Dynamic;
 using BackdropForCodex.Core.Injection;
 using BackdropForCodex.Core.Tests.Infrastructure;
@@ -29,6 +30,191 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
         Assert.DoesNotContain("__BACKDROP_FOR_CODEX_", prepare, StringComparison.Ordinal);
         Assert.DoesNotContain("__BACKDROP_FOR_CODEX_", append, StringComparison.Ordinal);
         Assert.Contains("AAEC/w==", append, StringComparison.Ordinal);
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task ModuleClasses_StreamSkipsDisabledSurfacesOnStartupAndDowngrade()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            await page.EvaluateExpressionAsync("document.body.insertAdjacentHTML('afterbegin', '<div id=\"root\"></div>')");
+            const long generation = 1203;
+            var declared = PresentationContractCatalog.CreateFullySupportedCapabilities();
+            var unavailable = CompatibilityCapability.Disabled(CompatibilityCapabilityReasonCode.StructuralProbeFailed);
+            var reduced = declared.DowngradeWith(new CompatibilityCapabilities(
+                declared.Global, declared.Regions, unavailable, declared.Audio, unavailable));
+            const string Reduced = """
+                (() => {
+                  const state = globalThis.__codexWallpaperOwnedState_v1;
+                  const rules = [...state.style.sheet.cssRules].flatMap(r => [...(r.cssRules || [])]);
+                  return !state.stopModuleIndex && state.root.dataset.codexWallpaperContrastFallback === 'true' &&
+                    !rules.some(r => r.selectorText?.includes('[class^="_tableContainer_"]'));
+                })()
+                """;
+            await page.EvaluateExpressionAsync<PrepareReceipt>(
+                InjectionScriptBuilder.BuildPrepareEncodedStream(Options(generation), Descriptor(generation), reduced));
+            await AppendStartupAsync(page, generation);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(Reduced));
+
+            await PublishAsync(page, generation + 1);
+            Assert.False(await page.EvaluateExpressionAsync<bool>(Reduced));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildCapabilityDowngrade(generation + 1, reduced)));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(Reduced));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildCleanupEncodedStream(generation + 1)));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task ModuleClasses_StreamTracksOnlyPublishedGenerationAndFallsBackForUnknownTokens()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            await page.EvaluateExpressionAsync("""
+                document.body.insertAdjacentHTML('afterbegin', '<div id="root"><main></main></div>');
+                """);
+            const long generation = 1201;
+            await PublishAsync(page, generation);
+            const string Active = """
+                (() => {
+                  const state = globalThis.__codexWallpaperOwnedState_v1;
+                  const rules = [...state.style.sheet.cssRules].flatMap(r => [...(r.cssRules || [])]);
+                  return typeof state.stopModuleIndex === 'function' && !rules.some(r =>
+                    r.selectorText?.includes('[class~="@container/app-shell-detail-panel"]') ||
+                    r.selectorText?.includes('[class^="_TableWrapper_"]'));
+                })()
+                """;
+            Assert.True(await page.EvaluateExpressionAsync<bool>(Active));
+
+            await page.EvaluateExpressionAsync("""
+                globalThis.previous = globalThis.__codexWallpaperOwnedState_v1;
+                document.querySelector('#root main').innerHTML =
+                  '<div data-response-annotation-conversation data-response-annotation-target id="response">' +
+                  '<div data-markdown-table="true" data-wide-block><div class="_TableScroller_a">' +
+                  '<div class="_TableWrapper_a"><table class="_Table_a"></table></div></div></div></div>';
+                """);
+            const string Wide = "getComputedStyle(document.querySelector('#response'), '::before').backdropFilter !== 'none'";
+            Assert.True(await page.EvaluateExpressionAsync<bool>(Wide));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(Active));
+
+            await PublishAsync(page, generation + 1);
+            Assert.True(await page.EvaluateExpressionAsync<bool>("previous.cleaned && !previous.stopModuleIndex"));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(Active));
+            await page.EvaluateExpressionAsync("document.querySelector('table').className = '_Table_a:unsupported'");
+            Assert.False(await page.EvaluateExpressionAsync<bool>(Active));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(Wide));
+            await page.EvaluateExpressionAsync("document.querySelector('table').className = 'ordinary'");
+            Assert.False(await page.EvaluateExpressionAsync<bool>(Wide));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildCleanupEncodedStream(generation + 1)));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task PageSink_AppendsBinaryArgumentsThroughBothDecodersWithoutChangingBytes()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            const long generation = 709;
+            await using var sink = new PuppeteerEncodedWallpaperPageSink(page);
+            Assert.True((await sink.PrepareAsync(Options(generation), Descriptor(generation))).Prepared);
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const original = TestSourceBuffer.prototype.appendBuffer;
+                  TestSourceBuffer.prototype.appendBuffer = function (bytes) {
+                    globalThis.__testMse.lastBytes = [bytes.length, bytes[0], bytes[1], bytes[2], bytes.at(-1)];
+                    return original.call(this, bytes);
+                  };
+                  globalThis.__testMse.atob = globalThis.atob;
+                  if (typeof Uint8Array.fromBase64 === 'function') {
+                    globalThis.atob = () => { throw new Error('unexpected binary string'); };
+                  }
+                })()
+                """);
+            byte[] bytes = new byte[256 * 1024 + 1];
+            bytes[0] = 251;
+            bytes[1] = 255;
+            bytes[^1] = 177;
+            const string LastBytes = "globalThis.__testMse.lastBytes";
+            int[] expected = [bytes.Length, 251, 255, 0, 177];
+            var init = await sink.AppendAsync(Segment(
+                generation, 0, EncodedWallpaperSegmentKind.Initialization, false, bytes));
+            Assert.True(init.Appended);
+            Assert.False(init.Published);
+            Assert.False(init.PageHidden);
+            Assert.Equal(expected, await page.EvaluateExpressionAsync<int[]>(LastBytes));
+
+            await page.EvaluateExpressionAsync("""
+                globalThis.atob = globalThis.__testMse.atob;
+                Uint8Array.fromBase64 = undefined;
+                Object.defineProperty(document, "hidden", { value: true, configurable: true });
+                """);
+            var key = await sink.AppendAsync(Segment(
+                generation, 1, EncodedWallpaperSegmentKind.Media, true, bytes));
+            Assert.True(key.Published);
+            Assert.True(key.PageHidden);
+            Assert.Equal(expected, await page.EvaluateExpressionAsync<int[]>(LastBytes));
+            Assert.True(await sink.CleanupAsync(generation));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task PageSink_PublishesLargeSegmentsOnceAndIgnoresCancelledTransfers()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            const long generation = 710;
+            await using var sink = new PuppeteerEncodedWallpaperPageSink(page);
+            Assert.True((await sink.PrepareAsync(Options(generation), Descriptor(generation))).Prepared);
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  const original = TestSourceBuffer.prototype.appendBuffer;
+                  globalThis.__testMse.received = [];
+                  TestSourceBuffer.prototype.appendBuffer = function (bytes) {
+                    const exact = bytes.every((b, i) => b === ((i * 29 + (i >>> 10)) & 255));
+                    globalThis.__testMse.received.push(exact ? bytes.length : -1);
+                    return original.call(this, bytes);
+                  };
+                })()
+                """);
+
+            byte[] bytes = new byte[2 * 1024 * 1024 + 3];
+            for (var i = 0; i < bytes.Length; i++)
+            {
+                bytes[i] = (byte)((i * 29 + (i >> 10)) & 255);
+            }
+
+            var init = Segment(generation, 0, EncodedWallpaperSegmentKind.Initialization, false, bytes.AsMemory(0, 7));
+            var media = Segment(generation, 1, EncodedWallpaperSegmentKind.Media, true, bytes);
+            const string Received = "globalThis.__testMse.received";
+
+            Assert.True((await sink.AppendAsync(init)).Appended);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => sink.AppendAsync(media, new CancellationToken(canceled: true)));
+            Assert.Equal(7, Assert.Single(await page.EvaluateExpressionAsync<int[]>(Received)));
+
+            int[] expected = [7, bytes.Length];
+            var result = await sink.AppendAsync(media);
+            Assert.True(result.Appended);
+            Assert.True(result.Published);
+            Assert.Equal(media.Sequence, result.Sequence);
+            Assert.Equal(expected, await page.EvaluateExpressionAsync<int[]>(Received));
+
+            Assert.True(await sink.CleanupAsync(generation));
+            var stale = await sink.AppendAsync(media);
+            Assert.False(stale.Appended);
+            Assert.Equal("generation-not-owned", stale.Reason);
+            Assert.Equal(expected, await page.EvaluateExpressionAsync<int[]>(Received));
+        });
     }
 
     [BrowserContractFact]
@@ -182,6 +368,53 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
 
     [BrowserContractFact]
     [Trait("Category", "BrowserContract")]
+    public async Task HiddenSceneRetainsALiveWindowAndResumesNearTheTailWithoutOverridingHostPause()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            const long generation = 906;
+            await PublishAsync(page, generation);
+            var stateKey = System.Text.Json.JsonSerializer.Serialize(InjectionScriptBuilder.StateProperty);
+            await page.EvaluateExpressionAsync(
+                $$"""
+                (() => {
+                  const state = globalThis[{{stateKey}}];
+                  Object.defineProperty(state.media, "currentTime", { value: 1, writable: true });
+                  Object.defineProperty(document, "hidden", { value: true, configurable: true });
+                  globalThis.__testMse.ranges = [[0, 5], [45, 61]];
+                  document.dispatchEvent(new Event("visibilitychange"));
+                })()
+                """);
+            var receipt = await page.EvaluateExpressionAsync<AppendReceipt>(
+                InjectionScriptBuilder.BuildAppendEncodedStream(
+                    Segment(generation, 2, EncodedWallpaperSegmentKind.Media, true, new byte[] { 3 })));
+            Assert.True(receipt.Appended);
+            var hidden = await ReadStateAsync(page);
+            Assert.Equal(1, hidden.RemoveCount);
+            Assert.InRange(hidden.LastRemovedEnd, 48.9, 49.1);
+            var position = $"globalThis[{stateKey}].media.currentTime";
+            Assert.Equal(1, await page.EvaluateExpressionAsync<double>(position));
+
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildSetEncodedStreamPaused(generation, paused: true)));
+            await page.EvaluateExpressionAsync("""
+                Object.defineProperty(document, "hidden", { value: false, configurable: true });
+                document.dispatchEvent(new Event("visibilitychange"));
+                """);
+            Assert.Equal(1, await page.EvaluateExpressionAsync<double>(position));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildSetEncodedStreamPaused(generation, paused: false)));
+            Assert.InRange(await page.EvaluateExpressionAsync<double>(position), 59, 60.9);
+
+            await page.EvaluateExpressionAsync($"{position} = 59.5");
+            await page.EvaluateExpressionAsync("document.dispatchEvent(new Event('visibilitychange'))");
+            Assert.Equal(59.5, await page.EvaluateExpressionAsync<double>(position));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
     public async Task QuotaExceededRetriesOnceAfterRemovingOwnedPlaybackHistory()
     {
         await EdgeBrowserContractHarness.WithPageAsync(async page =>
@@ -249,6 +482,138 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
             Assert.Equal(whilePaused.PlayCount + 1, after.PlayCount);
             Assert.False(after.HostPaused);
         });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task PrerollShowsTheFirstFrameAndStartsAsSoonAsContiguousVideoIsReady()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallPrerollClockAsync(page);
+            const long generation = 907;
+            await page.EvaluateExpressionAsync("__testMse.ranges = [[0, 0.3]]");
+            await PublishAsync(page, generation);
+
+            var published = await ReadStateAsync(page);
+            Assert.Equal(generation, published.ActiveGeneration);
+            Assert.Equal(0, published.PlayCount);
+            Assert.False(await page.EvaluateExpressionAsync<bool>("document.querySelector('video').autoplay"));
+
+            await page.EvaluateExpressionAsync("__testMse.ranges = [[0, 0.9], [2, 4]]");
+            await page.EvaluateExpressionAsync<AppendReceipt>(
+                InjectionScriptBuilder.BuildAppendEncodedStream(
+                    Segment(generation, 2, EncodedWallpaperSegmentKind.Media, false, new byte[] { 3 })));
+            Assert.Equal(0, (await ReadStateAsync(page)).PlayCount);
+
+            await page.EvaluateExpressionAsync("__testMse.ranges = [[0, 1.5]]");
+            await page.EvaluateExpressionAsync<AppendReceipt>(
+                InjectionScriptBuilder.BuildAppendEncodedStream(
+                    Segment(generation, 3, EncodedWallpaperSegmentKind.Media, true, new byte[] { 4 })));
+            Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
+            Assert.Equal(0, await page.EvaluateExpressionAsync<int>("__testMse.timeouts.size"));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task PrerollHasABoundedWaitAndDoesNotReplayOnLaterAppends()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallPrerollClockAsync(page);
+            const long generation = 908;
+            await page.EvaluateExpressionAsync("__testMse.ranges = [[0, 0.4]]");
+            await PublishAsync(page, generation);
+            Assert.Equal(0, (await ReadStateAsync(page)).PlayCount);
+            await page.EvaluateExpressionAsync("__testMse.advance(850)");
+            Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
+
+            await page.EvaluateExpressionAsync("__testMse.ranges = [[0, 3]]");
+            await page.EvaluateExpressionAsync<AppendReceipt>(
+                InjectionScriptBuilder.BuildAppendEncodedStream(
+                    Segment(generation, 2, EncodedWallpaperSegmentKind.Media, true, new byte[] { 3 })));
+            Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
+            await PublishAsync(page, generation + 1);
+            Assert.Equal(2, (await ReadStateAsync(page)).PlayCount);
+            Assert.Equal(0, await page.EvaluateExpressionAsync<int>("__testMse.timeouts.size"));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task PrerollIsCancelledByPauseAndCleanup()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallPrerollClockAsync(page);
+            const long generation = 909;
+            await page.EvaluateExpressionAsync("__testMse.ranges = [[0, 0.5]]");
+            await PublishAsync(page, generation);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildSetEncodedStreamPaused(generation, paused: true)));
+            Assert.Equal(0, await page.EvaluateExpressionAsync<int>("__testMse.timeouts.size"));
+            await page.EvaluateExpressionAsync("__testMse.advance(2000)");
+            Assert.Equal(0, (await ReadStateAsync(page)).PlayCount);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildSetEncodedStreamPaused(generation, paused: false)));
+            Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
+
+            await PublishAsync(page, generation + 1);
+            Assert.Equal(1, await page.EvaluateExpressionAsync<int>("__testMse.timeouts.size"));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildCleanupEncodedStream(generation + 1)));
+            Assert.Equal(0, await page.EvaluateExpressionAsync<int>("__testMse.timeouts.size"));
+            await page.EvaluateExpressionAsync("__testMse.advance(2000)");
+            Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task PrerollReleasesOnHideWithoutWaitingForAThrottledTimer()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallPrerollClockAsync(page);
+            const long generation = 911;
+            await page.EvaluateExpressionAsync("__testMse.ranges = [[0, 0.3]]");
+            await PublishAsync(page, generation);
+            Assert.Equal(0, (await ReadStateAsync(page)).PlayCount);
+
+            await page.EvaluateExpressionAsync(
+                """
+                Object.defineProperty(document, "hidden", { value: true, configurable: true });
+                document.dispatchEvent(new Event("visibilitychange"));
+                """);
+            Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
+            Assert.Equal(0, await page.EvaluateExpressionAsync<int>("__testMse.timeouts.size"));
+            await page.EvaluateExpressionAsync("__testMse.advance(2000)");
+            Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
+        });
+    }
+
+    private static async Task InstallPrerollClockAsync(IPage page)
+    {
+        await InstallDeterministicMediaSourceAsync(page);
+        await page.EvaluateExpressionAsync(
+            """
+            (() => {
+              let id = 0;
+              const timers = __testMse.timeouts = new Map();
+              globalThis.setTimeout = (callback, delay) => {
+                timers.set(++id, { callback, delay });
+                return id;
+              };
+              globalThis.clearTimeout = key => timers.delete(key);
+              __testMse.advance = ms => {
+                for (const [key, task] of [...timers]) {
+                  task.delay -= ms;
+                  if (task.delay <= 0 && timers.delete(key)) task.callback();
+                }
+              };
+            })()
+            """);
     }
 
     private static async Task PublishAsync(IPage page, long generation)

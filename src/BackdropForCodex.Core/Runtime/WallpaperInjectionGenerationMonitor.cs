@@ -22,6 +22,7 @@ internal sealed class WallpaperInjectionGenerationMonitor
     private long _capabilityObservationGeneration;
     private WallpaperCompatibilitySnapshot _compatibilitySnapshot =
         WallpaperCompatibilitySnapshot.NotEvaluated;
+    private WallpaperCompatibilitySnapshot? _priorActiveSnapshot;
     private int _stopped;
 
     public WallpaperInjectionGenerationMonitor(
@@ -60,10 +61,28 @@ internal sealed class WallpaperInjectionGenerationMonitor
     {
         lock (_capabilitySync)
         {
+            _priorActiveSnapshot = _activeGeneration > 0 ? _compatibilitySnapshot : null;
             _capabilityObservationGeneration = 0;
             Volatile.Write(
                 ref _compatibilitySnapshot,
                 WallpaperCompatibilitySnapshot.NotEvaluated);
+        }
+    }
+
+    // A preparation failure can leave the prior verified session in charge. Its
+    // subsequent capability changes must still be accepted under its own generation.
+    public void ResumeActiveObservation()
+    {
+        lock (_capabilitySync)
+        {
+            if (_activeGeneration > 0 && _priorActiveSnapshot is { } snapshot &&
+                _compatibilitySnapshot.Security.Status != CodexSecurityStatus.Rejected)
+            {
+                _capabilityObservationGeneration = _activeGeneration;
+                Volatile.Write(ref _compatibilitySnapshot, snapshot);
+            }
+
+            _priorActiveSnapshot = null;
         }
     }
 
@@ -182,13 +201,18 @@ internal sealed class WallpaperInjectionGenerationMonitor
     public void MarkActive(long generation)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(generation);
-        Interlocked.Exchange(ref _activeGeneration, generation);
+        lock (_capabilitySync)
+        {
+            _priorActiveSnapshot = null;
+            Interlocked.Exchange(ref _activeGeneration, generation);
+        }
     }
 
     public void ClearActive()
     {
         lock (_capabilitySync)
         {
+            _priorActiveSnapshot = null;
             _capabilityObservationGeneration = 0;
             Interlocked.Exchange(ref _activeGeneration, 0);
         }

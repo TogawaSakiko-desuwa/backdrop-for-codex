@@ -145,8 +145,8 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
 
         var owner = ItemsControl.GetItemsOwner(this);
         var itemCount = owner?.Items.Count ?? 0;
-        var viewportWidth = ResolveViewportWidth(availableSize.Width);
-        var viewportHeight = ResolveViewportHeight(availableSize.Height);
+        var viewportWidth = double.IsFinite(availableSize.Width) ? availableSize.Width : ItemWidth;
+        var viewportHeight = double.IsFinite(availableSize.Height) ? availableSize.Height : ItemHeight;
         _itemsPerRow = Math.Max(1, (int)Math.Floor(viewportWidth / ItemWidth));
         var rowCount = itemCount == 0
             ? 0
@@ -158,7 +158,7 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
         if (itemCount == 0)
         {
             CleanupChildren(0, -1);
-            return availableSize;
+            return _viewport;
         }
 
         var firstRow = Math.Max(0, (int)Math.Floor(VerticalOffset / ItemHeight));
@@ -167,9 +167,11 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
             (int)Math.Ceiling((VerticalOffset + viewportHeight) / ItemHeight));
         var firstIndex = firstRow * _itemsPerRow;
         var lastIndex = Math.Min(itemCount - 1, ((lastRow + 1) * _itemsPerRow) - 1);
-        RealizeRange(firstIndex, lastIndex);
+        // Return old containers before requesting replacements. Even a jump to a
+        // disjoint range can use the same viewport-sized set of cards.
         CleanupChildren(firstIndex, lastIndex);
-        return availableSize;
+        RealizeRange(firstIndex, lastIndex);
+        return _viewport;
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -236,7 +238,8 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
                     continue;
                 }
 
-                if (newlyRealized)
+                if (newlyRealized || childIndex >= InternalChildren.Count ||
+                    !ReferenceEquals(InternalChildren[childIndex], child))
                 {
                     if (childIndex >= InternalChildren.Count)
                     {
@@ -257,6 +260,10 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
 
     private void CleanupChildren(int firstIndex, int lastIndex)
     {
+        var recycle = ItemsControl.GetItemsOwner(this) is { } owner &&
+            GetVirtualizationMode(owner) == VirtualizationMode.Recycling
+                ? ItemContainerGenerator as IRecyclingItemContainerGenerator
+                : null;
         for (var childIndex = InternalChildren.Count - 1; childIndex >= 0; childIndex--)
         {
             var position = new GeneratorPosition(childIndex, 0);
@@ -266,7 +273,15 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
                 continue;
             }
 
-            ItemContainerGenerator.Remove(position, 1);
+            if (recycle is not null)
+            {
+                recycle.Recycle(position, 1);
+            }
+            else
+            {
+                ItemContainerGenerator.Remove(position, 1);
+            }
+
             RemoveInternalChildRange(childIndex, 1);
         }
     }
@@ -285,12 +300,6 @@ public sealed class VirtualizingWrapPanel : VirtualizingPanel, IScrollInfo
             ScrollOwner?.InvalidateScrollInfo();
         }
     }
-
-    private static double ResolveViewportWidth(double width) =>
-        double.IsInfinity(width) || double.IsNaN(width) || width <= 0 ? 232 : width;
-
-    private static double ResolveViewportHeight(double height) =>
-        double.IsInfinity(height) || double.IsNaN(height) || height <= 0 ? 220 : height;
 
     private void ValidateCellSize()
     {

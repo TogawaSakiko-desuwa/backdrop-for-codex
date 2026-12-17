@@ -27,10 +27,35 @@ internal static class MediaThumbnailInvalidationHub
     private static Timer? _monitoringRetryTimer;
     private static long _nextGeneration;
     private static long _nextAccessSequence;
+    private static long _session;
     private static int _pendingRetryCount;
 
     internal static event EventHandler<MediaThumbnailSourceInvalidatedEventArgs>?
         SourceInvalidated;
+
+    internal static void Reset()
+    {
+        FileSystemWatcher[] watchers;
+        lock (StateLock)
+        {
+            _session++;
+            watchers = DirectoryWatchers.Values.Select(registration => registration.Watcher).ToArray();
+            DirectoryWatchers.Clear();
+            MonitoringGaps.Clear();
+            TrackedSources.Clear();
+            PendingRetryGenerations.Clear();
+            _pendingRetryCount = 0;
+            _monitoringRetryTimer?.Dispose();
+            _monitoringRetryTimer = null;
+            // Keep generation IDs monotonic so delayed retries and old cache entries
+            // cannot match a file selected again after the reset.
+        }
+
+        foreach (var watcher in watchers)
+        {
+            watcher.Dispose();
+        }
+    }
 
     /// <summary>
     /// Returns the source generation without touching the file system or creating a watcher.
@@ -63,8 +88,10 @@ internal static class MediaThumbnailInvalidationHub
 
         var directory = Path.GetDirectoryName(validatedPath);
         var needsWatcher = false;
+        long session;
         lock (StateLock)
         {
+            session = _session;
             var state = GetOrAddSource(sourceKey);
             if (!string.Equals(
                     state.MonitoredPath,
@@ -96,7 +123,7 @@ internal static class MediaThumbnailInvalidationHub
 
         if (needsWatcher)
         {
-            TryTrackDirectory(directory!);
+            TryTrackDirectory(directory!, session);
         }
 
         lock (StateLock)
@@ -179,7 +206,7 @@ internal static class MediaThumbnailInvalidationHub
         }
     }
 
-    private static void TryTrackDirectory(string directory)
+    private static void TryTrackDirectory(string directory, long session)
     {
         FileSystemWatcher? watcher = null;
         FileSystemWatcher? evictedWatcher = null;
@@ -205,7 +232,7 @@ internal static class MediaThumbnailInvalidationHub
 
             lock (StateLock)
             {
-                if (DirectoryWatchers.ContainsKey(directory))
+                if (_session != session || DirectoryWatchers.ContainsKey(directory))
                 {
                     return;
                 }
@@ -271,7 +298,7 @@ internal static class MediaThumbnailInvalidationHub
                 // Watcher_Error may already have removed an initializing registration and
                 // recorded the failure. A constructor failure has no registration, however, so
                 // an expired gap must be advanced instead of being left permanently due.
-                if (!DirectoryWatchers.ContainsKey(directory) &&
+                if (_session == session && !DirectoryWatchers.ContainsKey(directory) &&
                     (candidateRegistration is null ||
                         !MonitoringGaps.ContainsKey(directory)))
                 {

@@ -6,8 +6,7 @@
              xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:views="clr-namespace:BackdropForCodex.App.Views"
-             Focusable="False"
-             Style="{DynamicResource WorkbenchRootStyle}">
+             Focusable="False">
   <UserControl.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
@@ -210,7 +209,7 @@
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="64" />
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="28" />
+            <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
           <ContentControl Width="64"
                           Height="36"
@@ -254,8 +253,7 @@
             </TextBlock>
           </StackPanel>
           <ui:Button Grid.Column="2"
-                     Width="28"
-                     Height="28"
+                     VerticalAlignment="Center"
                      Padding="0"
                      Style="{StaticResource RecentRemoveButtonStyle}"
                      Command="{Binding RemoveRecentCommand, ElementName=Root}"
@@ -277,30 +275,30 @@
       </DataTemplate>
     </ResourceDictionary>
   </UserControl.Resources>
+  <UserControl.Style>
+    <Style TargetType="UserControl" BasedOn="{StaticResource WorkbenchRootStyle}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding RecentItemsSource, RelativeSource={RelativeSource Self}}" Value="{x:Null}">
+          <Setter Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding RecentItemsSource.Count, RelativeSource={RelativeSource Self}}" Value="0">
+          <Setter Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Style>
 
   <StackPanel>
     <Grid x:Name="ExpandedRecentHeader" Margin="8,0,4,8">
       <TextBlock Text="{localization:Loc Section_RecentMedia, Fallback='Recent media'}"
                  Style="{DynamicResource WorkbenchRailSectionHeadingTextStyle}" />
-      <ui:Button Width="28"
-                 Height="28"
-                 Padding="0"
+      <ui:Button Padding="0"
                  HorizontalAlignment="Right"
                  VerticalAlignment="Center"
                  Command="{Binding ClearRecentsCommand, ElementName=Root}"
+                 Style="{StaticResource WorkbenchIconButtonStyle}"
                  ToolTip="{localization:Loc Action_ClearRecent, Fallback='Clear recent'}"
                  AutomationProperties.Name="{localization:Loc Action_ClearRecent, Fallback='Clear recent'}">
-        <ui:Button.Style>
-          <Style TargetType="ui:Button"
-                 BasedOn="{StaticResource WorkbenchIconButtonStyle}">
-            <Style.Triggers>
-              <DataTrigger Binding="{Binding RecentItemsSource.Count, ElementName=Root}"
-                           Value="0">
-                <Setter Property="IsEnabled" Value="False" />
-              </DataTrigger>
-            </Style.Triggers>
-          </Style>
-        </ui:Button.Style>
         <ui:SymbolIcon Symbol="Broom24" FontSize="15" />
       </ui:Button>
     </Grid>
@@ -314,25 +312,6 @@
                      HorizontalAlignment="Center"
                      VerticalAlignment="Center" />
     </Border>
-
-    <TextBlock Margin="8,4,8,8"
-               Text="{localization:Loc Hint_NoRecentMedia, Fallback='No recent media yet.'}">
-      <TextBlock.Style>
-        <Style TargetType="TextBlock"
-               BasedOn="{StaticResource WorkbenchCaptionTextStyle}">
-          <Setter Property="Visibility" Value="Collapsed" />
-          <Style.Triggers>
-            <MultiDataTrigger>
-              <MultiDataTrigger.Conditions>
-                <Condition Binding="{Binding IsCompact, ElementName=Root}" Value="False" />
-                <Condition Binding="{Binding RecentItemsSource.Count, ElementName=Root}" Value="0" />
-              </MultiDataTrigger.Conditions>
-              <Setter Property="Visibility" Value="Visible" />
-            </MultiDataTrigger>
-          </Style.Triggers>
-        </Style>
-      </TextBlock.Style>
-    </TextBlock>
 
     <ListBox x:Name="RecentList"
              ItemsSource="{Binding RecentItemsSource, ElementName=Root}"

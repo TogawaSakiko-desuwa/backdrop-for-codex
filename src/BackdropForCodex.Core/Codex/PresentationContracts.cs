@@ -20,7 +20,10 @@ internal sealed record PresentationEvidence(
     bool ShellStructure,
     bool BackdropFilterSupported,
     bool SelectorHasSupported,
-    bool AwaitingMain = false)
+    bool AwaitingMain = false,
+    bool RegionProbeEnabled = false,
+    bool HomeSurface = false,
+    bool ConversationSurface = false)
 {
     internal static PresentationEvidence FullySupported { get; } = new(
         GlobalStructure: true,
@@ -130,7 +133,7 @@ public static class PresentationContractCatalog
             : CompatibilityCapabilityReasonCode.AmbiguousPresentationContract;
         return new PresentationContractDecision(
             new PresentationContractSnapshot(GlobalBaseline.Id, matchState),
-            CreateGlobalOnly(unavailableReason, evidence.GlobalStructure),
+            CreateGlobalOnly(unavailableReason, evidence.GlobalStructure, evidence.RegionProbeEnabled),
             IsFinalized: finalizeBaselineFallback);
     }
 
@@ -158,7 +161,7 @@ public static class PresentationContractCatalog
                 ContractMatchState.NoMatchUsingGlobalBaseline
                 ? CompatibilityCapabilityReasonCode.NoMatchingPresentationContract
                 : CompatibilityCapabilityReasonCode.AmbiguousPresentationContract;
-            return CreateGlobalOnly(reason, evidence.GlobalStructure);
+            return CreateGlobalOnly(reason, evidence.GlobalStructure, evidence.RegionProbeEnabled);
         }
 
         return CreateBaselineFailed();
@@ -251,9 +254,14 @@ public static class PresentationContractCatalog
         var advancedAvailable = shellAvailable && evidence.SelectorHasSupported;
         var notImplemented = CompatibilityCapability.Disabled(
             CompatibilityCapabilityReasonCode.NotImplementedInCurrentRelease);
+        var regions = !evidence.RegionProbeEnabled
+            ? CompatibilityCapability.Disabled(CompatibilityCapabilityReasonCode.DisabledForGeneration)
+            : shellAvailable
+                ? CompatibilityCapability.AvailableFromPresentationContract()
+                : CompatibilityCapability.Disabled(CompatibilityCapabilityReasonCode.StructuralProbeFailed);
         return new CompatibilityCapabilities(
             global,
-            notImplemented,
+            regions,
             glassAvailable
                 ? CompatibilityCapability.AvailableFromPresentationContract()
                 : CompatibilityCapability.Disabled(
@@ -267,7 +275,8 @@ public static class PresentationContractCatalog
 
     private static CompatibilityCapabilities CreateGlobalOnly(
         CompatibilityCapabilityReasonCode optionalReason,
-        bool globalAvailable)
+        bool globalAvailable,
+        bool enableRegions)
     {
         var notImplemented = CompatibilityCapability.Disabled(
             CompatibilityCapabilityReasonCode.NotImplementedInCurrentRelease);
@@ -277,7 +286,9 @@ public static class PresentationContractCatalog
                 ? CompatibilityCapability.AvailableFromGlobalBaseline()
                 : CompatibilityCapability.Disabled(
                     CompatibilityCapabilityReasonCode.StructuralProbeFailed),
-            notImplemented,
+            enableRegions
+                ? optionalUnavailable
+                : CompatibilityCapability.Disabled(CompatibilityCapabilityReasonCode.DisabledForGeneration),
             optionalUnavailable,
             notImplemented,
             optionalUnavailable);
@@ -291,7 +302,7 @@ public static class PresentationContractCatalog
             CompatibilityCapabilityReasonCode.NotImplementedInCurrentRelease);
         return new CompatibilityCapabilities(
             structuralFailure,
-            notImplemented,
+            structuralFailure,
             structuralFailure,
             notImplemented,
             structuralFailure);

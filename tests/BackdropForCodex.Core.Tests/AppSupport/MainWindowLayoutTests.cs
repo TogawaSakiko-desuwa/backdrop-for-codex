@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Collections.ObjectModel;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -13,6 +14,7 @@ using BackdropForCodex.App.Converters;
 using BackdropForCodex.App.Services.Diagnostics;
 using BackdropForCodex.App.Services.Localization;
 using BackdropForCodex.App.Services.Preferences;
+using BackdropForCodex.App.Services.Studio;
 using BackdropForCodex.App.ViewModels;
 using BackdropForCodex.App.Views;
 using Xunit;
@@ -20,8 +22,167 @@ using Xunit;
 namespace BackdropForCodex.Core.Tests.AppSupport;
 
 [Collection("Wpf")]
-public sealed class MainWindowLayoutTests
+public sealed partial class MainWindowLayoutTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void SilentShortcutOpensTheStudioOnlyWhenTheSavedWallpaperNeedsAttention(
+        bool missing, bool needsConsent)
+    {
+        StaTest.Run(() =>
+        {
+            var initial = missing
+                ? MainWindowViewModelTests.CreateSettings(
+                    System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{Guid.NewGuid():N}.png"),
+                    BackdropForCodex.Core.Media.MediaKind.Image,
+                    acceptedCdpRisk: !needsConsent)
+                : null;
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture(initial: initial);
+            var window = new MainWindow(fixture.ViewModel, fixture.Text, new DiagnosticReportService())
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                ShowActivated = false,
+                ShowInTaskbar = false,
+                Left = -10000,
+                Top = -10000,
+            };
+            try
+            {
+                var shown = 0;
+                var activations = 0;
+                window.Activated += (_, _) => activations++;
+                window.IsVisibleChanged += (_, _) => shown += window.IsVisible ? 1 : 0;
+                TrayController.EnsureTraySource(window);
+                var source = Assert.IsType<System.Windows.Interop.HwndSource>(PresentationSource.FromVisual(window));
+                Assert.Same(window, source.RootVisual);
+                Assert.NotEqual(0, source.Handle);
+                Assert.False(window.IsVisible);
+                var startup = window.BeginAutoLaunchAsync();
+                if (needsConsent)
+                {
+                    StaTest.PumpUntil(() => window.DialogHost.Content is Wpf.Ui.Controls.ContentDialog);
+                    Assert.True(window.IsVisible);
+                    Assert.False(startup.IsCompleted);
+                    var consent = Assert.IsType<Wpf.Ui.Controls.ContentDialog>(window.DialogHost.Content);
+                    consent.Hide(Wpf.Ui.Controls.ContentDialogResult.None);
+                }
+
+                StaTest.PumpUntil(() => startup.IsCompleted);
+                Assert.True(startup.IsCompletedSuccessfully);
+                Assert.Equal(missing, window.IsVisible);
+                Assert.Equal(missing ? 1 : 0, shown);
+                if (needsConsent)
+                {
+                    Assert.False(fixture.ViewModel.Editor.AcceptedCdpRisk);
+                }
+
+                if (!missing)
+                {
+                    Assert.Equal(0, activations);
+                    Assert.False(window.IsActive);
+                    window.Show();
+                    window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+                    Assert.True(window.IsVisible);
+                    Assert.True(window.IsLoaded);
+                }
+            }
+            finally
+            {
+                CloseWindow(window, fixture);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("zh-CN", 1360, 865)]
+    [InlineData("en-US", 980, 600)]
+    [InlineData("zh-CN", 640, 520)]
+    public void PageSwitchingControlsStartCollapsedAndKeepIndependentSelections(
+        string language, double width, double height)
+    {
+        StaTest.Run(() =>
+        {
+            var initialCulture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                window.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {
+                    Source = new Uri("/BackdropForCodex;component/Themes/WorkbenchTheme.xaml", UriKind.Relative),
+                });
+                window.Width = width;
+                window.Height = height;
+                if (MainWindow.UsesStackedLayout(width))
+                {
+                    FindElement(window, "AdjustModeButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+
+                window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                var inspector = FindElement(window, "InspectorPane");
+                var toggle = Assert.IsType<CheckBox>(FindElement(inspector, "RegionSwitchingToggle"));
+                var home = Assert.IsType<ComboBox>(FindElement(inspector, "HomeProfilePicker"));
+                var conversation = Assert.IsType<ComboBox>(FindElement(inspector, "ConversationProfilePicker"));
+                Assert.False(toggle.IsChecked);
+                Assert.Equal(fixture.Text.GetString("Region_Enable"), toggle.Content);
+                Assert.Equal(fixture.Text.GetString("Region_Help"), toggle.ToolTip);
+                Assert.False(home.IsVisible);
+                Assert.False(conversation.IsVisible);
+                fixture.ViewModel.CreateProfileCommand.Execute(null);
+                toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
+                window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+                window.UpdateLayout();
+                Assert.True(home.IsVisible);
+                Assert.True(conversation.IsVisible);
+                Assert.True(GetBounds(conversation, inspector).Right <= inspector.ActualWidth);
+                Assert.Equal(3, home.Items.Count);
+                Assert.IsType<VirtualizingStackPanel>(home.ItemsPanel.LoadContent());
+                Assert.True(ScrollViewer.GetCanContentScroll(home));
+                Assert.Equal(VirtualizationMode.Recycling, VirtualizingPanel.GetVirtualizationMode(home));
+                Assert.Same(fixture.ViewModel.SelectedProfileCard,
+                    Assert.IsType<RegionProfileChoice>(home.SelectedItem).Preview);
+                Assert.Single(FindVisualDescendants<MediaThumbnail>(home));
+                Assert.Single(FindVisualDescendants<MediaThumbnail>(conversation));
+                Assert.Equal(0, home.SelectedIndex);
+                Assert.Equal(0, conversation.SelectedIndex);
+                Assert.True(home.ActualHeight >= 32);
+                Assert.True(home.ActualWidth >= 120);
+                Assert.Equal(fixture.Text.GetString("Region_Home"), AutomationProperties.GetName(home));
+                Assert.Equal(fixture.Text.GetString("Region_Conversation"), AutomationProperties.GetName(conversation));
+                Assert.True(GetBounds(home, inspector).Right <= inspector.ActualWidth);
+                Assert.NotEqual(AutomationProperties.GetName(home), AutomationProperties.GetName(conversation));
+                home.SetCurrentValue(Selector.SelectedIndexProperty, 1);
+                window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+                Assert.Equal(1, home.SelectedIndex);
+                Assert.Equal(0, conversation.SelectedIndex);
+                Assert.True(fixture.ViewModel.ConfigurationState.Draft.RegionBindings.ContainsKey(
+                    Core.Settings.SemanticRegion.Home));
+                var homeId = Assert.IsType<RegionProfileChoice>(home.SelectedItem).ProfileId;
+                fixture.ViewModel.CreateProfileCommand.Execute(null);
+                ArrangeWindow(window, width, height);
+                Assert.Equal(homeId, Assert.IsType<RegionProfileChoice>(home.SelectedItem).ProfileId);
+                Assert.Equal(0, conversation.SelectedIndex);
+                Assert.Same(fixture.ViewModel.SelectedProfileCard,
+                    Assert.IsType<RegionProfileChoice>(conversation.SelectedItem).Preview);
+                toggle.SetCurrentValue(ToggleButton.IsCheckedProperty, false);
+                Assert.False(home.IsVisible);
+                Assert.False(conversation.IsVisible);
+                Assert.True(fixture.ViewModel.ConfigurationState.Draft.RegionBindings.ContainsKey(
+                    Core.Settings.SemanticRegion.Home));
+            }
+            finally
+            {
+                CultureInfo.CurrentUICulture = initialCulture;
+                CloseWindow(window, fixture);
+            }
+        });
+    }
+
     [Fact]
     public void EditorPanes_UseTheEditorAsTheirDirectDataContext()
     {
@@ -70,6 +231,143 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    public void AspectRatioDecorator_MeasuresGalleryRowsWithoutReturningInfinity()
+    {
+        StaTest.Run(() =>
+        {
+            var frame = new AspectRatioDecorator
+            {
+                Ratio = 16d / 9,
+                Child = new Border(),
+            };
+            frame.Measure(new Size(160, double.PositiveInfinity));
+            Assert.Equal(new Size(160, 90), frame.DesiredSize);
+            frame.Measure(new Size(double.PositiveInfinity, 90));
+            Assert.Equal(new Size(160, 90), frame.DesiredSize);
+            frame.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Assert.True(double.IsFinite(frame.DesiredSize.Width) && double.IsFinite(frame.DesiredSize.Height));
+        });
+    }
+
+    [Theory]
+    [InlineData("zh-CN", 640, 520)]
+    [InlineData("en-US", 980, 620)]
+    [InlineData("zh-CN", 1360, 865)]
+    public void StudioSupportsShortWindowsAndReturnsToTheUnchangedDraft(
+        string language, double width, double height)
+    {
+        StaTest.Run(() =>
+        {
+            var previous = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                window.Resources.MergedDictionaries.Add(new ResourceDictionary
+                {
+                    Source = new Uri("/BackdropForCodex;component/Themes/WorkbenchTheme.xaml", UriKind.Relative),
+                });
+                ArrangeWindow(window, width, height);
+                var draft = fixture.ViewModel.ConfigurationState.Draft;
+                window.PreviewView.AuroraSample.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ArrangeWindow(window, width, height);
+                var studio = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
+                var model = Assert.IsType<WallpaperStudioViewModel>(studio.DataContext);
+                Assert.Equal(ArtworkPattern.Aurora, model.Pattern.Pattern);
+                Assert.Equal(4, studio.PatternPicker.Items.Count);
+                Assert.Equal(8, studio.PalettePicker.Items.Count);
+                Assert.False(window.WorkbenchSurface.IsVisible);
+                Assert.False(window.FooterCommandBar.IsVisible);
+                Assert.True(studio.ExportButton.IsVisible);
+                Assert.True(GetBounds(studio.ExportButton, studio).Right <= studio.ActualWidth + 1);
+                Assert.Equal(fixture.Text.GetString("Studio_Render"), studio.ExportButton.Content);
+                var artwork = GetBounds(studio.ArtworkFrame, studio);
+                var palette = GetBounds(studio.PaletteScroll, studio);
+                var patterns = GetBounds(studio.PatternPicker, studio);
+                Assert.True(artwork.Right <= palette.Left);
+                Assert.True(artwork.Bottom <= patterns.Top);
+                Assert.True(patterns.Right <= palette.Left);
+                Assert.Equal(8, FindVisualDescendants<TextBlock>(studio.PalettePicker)
+                    .Count(label => label.IsVisible && model.Palettes.Any(p => p.Name == label.Text)));
+                Assert.Equal(8, FindVisualDescendants<Border>(studio.PalettePicker)
+                    .Count(sample => sample.Background is LinearGradientBrush && sample.Height == 42));
+                studio.PaletteScroll.ScrollToBottom();
+                ArrangeWindow(window, width, height);
+                Assert.True(GetBounds(studio.BrightnessSlider, studio).Bottom <= palette.Bottom + 1);
+                Assert.True(studio.ArtworkFrame.ActualWidth > 300);
+                studio.VaryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var recipe = model.Recipe;
+                Assert.Equal(1, recipe.Variation);
+                studio.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Null(window.StudioHost.Content);
+                Assert.False(model.CanEdit);
+                Assert.True(window.WorkbenchSurface.IsVisible);
+                Assert.True(window.FooterCommandBar.IsVisible);
+                Assert.True(Core.Settings.SettingsV3Comparer.DurableEquals(
+                    draft, fixture.ViewModel.ConfigurationState.Draft));
+                window.PreviewView.OpenStudioButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var reopened = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
+                Assert.Equal(recipe, Assert.IsType<WallpaperStudioViewModel>(reopened.DataContext).Recipe);
+            }
+            finally
+            {
+                CultureInfo.CurrentUICulture = previous;
+                CloseWindow(window, fixture);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task StudioOpensTheSelectedArtworkAndResumesTheUnexportedPaletteInThisWindow()
+    {
+        var folder = Directory.CreateTempSubdirectory("Backdrop-studio-library-");
+        var file = Path.Combine(folder.FullName, "Aurora.png");
+        var initial = new ArtworkRecipe(ArtworkPattern.Aurora, ArtworkPalette.Lagoon, 42, -36, 30);
+        var size = ArtworkSize.Sizes[0];
+        try
+        {
+            await ArtworkExporter.ExportPngAsync(file, initial, size, false, CancellationToken.None);
+            StaTest.Run(() =>
+            {
+                var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
+                MainWindow? window = null;
+                try
+                {
+                    window = CreateWindow(fixture);
+                    ArrangeWindow(window, width: 1360, height: 865);
+                    fixture.ViewModel.SelectMedia(file);
+                    var draft = fixture.ViewModel.ConfigurationState.Draft;
+                    var expected = initial;
+                    for (var reopen = 0; reopen < 2; reopen++)
+                    {
+                        var open = window.LibraryPane.ExpandedStudioButton;
+                        open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        PumpGalleryUntil(() => window.StudioHost.Content is WallpaperStudioView);
+                        var view = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
+                        var model = Assert.IsType<WallpaperStudioViewModel>(view.DataContext);
+                        Assert.Equal(expected, model.Recipe);
+                        Assert.Equal(size, model.Size);
+                        model.Palette = model.Palettes[(int)ArtworkPalette.Forest];
+                        expected = initial with { Palette = ArtworkPalette.Forest };
+                        view.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Assert.True(Core.Settings.SettingsV3Comparer.DurableEquals(draft, fixture.ViewModel.ConfigurationState.Draft));
+                    }
+                }
+                finally
+                {
+                    CloseWindow(window, fixture);
+                }
+            });
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void AspectRatioDecorator_AppliesRatioToTheDecoratedContentBox()
     {
         StaTest.Run(
@@ -114,6 +412,63 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    public void InspectorHistoryButtonsAndKeyboardShareOneStepPerDrag()
+    {
+        StaTest.Run(() =>
+        {
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                ArrangeWindow(window, width: 1360, height: 865);
+                var inspector = window.InspectorPane;
+                var undo = inspector.UndoButton;
+                var redo = inspector.RedoButton;
+                var model = fixture.ViewModel;
+                Assert.Same(model.UndoCommand, undo.Command);
+                Assert.Same(model.RedoCommand, redo.Command);
+                Assert.Equal("Ctrl+Z", AutomationProperties.GetAcceleratorKey(undo));
+                Assert.Equal("Ctrl+Y", AutomationProperties.GetAcceleratorKey(redo));
+                Assert.True(undo.IsVisible && redo.IsVisible);
+                Assert.False(undo.IsEnabled || redo.IsEnabled);
+                var baseline = model.Editor.BlurPx;
+                var slider = inspector.BlurSlider;
+                var thumb = Assert.Single(FindVisualDescendants<Thumb>(slider));
+                thumb.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                for (var n = 0; n < 12; n++)
+                {
+                    slider.Value = n;
+                }
+                thumb.RaiseEvent(new DragCompletedEventArgs(23, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                ArrangeWindow(window, width: 1360, height: 865);
+                Assert.True(undo.IsEnabled);
+                Assert.False(redo.IsEnabled);
+                Assert.Equal(11, model.Editor.BlurPx);
+                Assert.True(window.TryExecuteWorkbenchShortcut(Key.Z, ModifierKeys.Control));
+                ArrangeWindow(window, width: 1360, height: 865);
+                Assert.Equal(baseline, slider.Value);
+                Assert.False(undo.IsEnabled);
+                Assert.True(redo.IsEnabled);
+                Assert.True(window.TryExecuteWorkbenchShortcut(Key.Z, ModifierKeys.Control | ModifierKeys.Shift));
+                Assert.Equal(11, model.Editor.BlurPx);
+                window.PreviewView.OpenStudioButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.False(window.TryExecuteWorkbenchShortcut(Key.Z, ModifierKeys.Control));
+                Assert.Equal(11, model.Editor.BlurPx);
+                var studio = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
+                studio.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                undo.Command.Execute(null);
+                Assert.True(window.TryExecuteWorkbenchShortcut(Key.Y, ModifierKeys.Control));
+                Assert.Equal(11, model.Editor.BlurPx);
+            }
+            finally
+            {
+                CloseWindow(window, fixture);
+            }
+        });
+    }
+
+    [Fact]
     public void InspectorRowsUsePlainLabelsWithoutDecorativeIcons()
     {
         StaTest.Run(
@@ -123,7 +478,10 @@ public sealed class MainWindowLayoutTests
 
                 Assert.DoesNotContain(
                     FindVisualDescendants<Wpf.Ui.Controls.SymbolIcon>(inspector),
-                    icon => icon.Symbol != Wpf.Ui.Controls.SymbolRegular.Dismiss16);
+                    icon => icon.Symbol is not (
+                        Wpf.Ui.Controls.SymbolRegular.Dismiss16 or
+                        Wpf.Ui.Controls.SymbolRegular.ArrowUndo24 or
+                        Wpf.Ui.Controls.SymbolRegular.ArrowRedo24));
                 Assert.Empty(FindVisualDescendants<Expander>(inspector));
             });
     }
@@ -190,7 +548,7 @@ public sealed class MainWindowLayoutTests
         StaTest.Run(
             () =>
             {
-                var fixture = MainWindowViewModelTests.CreateLayoutFixture();
+                var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
                 MainWindow? window = null;
                 try
                 {
@@ -274,6 +632,12 @@ public sealed class MainWindowLayoutTests
                     Assert.Equal(Visibility.Collapsed, statusMessage.Visibility);
                     var previewMode = FindElement(window, "PreviewModeButton");
                     var adjustMode = FindElement(window, "AdjustModeButton");
+                    Assert.Equal(
+                        fixture.Text.GetString("Section_Preview"),
+                        UIElementAutomationPeer.CreatePeerForElement(previewMode)?.GetName());
+                    Assert.Equal(
+                        fixture.Text.GetString("Action_Adjust"),
+                        UIElementAutomationPeer.CreatePeerForElement(adjustMode)?.GetName());
                     var previewModeIndicator = FindElement(
                         window,
                         "PreviewModeIndicator");
@@ -345,6 +709,124 @@ public sealed class MainWindowLayoutTests
                     }
                 }
             });
+    }
+
+    [Theory]
+    [InlineData("zh-CN", 640, 520)]
+    [InlineData("en-US", 980, 620)]
+    [InlineData("zh-CN", 1360, 865)]
+    public void SaveUsesTheExistingFooterAndOnlyTargetsTheActiveWorkbench(
+        string language, double width, double height)
+    {
+        StaTest.Run(() =>
+        {
+            var original = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                ArrangeWindow(window, width, height);
+                var model = fixture.ViewModel;
+                var save = window.SaveActionButton;
+                Assert.Equal(fixture.Text.GetString("Workspace_Official"), model.WorkspaceStatusText);
+                Assert.False(window.LibraryPane.RecentsSection.IsVisible);
+                Assert.True(save.IsVisible);
+                Assert.False(save.IsEnabled);
+                Assert.False(window.PauseActionButton.IsVisible);
+                Assert.Equal(fixture.Text.GetString("Action_Save"), AutomationProperties.GetName(save));
+                Assert.Equal("Ctrl+S", AutomationProperties.GetAcceleratorKey(save));
+                model.Editor.BlurPx = 4;
+                ArrangeWindow(window, width, height);
+                Assert.True(save.IsEnabled);
+                Assert.Same(model.SaveDraftCommand, save.Command);
+                Assert.True(GetBounds(save, window).Right < GetBounds(window.RestoreActionButton, window).Left);
+                Assert.True(GetBounds(window.ApplyActionButton, window).Right <= width);
+                Assert.False(window.TryExecuteWorkbenchShortcut(Key.S, ModifierKeys.None));
+                window.PreviewView.OpenStudioButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.False(window.TryExecuteWorkbenchShortcut(Key.S, ModifierKeys.Control));
+                var studio = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
+                studio.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.DialogHost.Content = new Grid();
+                Assert.False(window.TryExecuteWorkbenchShortcut(Key.S, ModifierKeys.Control));
+                window.DialogHost.Content = null;
+                Assert.True(model.IsDraftDirty);
+                Assert.True(window.TryExecuteWorkbenchShortcut(Key.S, ModifierKeys.Control));
+                ArrangeWindow(window, width, height);
+                Assert.False(save.IsEnabled);
+                Assert.False(model.IsDraftDirty);
+                Assert.Equal(4, model.SavedDesired.ResolveProfile(Core.Settings.SemanticRegion.Global).BlurPx);
+                Assert.False(model.IsActive);
+            }
+            finally
+            {
+                CultureInfo.CurrentUICulture = original;
+                CloseWindow(window, fixture);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("zh-CN", 640, 520)]
+    [InlineData("en-US", 640, 520)]
+    [InlineData("en-US", 980, 620)]
+    public void PlaybackControlsTrackThePresentedPageAndLeaveTheDraftAlone(
+        string language, double width, double height)
+    {
+        StaTest.Run(() =>
+        {
+            var original = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+            var fixture = MainWindowViewModelTests.CreatePageLayoutFixture(out var changePage);
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                ArrangeWindow(window, width, height);
+                var model = fixture.ViewModel;
+                var playback = TrayController.CreatePlaybackItem(model);
+                Assert.Equal(Visibility.Collapsed, playback.Visibility);
+
+                changePage(Core.Settings.SemanticRegion.Home);
+                model.Editor.BlurPx = 5;
+                ArrangeWindow(window, width, height);
+                Assert.True(window.PauseActionButton.IsVisible);
+                Assert.True(window.SaveActionButton.IsEnabled);
+                Assert.True(playback.IsEnabled);
+                Assert.Equal(Visibility.Visible, playback.Visibility);
+                Assert.Equal(fixture.Text.GetString("Action_PauseVideo"), playback.Header);
+                Assert.Same(model.TogglePauseCommand, playback.Command);
+                Assert.True(GetBounds(window.PauseActionButton, window).Left >= 0);
+                Assert.True(GetBounds(window.ApplyActionButton, window).Right <= width);
+
+                playback.Command.Execute(null);
+                ArrangeWindow(window, width, height);
+                Assert.True(model.IsPaused);
+                Assert.Equal(Visibility.Collapsed, window.StatusMessageText.Visibility);
+                Assert.Equal(fixture.Text.GetString("Action_ResumeVideo"), playback.Header);
+                Assert.Equal(playback.Header, window.PauseActionButton.Content);
+                Assert.True(GetBounds(window.PauseActionButton, window).Left >= 0);
+                Assert.True(GetBounds(window.ApplyActionButton, window).Right <= width);
+
+                playback.Command.Execute(null);
+                ArrangeWindow(window, width, height);
+                Assert.False(model.IsPaused);
+                Assert.Equal(fixture.Text.GetString("Action_PauseVideo"), playback.Header);
+                changePage(Core.Settings.SemanticRegion.Conversation);
+                ArrangeWindow(window, width, height);
+                Assert.False(window.PauseActionButton.IsVisible);
+                Assert.Equal(Visibility.Collapsed, playback.Visibility);
+                Assert.False(model.TogglePauseCommand.CanExecute(null));
+                Assert.True(model.IsDraftDirty);
+                Assert.Equal(5, model.Editor.BlurPx);
+            }
+            finally
+            {
+                CultureInfo.CurrentUICulture = original;
+                CloseWindow(window, fixture);
+            }
+        });
     }
 
     [Theory]
@@ -499,6 +981,39 @@ public sealed class MainWindowLayoutTests
                     CloseWindow(window, fixture);
                 }
             });
+    }
+
+    [Fact]
+    public void WindowButtonsExposeLocalizedActionsToScreenReaders()
+    {
+        StaTest.Run(() =>
+        {
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                var buttons = FindVisualDescendants<Wpf.Ui.Controls.TitleBarButton>(window)
+                    .Where(button => button.IsVisible)
+                    .ToDictionary(button => button.ButtonType);
+
+                CheckName(Wpf.Ui.Controls.TitleBarButtonType.Close, "Action_Close");
+                CheckName(Wpf.Ui.Controls.TitleBarButtonType.Minimize, "Action_MinimizeWindow");
+                CheckName(Wpf.Ui.Controls.TitleBarButtonType.Maximize, "Action_MaximizeWindow");
+                var maximize = buttons[Wpf.Ui.Controls.TitleBarButtonType.Maximize];
+                maximize.ButtonType = Wpf.Ui.Controls.TitleBarButtonType.Restore;
+                Assert.Equal(
+                    fixture.Text.GetString("Action_RestoreWindow"),
+                    UIElementAutomationPeer.CreatePeerForElement(maximize)?.GetName());
+
+                void CheckName(Wpf.Ui.Controls.TitleBarButtonType type, string key) =>
+                    Assert.Equal(fixture.Text.GetString(key), UIElementAutomationPeer.CreatePeerForElement(buttons[type])?.GetName());
+            }
+            finally
+            {
+                CloseWindow(window, fixture);
+            }
+        });
     }
 
     [Fact]
@@ -678,6 +1193,28 @@ public sealed class MainWindowLayoutTests
     }
 
     [Fact]
+    public void AboutDisplaysPrereleaseLabelWithoutCommitMetadata()
+    {
+        StaTest.Run(() =>
+        {
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture();
+            try
+            {
+                var content = new SettingsDialogContent(fixture.ViewModel, fixture.Text);
+                var version = Assert.IsType<TextBlock>(content.FindName("VersionText"));
+                var product = typeof(SettingsDialogContent).Assembly
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+                Assert.NotNull(product);
+                Assert.Equal($"v{product.InformationalVersion.Split('+')[0]}", version.Text);
+            }
+            finally
+            {
+                fixture.ViewModel.Dispose();
+            }
+        });
+    }
+
+    [Fact]
     public void SettingsFirstUseDoesNotClaimRiskAcknowledgementWasRevoked()
     {
         StaTest.Run(
@@ -699,6 +1236,47 @@ public sealed class MainWindowLayoutTests
                     fixture.ViewModel.Dispose();
                 }
             });
+    }
+
+    [Theory]
+    [InlineData(640)]
+    [InlineData(860)]
+    [InlineData(980)]
+    public void LongStatusTextLeavesSpaceForCancelAndRetry(double width)
+    {
+        StaTest.Run(() =>
+        {
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture();
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                ArrangeWindow(window, width, 680);
+                var passive = FindElement(window, "PassiveWorkspaceStatus");
+                var message = FindVisualDescendants<TextBlock>(passive).Single(
+                    item => item.Text == fixture.ViewModel.FooterStatusText);
+                var controls = FindVisualDescendants<Wpf.Ui.Controls.Button>(passive).ToArray();
+                Assert.Equal(2, controls.Length);
+                var label = new string('W', 240);
+                message.SetCurrentValue(TextBlock.TextProperty, label);
+                foreach (var button in controls)
+                {
+                    button.SetCurrentValue(UIElement.VisibilityProperty, Visibility.Visible);
+                }
+
+                window.UpdateLayout();
+                var available = FindElement(window, "StatusLiveRegion");
+                var bounds = GetBounds(message, available);
+                Assert.True(bounds.Right <= GetBounds(controls[0], available).Left + 1);
+                Assert.True(GetBounds(controls[^1], available).Right <= available.ActualWidth + 1);
+                Assert.Equal(TextTrimming.CharacterEllipsis, message.TextTrimming);
+                Assert.Equal(label, message.ToolTip);
+            }
+            finally
+            {
+                CloseWindow(window, fixture);
+            }
+        });
     }
 
     [Fact]
@@ -794,10 +1372,18 @@ public sealed class MainWindowLayoutTests
                         true);
                     var removeCommand = new RecordingCommand();
                     var clearCommand = new RecordingCommand();
-                    library.RecentItemsSource = new ObservableCollection<RecentMediaItem>
-                    {
-                        recent,
-                    };
+                    Assert.False(library.RecentsSection.IsVisible);
+                    Assert.False(library.SourcesGroupDivider.IsVisible);
+                    var recents = fixture.ViewModel.Recents;
+                    recents.Add(recent);
+                    ArrangeWindow(window, width: 1200, height: 760);
+                    Assert.True(library.RecentsSection.IsVisible);
+                    Assert.True(library.SourcesGroupDivider.IsVisible);
+                    recents.Clear();
+                    ArrangeWindow(window, width: 1200, height: 760);
+                    Assert.False(library.RecentsSection.IsVisible);
+                    Assert.False(library.SourcesGroupDivider.IsVisible);
+                    recents.Add(recent);
                     library.RemoveRecentCommand = removeCommand;
                     library.ClearRecentsCommand = clearCommand;
                     window.UpdateLayout();
@@ -1005,13 +1591,15 @@ public sealed class MainWindowLayoutTests
 
     private static MainWindow CreateWindow(
         (MainWindowViewModel ViewModel, IAppTextProvider Text) fixture,
-        bool showActivated = false)
+        bool showActivated = false,
+        string? stableImportPath = null)
     {
         var window = new MainWindow(
             fixture.ViewModel,
             fixture.Text,
             new DiagnosticReportService())
         {
+            StableImportPath = stableImportPath,
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -10000,
             Top = -10000,

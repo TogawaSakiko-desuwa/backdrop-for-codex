@@ -26,7 +26,7 @@ public sealed class ReviewedCodexRightPanelSelectorTests
             "bg-[var(--app-shell-panel-background,var(--color-surface))]",
             "electron:bg-surface",
             "data-settings-panel-slug=\"keyboard-shortcuts\"",
-            "[class~=\"sticky\"][class~=\"bottom-0\"][class~=\"z-10\"][class~=\"w-full\"]",
+            ".sticky.bottom-0.z-10.w-full",
             "[data-above-composer-portal]",
         ];
 
@@ -51,7 +51,7 @@ public sealed class ReviewedCodexRightPanelSelectorTests
         AssertOwnedBlock(styleSheet, "_tableContainer_", "advanced");
         AssertOwnedBlock(
             styleSheet,
-            "[class~=\"sticky\"][class~=\"bottom-0\"][class~=\"z-10\"][class~=\"w-full\"]",
+            ".sticky.bottom-0.z-10.w-full",
             "advanced");
         AssertOwnedBlock(styleSheet, "[data-above-composer-portal]", "advanced");
     }

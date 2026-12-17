@@ -12,11 +12,11 @@ Backdrop for Codex is an unofficial, open-source companion for **Windows 11 x64*
 [![CI](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/actions/workflows/ci.yml/badge.svg)](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[Quick start](#download-and-quick-start) · [What's new](#whats-new-in-v155) · [Features](#features) · [Compatibility](#compatibility-and-limitations) · [Build](#build-from-source)
+[Quick start](#download-and-quick-start) · [What's new](#whats-new-in-v160) · [Features](#features) · [Compatibility](#compatibility-and-limitations) · [Build](#build-from-source)
 
 [**Download the Windows 11 x64 portable build →**](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest)
 
-`v1.5.5` · No installer · Runs as a standard user · Supports local media, Wallpaper Engine Image/Video, and experimental Scene/Web
+`v1.6.0` · No installer · Runs as a standard user · Supports local media, Wallpaper Engine Image/Video, and experimental Scene/Web
 
 > [!CAUTION]
 > Backdrop for Codex is an independent community project. It is not affiliated with, sponsored, endorsed, or supported by OpenAI or Microsoft. It works through the Chrome DevTools Protocol (CDP) on a local loopback address. Never run the companion as administrator or expose the debugging port beyond loopback, and fully exit Codex when finished. See the [security policy](SECURITY.md) and [threat model](THREAT_MODEL.md).
@@ -44,34 +44,36 @@ Backdrop for Codex is an unofficial, open-source companion for **Windows 11 x64*
 
 <p align="center"><sub>Example media is shown only to demonstrate local backdrop rendering and is not distributed with the project or its releases.</sub></p>
 
-## What's new in v1.5.5
+## What's new in v1.6.0
 
-- The wallpaper now shows through the workspace, menu bar, settings, and right-hand tabs in Codex `26.1209`. Opaque backgrounds and top gradients no longer cover it.
-- On slow Codex starts, Backdrop waits for the main page to load before applying the wallpaper.
-- Fixed an issue that could make short video wallpapers disappear and reload when they looped.
+- **Make your own wallpaper.** Mix four patterns with eight palettes in Wallpaper studio. Save a PNG up to 4K and reopen it to continue editing.
+- **Give Home and Conversation different backdrops.** Turn on Switch by page to choose an image, a muted video or the official background for each.
+- **Organize a collection.** Drop in a folder, preview media, create profiles in batches and reconnect moved files.
+- **Keep motion smooth.** This release fixes an opaque layer that could cover a wallpaper after switching conversations in Codex `26.1212`. It also reduces work during scrolling and sidebar resizing. Experimental Scene/Web projects now offer quality targets up to 1440p at 60 FPS.
 
-> [!IMPORTANT]
-> Scene/Web remains experimental in v1.5.5. Image/Video is the stable path.
+![Wallpaper studio with the mountain pattern and sunset palette](docs/images/backdrop-preview-studio.png)
 
-[Read the full changelog](CHANGELOG.md#155---2026-12-13)
+[Read the full changelog](CHANGELOG.md#160---2026-12-17)
 
 ## Download and quick start
 
 | Release file | Purpose |
 | --- | --- |
-| `BackdropForCodex-v1.5.5-win-x64.zip` | The portable app most users should download |
-| `BackdropForCodex-v1.5.5-SHA256SUMS.txt` | SHA-256 checksums for downloaded artifacts |
-| `BackdropForCodex-v1.5.5-win-x64.spdx.json` | Machine-readable SPDX SBOM |
+| `BackdropForCodex-v1.6.0-win-x64.zip` | The portable app most users should download |
+| `BackdropForCodex-v1.6.0-SHA256SUMS.txt` | SHA-256 checksums for downloaded artifacts |
+| `BackdropForCodex-v1.6.0-win-x64.spdx.json` | Machine-readable SPDX SBOM |
 
 1. Install the official Microsoft Store/MSIX x64 Codex desktop app on Windows 11 x64.
-2. Download `BackdropForCodex-v1.5.5-win-x64.zip` from [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest), then extract it into an empty directory writable by your standard user account.
+2. Download `BackdropForCodex-v1.6.0-win-x64.zip` from [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest), then extract it into an empty directory writable by your standard user account.
 3. Fully exit every Codex process. When upgrading, also exit the previous Backdrop version from the notification area before starting the new `BackdropForCodex.exe`.
 4. Create or select a backdrop profile, add local media or an installed Wallpaper Engine project, adjust the preview, and select **Apply & launch Codex**.
 5. Read the CDP risk notice that appears next. After you accept it, the companion launches Codex and applies the backdrop.
 6. After the first successful media activation, the companion attempts to create `Codex（动态背景）.lnk` on your desktop for future enhanced launches.
 
+**Upgrading from v1.5.5?** Your saved profiles load automatically. Apply once from the new folder to refresh the desktop shortcut. To return to v1.5.5 later, first turn off **Switch by page** in v1.6.0 and save. The older version cannot read the enabled switch.
+
 > [!NOTE]
-> The `v1.5.5` portable build is not Authenticode-signed. If Windows SmartScreen appears, first confirm that the file came from this repository's Release page and verify its SHA-256 or GitHub artifact attestation.
+> The `v1.6.0` portable build is not Authenticode-signed. If Windows SmartScreen appears, first confirm that the file came from this repository's Release page and verify its SHA-256 or GitHub artifact attestation.
 
 <details>
 <summary><strong>Verify SHA-256 and GitHub build provenance</strong></summary>
@@ -79,14 +81,14 @@ Backdrop for Codex is an unofficial, open-source companion for **Windows 11 x64*
 Open PowerShell in the download directory:
 
 ```powershell
-Get-FileHash .\BackdropForCodex-v1.5.5-win-x64.zip -Algorithm SHA256
-Get-Content .\BackdropForCodex-v1.5.5-SHA256SUMS.txt
+Get-FileHash .\BackdropForCodex-v1.6.0-win-x64.zip -Algorithm SHA256
+Get-Content .\BackdropForCodex-v1.6.0-SHA256SUMS.txt
 ```
 
 Confirm that the ZIP hash exactly matches the checksum manifest. If [GitHub CLI](https://cli.github.com/) is installed, you can also verify build provenance:
 
 ```powershell
-gh attestation verify .\BackdropForCodex-v1.5.5-win-x64.zip `
+gh attestation verify .\BackdropForCodex-v1.6.0-win-x64.zip `
   --repo TogawaSakiko-desuwa/backdrop-for-codex
 ```
 
@@ -106,7 +108,18 @@ gh attestation verify .\BackdropForCodex-v1.5.5-win-x64.zip `
 - Multiple backdrop profiles with create, duplicate, rename, delete, and an Official background option with no custom media.
 - Contain, cover, and stretch fit modes. Cover mode supports direct focus dragging and arrow-key adjustment.
 - Independent dark/light theme overlays, panel opacity, and backdrop blur with a preview before Apply.
-- File picker, single-file drag and drop, recent media, and pause/resume for video and experimental Scene/Web motion.
+- File picker, file and folder drag and drop, recent media, and pause/resume for video and experimental Scene/Web motion.
+
+### Studio, gallery and page switching
+
+- The desktop shortcut applies an authorized profile in the background. Open the EXE or double-click the tray icon to edit it. The workbench opens automatically if you need to grant permission, locate missing media or resolve a startup failure.
+- [Wallpaper studio](docs/images/backdrop-preview-studio.png) combines four patterns with eight palettes, hue and brightness controls. Export a PNG up to 4K. Select the original PNG and open the studio to resume editing.
+- Drop a folder or several files into the [local gallery](docs/images/backdrop-preview-gallery.png) to preview images and muted videos or create profiles in bulk. The profile library can apply a look to a selection and reconnect moved files.
+- Check dark and light previews, change the aspect ratio or drag the divider to compare with the original. Start with a readability preset and fine-tune it. Undo edits, save without launching Codex, or apply the draft.
+- [Switch by page](docs/images/backdrop-preview-regions.png) lets Home and Conversation each follow the global profile or use an image, a muted video or the official background. This option starts off. Scene and Web projects require manual activation.
+- Select a Wallpaper Engine Scene or Web project to set **Scene quality** to Auto, 1440p at 60 FPS, 1080p at 60 FPS or 720p at 30 FPS. The source project, GPU and system load determine the actual frame rate. If motion still looks like 30 FPS, check Wallpaper Engine's frame rate under Settings → Performance. Its global setting also affects your desktop wallpaper.
+
+Back up profiles from Settings. Backups are protected for the current Windows account and reference the original media files. Keep those files when moving a collection. See the [upgrade and rollback guide in Chinese](docs/ROADMAP.md#升级与回退).
 
 ### Activation and recovery
 
@@ -117,7 +130,7 @@ gh attestation verify .\BackdropForCodex-v1.5.5-win-x64.zip `
 <details>
 <summary><strong>View the backdrop profile workbench</strong></summary>
 
-![Backdrop for Codex profile workbench](docs/images/backdrop-workbench.png)
+![Backdrop for Codex profile workbench](docs/images/backdrop-preview-regions.png)
 
 </details>
 
@@ -135,7 +148,8 @@ gh attestation verify .\BackdropForCodex-v1.5.5-win-x64.zip `
 | Online Workshop, automatic subscription/download, user properties, presets, playlists, or forwarding audio/input into Codex | Not supported |
 | Local media limits | Ordinary files on local disks only; image up to 512 MiB, 32,768 px per side, and approximately 33.5 MP; video up to 8 GiB |
 | Win32 portable Codex, Codex web/CLI, Windows 10, Windows on Arm, macOS, Linux | Not supported |
-| Independent per-window or per-region backdrops and video audio | Not supported |
+| Automatic switching between Home and Conversation | Optional and off by default. Supports images, muted video and the official background |
+| Per-window or per-thread backdrops and video audio | Not supported |
 
 Experimental Scene/Web never uses Wallpaper Engine's global pause/play/mute commands and never captures the desktop. Applying a project starts the verified engine if necessary; browsing the library does not start it. The engine remains running after Backdrop closes its own project window. Scene/Web may play audio, and Backdrop does not enumerate, mute, or change Wallpaper Engine audio sessions or relay audio into Codex. The first Web activation warns that the project may use the network and play audio. The repository and releases do not include Wallpaper Engine binaries, Workshop content, or user projects.
 

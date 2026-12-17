@@ -76,7 +76,7 @@ public sealed record WallpaperWorkspaceError
 
 /// <summary>
 /// One coherent view of the editor draft, durable intent, and truthful runtime state.
-/// Every settings value exposed here is a deeply isolated V2 snapshot.
+/// Every settings value exposed here is a deeply isolated snapshot.
 /// </summary>
 public sealed class WallpaperWorkspaceState
 {
@@ -121,7 +121,7 @@ public sealed class WallpaperWorkspaceState
 }
 
 /// <summary>
-/// Owns V2 editor mutations and the three distinct settings snapshots. Runtime and
+/// Owns editor mutations and the three distinct settings snapshots. Runtime and
 /// persistence work remains in the application actor; this type only commits completed
 /// transitions and refuses stale runtime publications.
 /// </summary>
@@ -177,7 +177,7 @@ public sealed class WallpaperWorkspace
     public void ReplaceDraft(SettingsV3 draft)
     {
         ArgumentNullException.ThrowIfNull(draft);
-        var snapshot = draft.CreateSnapshot();
+        var snapshot = SnapshotEdit(draft, State.Draft);
         lock (_stateLock)
         {
             _state = CopyState(_state, draft: snapshot);
@@ -577,7 +577,12 @@ public sealed class WallpaperWorkspace
             _ = FindProfile(_state.Draft, profileId);
             var bindings = CopyBindings(_state.Draft.RegionBindings);
             bindings[SemanticRegion.Global] = profileId;
-            ReplaceDraftInsideLock(_state.Draft with { RegionBindings = bindings });
+            // Only the validated Global target changed. The other collections are
+            // already immutable workspace snapshots.
+            _state = CopyState(_state, draft: _state.Draft with
+            {
+                RegionBindings = new ReadOnlyDictionary<SemanticRegion, Guid>(bindings),
+            });
         }
     }
 
@@ -722,8 +727,57 @@ public sealed class WallpaperWorkspace
 
     private void ReplaceDraftInsideLock(SettingsV3 draft)
     {
-        var snapshot = draft.CreateSnapshot();
+        var snapshot = SnapshotEdit(draft, _state.Draft);
         _state = CopyState(_state, draft: snapshot);
+    }
+
+    private static SettingsV3 SnapshotEdit(SettingsV3 edit, SettingsV3 previous)
+    {
+        // Composition drags and renames can reuse only collections owned by this
+        // workspace. An external collection, a new ID, or a changed relationship
+        // still takes the complete validation and normalization path.
+        if (edit.Profiles is null || edit.Profiles.Count != previous.Profiles.Count ||
+            !ReferenceEquals(edit.MediaCatalog, previous.MediaCatalog) ||
+            !ReferenceEquals(edit.RecentMediaIds, previous.RecentMediaIds) ||
+            !ReferenceEquals(edit.RegionBindings, previous.RegionBindings) ||
+            edit.SchemaVersion != previous.SchemaVersion ||
+#pragma warning disable CS0618 // Changes to this round-trip field must also be validated.
+            !string.Equals(edit.LastCompatibilityProfileId, previous.LastCompatibilityProfileId,
+                StringComparison.Ordinal))
+#pragma warning restore CS0618
+        {
+            return edit.CreateSnapshot();
+        }
+
+        if (ReferenceEquals(edit.Profiles, previous.Profiles))
+        {
+            return edit;
+        }
+
+        var profiles = edit.Profiles.ToArray();
+        if (profiles.Length != previous.Profiles.Count)
+        {
+            return edit.CreateSnapshot();
+        }
+
+        for (var index = 0; index < profiles.Length; index++)
+        {
+            var original = previous.Profiles[index];
+            var current = profiles[index];
+            if (ReferenceEquals(current, original))
+            {
+                continue;
+            }
+
+            if (current is null || current.ProfileId != original.ProfileId || current.MediaId != original.MediaId)
+            {
+                return edit.CreateSnapshot();
+            }
+
+            profiles[index] = current.Snapshot();
+        }
+
+        return edit with { Profiles = new ReadOnlyCollection<WallpaperProfile>(profiles) };
     }
 
     private static WallpaperProfile FindProfile(SettingsV3 settings, Guid profileId) =>
@@ -836,20 +890,11 @@ public sealed class WallpaperWorkspace
             return;
         }
 
-        var global = activeSnapshot.ResolveProfile(SemanticRegion.Global);
-        if (runtimeSurface.Kind == WallpaperRuntimeSurfaceKind.MediaActive &&
-            global.MediaId != runtimeSurface.MediaId)
+        if (runtimeSurface.Kind is WallpaperRuntimeSurfaceKind.MediaActive or WallpaperRuntimeSurfaceKind.Official &&
+            !runtimeSurface.MatchesSnapshot(activeSnapshot))
         {
             throw new ArgumentException(
                 "The active snapshot media must match the runtime surface.",
-                nameof(runtimeSurface));
-        }
-
-        if (runtimeSurface.Kind == WallpaperRuntimeSurfaceKind.Official &&
-            global.MediaId is not null)
-        {
-            throw new ArgumentException(
-                "An Official runtime surface requires an empty active profile.",
                 nameof(runtimeSurface));
         }
     }

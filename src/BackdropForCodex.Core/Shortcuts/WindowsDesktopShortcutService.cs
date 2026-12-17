@@ -85,7 +85,7 @@ public static class WindowsDesktopShortcutService
             : DesktopShortcutWriteKind.Created;
         var temporaryPath = Path.Combine(
             plan.DesktopDirectory,
-            $".{Path.GetFileNameWithoutExtension(DesktopShortcutPlan.ShortcutFileName)}.{Guid.NewGuid():N}.lnk");
+            $".{Path.GetFileNameWithoutExtension(plan.ShortcutPath)}.{Guid.NewGuid():N}.lnk");
 
         try
         {

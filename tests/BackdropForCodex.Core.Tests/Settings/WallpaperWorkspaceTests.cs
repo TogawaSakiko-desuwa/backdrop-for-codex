@@ -8,6 +8,59 @@ namespace BackdropForCodex.Core.Tests.Settings;
 public sealed class WallpaperWorkspaceTests
 {
     [Fact]
+    public void AppearanceEditsReuseOwnedMediaButDetachMutableProfileInputs()
+    {
+        var workspace = new WallpaperWorkspace(SettingsV3.CreateDefault());
+        var other = workspace.CreateProfile();
+        workspace.SelectLocalMedia(other.ProfileId, Path.GetFullPath("view.png"), MediaKind.Image);
+        var original = workspace.State.Draft;
+        var profiles = original.Profiles.ToArray();
+        profiles[1] = profiles[1] with { FocusX = .27, Name = "  Bay  " };
+        workspace.ReplaceDraft(original with { Profiles = profiles });
+        var edited = workspace.State.Draft;
+        profiles[1] = profiles[1] with { FocusX = .89 };
+        Assert.Equal(.27, edited.Profiles[1].FocusX);
+        Assert.Equal("Bay", edited.Profiles[1].Name);
+        Assert.Equal(.5, original.Profiles[1].FocusX);
+        Assert.Same(original.MediaCatalog, edited.MediaCatalog);
+        Assert.Same(original.Profiles[0], edited.Profiles[0]);
+        Assert.Throws<NotSupportedException>(() =>
+            ((IList<WallpaperProfile>)edited.Profiles)[0] = profiles[1]);
+        var selected = edited.Profiles[0].ProfileId;
+        workspace.SelectProfile(selected);
+        Assert.Same(edited.MediaCatalog, workspace.State.Draft.MediaCatalog);
+        Assert.Equal(selected, workspace.State.Draft.RegionBindings[SemanticRegion.Global]);
+        Assert.Equal(other.ProfileId, edited.RegionBindings[SemanticRegion.Global]);
+    }
+
+    [Fact]
+    public void ReusedCatalogNeverExemptsIncomingProfilesAndBindingsFromValidation()
+    {
+        var workspace = new WallpaperWorkspace(SettingsV3.CreateDefault());
+        var original = workspace.State.Draft;
+        var profile = Assert.Single(original.Profiles);
+        var invalid = new[]
+        {
+            original with { Profiles = [profile with { PanelOpacity = double.NaN }] },
+            original with { Profiles = [profile with { MediaId = Guid.CreateVersion7() }] },
+            original with { Profiles = [profile with { ProfileId = Guid.CreateVersion7() }] },
+            original with { Profiles = [null!] },
+            original with { Profiles = [profile, profile] },
+            original with { RegionBindings = new Dictionary<SemanticRegion, Guid>() },
+            original with { RecentMediaIds = [Guid.CreateVersion7()] },
+            original with { SchemaVersion = 99 },
+#pragma warning disable CS0618 // Exercise the persisted legacy field.
+            original with { LastCompatibilityProfileId = " " },
+#pragma warning restore CS0618
+        };
+        foreach (var edit in invalid)
+        {
+            Assert.Throws<SettingsValidationException>(() => workspace.ReplaceDraft(edit));
+            Assert.Same(original, workspace.State.Draft);
+        }
+    }
+
+    [Fact]
     public void EditingDraftDoesNotChangeSavedOrActiveState()
     {
         var loaded = SettingsV3.CreateDefault();
