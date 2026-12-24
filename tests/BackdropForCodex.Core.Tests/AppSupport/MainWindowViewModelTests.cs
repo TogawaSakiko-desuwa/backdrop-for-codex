@@ -557,6 +557,38 @@ public sealed partial class MainWindowViewModelTests
         Assert.True(Assert.Single(viewModel.ProfileCards).IsMissing);
     }
 
+    private static async Task AssertSingleProfileCardRefreshAsync(
+        MainWindowViewModel viewModel,
+        Action invalidate)
+    {
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resets = 0;
+        void OnChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)
+        {
+            if (args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+            {
+                Interlocked.Increment(ref resets);
+                published.TrySetResult();
+            }
+        }
+
+        viewModel.ProfileCards.CollectionChanged += OnChanged;
+        try
+        {
+            invalidate();
+            // A busy runner can dispatch the timer after the old 500 ms deadline.
+            // Wait for publication, then watch for duplicates across two more
+            // 150 ms debounce periods, even when the first callback was late.
+            await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(TimeSpan.FromMilliseconds(350));
+            Assert.Equal(1, Volatile.Read(ref resets));
+        }
+        finally
+        {
+            viewModel.ProfileCards.CollectionChanged -= OnChanged;
+        }
+    }
+
     [Fact]
     public async Task BurstMediaInvalidationsRebuildProfileCardsOnlyOnce()
     {
@@ -576,12 +608,13 @@ public sealed partial class MainWindowViewModelTests
         // Missing-media retries also probe availability; keep this coalescing fixture available.
         var initialCard = Assert.Single(viewModel.ProfileCards);
 
-        for (var index = 0; index < 8; index++)
+        await AssertSingleProfileCardRefreshAsync(viewModel, () =>
         {
-            viewModel.NotifyProfileMediaChanged(mediaPath);
-        }
-
-        await Task.Delay(TimeSpan.FromMilliseconds(500));
+            for (var index = 0; index < 8; index++)
+            {
+                viewModel.NotifyProfileMediaChanged(mediaPath);
+            }
+        });
 
         Assert.NotSame(initialCard, Assert.Single(viewModel.ProfileCards));
         Assert.False(viewModel.ProfileCards[0].IsMissing);
@@ -606,16 +639,17 @@ public sealed partial class MainWindowViewModelTests
         var initialProbeCount = preview.ProbedReferences.Count;
         var initialCard = Assert.Single(viewModel.ProfileCards);
 
-        MediaThumbnailInvalidationHub.InvalidateSource(mediaPath);
-        for (var index = 0; index < 256; index++)
+        await AssertSingleProfileCardRefreshAsync(viewModel, () =>
         {
-            MediaThumbnailInvalidationHub.InvalidateSource(
-                Path.Combine(
-                    Path.GetTempPath(),
-                    $"backdrop-profile-overflow-junk-{Guid.NewGuid():N}-{index}.png"));
-        }
-
-        await Task.Delay(TimeSpan.FromMilliseconds(500));
+            MediaThumbnailInvalidationHub.InvalidateSource(mediaPath);
+            for (var index = 0; index < 256; index++)
+            {
+                MediaThumbnailInvalidationHub.InvalidateSource(
+                    Path.Combine(
+                        Path.GetTempPath(),
+                        $"backdrop-profile-overflow-junk-{Guid.NewGuid():N}-{index}.png"));
+            }
+        });
 
         Assert.NotSame(initialCard, Assert.Single(viewModel.ProfileCards));
         Assert.False(viewModel.ProfileCards[0].IsMissing);
