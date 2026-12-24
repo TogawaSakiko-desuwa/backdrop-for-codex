@@ -77,7 +77,12 @@ public sealed class LoopbackTcpCdpEndpointCandidateSource : ICdpEndpointCandidat
     }
 }
 
-public sealed class WindowsCodexProcessSnapshotSource : ICodexProcessSnapshotSource
+internal interface ICodexProcessExitVerifier
+{
+    bool HasExited(CdpEndpointCandidate owner);
+}
+
+public sealed class WindowsCodexProcessSnapshotSource : ICodexProcessSnapshotSource, ICodexProcessExitVerifier
 {
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const int ErrorInsufficientBuffer = 122;
@@ -88,6 +93,44 @@ public sealed class WindowsCodexProcessSnapshotSource : ICodexProcessSnapshotSou
         {
             using var currentProcess = Process.GetCurrentProcess();
             return currentProcess.SessionId;
+        }
+    }
+
+    bool ICodexProcessExitVerifier.HasExited(CdpEndpointCandidate owner) => HasExited(owner);
+
+    // Only for retiring a previously verified owner. A missing entry in our filtered MSIX
+    // inventory could also mean access was denied or a newer package is now installed.
+    internal static bool HasExited(CdpEndpointCandidate owner)
+    {
+        if (!OperatingSystem.IsWindows() || owner.ProcessId <= 0 || owner.StartTimeUtc == default ||
+            owner.SessionId != CurrentSessionId)
+        {
+            return false;
+        }
+
+        try
+        {
+            Process process;
+            try
+            {
+                process = Process.GetProcessById(owner.ProcessId);
+            }
+            catch (ArgumentException)
+            {
+                // The system process table no longer contains that PID.
+                return true;
+            }
+
+            using (process)
+            {
+                // A later creation time proves PID reuse. Never infer exit from a changed
+                // executable name, a missing listener, or an unreadable process.
+                return process.HasExited || process.StartTime.ToUniversalTime() > owner.StartTimeUtc.UtcDateTime;
+            }
+        }
+        catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
+        {
+            return false;
         }
     }
 

@@ -38,17 +38,20 @@ state => {
 
   try {
     if (!owns()) return;
-    for (const media of sheet.cssRules) {
-      if (!(media instanceof CSSMediaRule)) continue;
-      for (const rule of media.cssRules) {
+    // Table rules live inside @scope while previews are directly in @media.
+    // Walk the owned grouping rules once, including on a capability downgrade.
+    const collect = rules => {
+      for (const rule of rules) {
         const selector = rule.selectorText;
+        if (!selector && rule.cssRules) collect(rule.cssRules);
         if (!selector?.includes(":has(")) continue;
         const matches = [...selector.matchAll(pair)];
         if (!matches.length) continue;
         for (const [, prefix] of matches) names.set(prefix, new Set());
         targets.push([rule, selector]);
       }
-    }
+    };
+    collect(sheet.cssRules);
     if (!targets.length) return;
     if (!state.advancedSurfacesEnabled) {
       // Startup can retain guarded, inactive rules. Drop the wildcard tests

@@ -166,6 +166,7 @@
       }
       state.cleaned = true;
       state.stopModuleIndex?.();
+      state.stopWorkspace?.();
       state.mediaReady = false;
       state.activationPending = false;
       state.cleanupReason = reason || "requested";

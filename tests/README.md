@@ -66,6 +66,8 @@ The non-integration suite covers these release contracts:
 
 The concurrency stress scenario submits 100 rapid Apply requests. Its final `SavedDesired` and `ActiveSnapshot` must match the last snapshot, at most one lease may be active, and every other pending lease must be disposed. Intermediate atomic commits may temporarily become `SavedDesired`, but may not overwrite a later commit or publish a success state after supersession.
 
+The `UpdateRecovery_` tests cover an interrupted wallpaper during a package update. They check that user commands cancel recovery, saved settings and drafts stay intact, and a different process, listener, browser socket or page cannot take over during media acquisition.
+
 ## Environment-dependent checks
 
 Integration tests use `Category=Integration`. They are skipped unless their explicit environment opt-in is enabled. A skipped test or missing prerequisite is **not verified**, not passed.
@@ -82,6 +84,17 @@ dotnet test .\tests\BackdropForCodex.Core.Tests\BackdropForCodex.Core.Tests.cspr
 
 These contracts use the browser's CSSOM, `querySelectorAll`, and computed styles for reviewed positive, near-miss, protected-surface, Glass-downgrade, and Advanced-downgrade behavior. Set `BACKDROP_FOR_CODEX_EDGE_PATH` only when `msedge.exe` is outside the standard installation paths. CI runs this category explicitly on the .NET 10.0.303 Windows leg; a missing Edge executable fails that leg.
 
+`UpdateBrowserContracts` starts two isolated Edge processes in succession. The first exits during playback. The test checks that the workspace releases its old resources, restores exactly one player on the second page without another Apply, and can restore the official background. Package discovery, native capture and video data use fixtures. This test never closes the user's Codex or browser.
+
+A second `UpdateBrowserContracts` case withholds cleanup verification twice. The old lease must remain the sole owner until the browser confirms release. The replacement starts at a lower tier. The `UpdateRecovery_` tests also check that another same-page retry requires a minute of uninterrupted segment acknowledgements. A pause or a gap longer than five seconds interrupts the qualifying interval.
+
+`PageSink_LargeFragmentDeliveryDoesNotRetainTransferPayloads` sends 40 distinct fragments through the production page sink to a synthetic MediaSource in an isolated Edge window. It checks V8 heap growth during playback and retained bytes after collection. The interrupted-transfer tests verify that the per-segment CDP session detaches on failure and that incomplete bytes cannot reach the player. For a focused run on Windows with Edge installed, use the following commands.
+
+```powershell
+$env:BACKDROP_FOR_CODEX_RUN_BROWSER_CONTRACTS = "1"
+dotnet test .\tests\BackdropForCodex.Core.Tests --filter "FullyQualifiedName~PageSink_|FullyQualifiedName~PuppeteerEncodedWallpaperPageSinkTests|FullyQualifiedName~UpdateBrowserContracts|FullyQualifiedName~UpdateRecovery_"
+```
+
 The Codex 26.901 fixtures cover the unified workspace's main pseudo-element underlay, tab toolbar/content wrappers, mirrored and unfilled tool-pane shells, and settings canvases without the former elevation class. They verify protected content and capability downgrades using non-sensitive markup from the packaged app. These isolated fixtures do not replace the live Codex presentation check below.
 
 The Codex 26.924 fixtures cover the page frame/workspace fills, the underlay moved into the workspace-content child, sidebar navigation and overlay page-header fills, the tab content wrapper without `flex-col`, and the nested top fade. They check dark/light themes at 720 and 1280 px, unchanged geometry and hit testing, protected content and near misses, and independent Glass/Advanced downgrades. These fixtures are based on packaged-app structure, not live account content.
@@ -91,6 +104,12 @@ They also cover the composer backdrop extending above its spacer without `h-full
 The Codex 26.1007 fixtures cover the `data-slate-sidebar-content` wrapper without `relative`, and the composer backdrop split between a transcript fade and an absolute footer (including its notice backdrop). They check both themes, composer geometry at 720 and 1280 px, protected controls and nested content, unrelated scrollers, and independent Glass/Advanced downgrades. These are isolated Edge checks based on installed package `26.1007.21434`, not live Codex visual verification.
 
 The Codex 26.1013 fixtures cover the settings history-swipe container, shared inline-page header/list surfaces, explicit pane frames and new-tab roots, the extension host, dot's nested messaging canvases and composer border, and the composer's CSS-module backgrounds. They also check the reserved window gutters at 125% device scale, both themes and 720/1280 px widths, unchanged geometry and hit targets, protected content, near misses, and independent capability downgrades. These isolated fixtures use synthetic content based on package `26.1013.31256`; they do not verify embedded extension documents or every route in the live app.
+
+The shared-workspace fixtures model the 26.1218 layout. They rename classes and remove each of 15 shell or composer attributes across two themes, four zoom levels and three wrapper depths. These 360 remounts check the visible conversation, protected controls, wide tables and continued use of the same player. Separate tests cover the titlebar, navigation rail and bubbles. A synthetic Edge page checks rendered pixels at the canvas, footer and input. No user page is photographed.
+
+`SharedWorkspace_PrefersMeasuredDepthWithoutRewritingOnEditsOrDroppingLegacyPaths` adds wrappers while the wallpaper is active. It checks the original rule before the next heartbeat and verifies that later edits leave the optimized rules untouched. The navigation test removes the splitter, changes its orientation and disables glass. The style contract keeps splitter detection separate from descendant navigation matching because combining those tests can invalidate ordinary editor and message elements across a retained thread.
+
+For a performance comparison, use the same isolated fixture, viewport, number of messages and glass settings on both builds. Measure text-node replacement as well as appending text to an existing node. Record style recalculation separately from frame intervals during scrolling and message recycling. Keep timing thresholds out of the correctness tests because compositor load and display refresh rate vary between machines.
 
 ### Current-machine Codex identity
 
@@ -103,6 +122,25 @@ dotnet test .\BackdropForCodex.slnx `
 ```
 
 Record the installed package identity, running-process identity, and live presentation-contract checks separately. Do not replace any of them with a unit-test result.
+
+### Check paint with a live wallpaper
+
+For a separate read-only check, start Backdrop with advanced effects enabled and leave one Codex conversation visible with a wallpaper applied. Use the default Windows color mode. This opt-in expects the shared backing and thread footer. A failure identifies which assumption or surface needs review. The check verifies the work page, confirms media ownership and examines computed backgrounds on the canvas, backing and composer. It returns booleans and never navigates or captures the window.
+
+```powershell
+$env:BACKDROP_FOR_CODEX_RUN_LIVE_WALLPAPER = "1"
+dotnet test .\BackdropForCodex.slnx --filter "FullyQualifiedName~LiveWallpaper_Conversation"
+```
+
+### Repeated page switches
+
+Run the longer test with an isolated Edge instance. Set the duration from 1 to 360 minutes. The test alternates classic and renamed conversation layouts, home, the global fallback and official backgrounds. It checks player and URL ownership, measured backing paint, detached observers, media handles and cleanup after reloads.
+
+```powershell
+$env:BACKDROP_FOR_CODEX_RUN_PAGE_SOAK = "1"
+$env:BACKDROP_FOR_CODEX_PAGE_SOAK_MINUTES = "30"
+dotnet test .\BackdropForCodex.slnx --filter "FullyQualifiedName~PageSwitchingKeepsOnePlayerAndReleasesEverySurfaceDuringSoak"
+```
 
 ### Edge/CDP startup and injection
 
@@ -164,6 +202,8 @@ All render tiers now pace and replay the latest captured frame when the source i
 Endpoint discovery permits empty display metadata on background workers and loading auxiliary targets. Running Codex can be reused after a companion restart only after package, process, listener and page verification succeeds. Direct media keeps a maintained pending generation while hidden; visible decode errors still terminate that generation. Encoded streams resume playback on visibility changes while preserving explicit host pause.
 
 ### Notification-area lifecycle
+
+`SilentShortcutOpensTheStudioOnlyWhenTheSavedWallpaperNeedsAttention` checks that the hidden tray window has a measured restore button before launch and that the first open displays it. It also covers a missing file and the consent prompt. A visible window with an empty content tree fails this check.
 
 Run the notification-area smoke test from an unlocked Windows 11 desktop after building the selected configuration:
 

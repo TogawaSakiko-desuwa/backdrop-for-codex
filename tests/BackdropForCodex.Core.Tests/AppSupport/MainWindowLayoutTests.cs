@@ -43,8 +43,6 @@ public sealed partial class MainWindowLayoutTests
             var window = new MainWindow(fixture.ViewModel, fixture.Text, new DiagnosticReportService())
             {
                 WindowStartupLocation = WindowStartupLocation.Manual,
-                ShowActivated = false,
-                ShowInTaskbar = false,
                 Left = -10000,
                 Top = -10000,
             };
@@ -59,6 +57,9 @@ public sealed partial class MainWindowLayoutTests
                 Assert.Same(window, source.RootVisual);
                 Assert.NotEqual(0, source.Handle);
                 Assert.False(window.IsVisible);
+                var restore = FindElement(window, "RestoreActionButton");
+                Assert.Same(source, PresentationSource.FromVisual(restore));
+                Assert.True(restore.ActualWidth > 0 && restore.ActualHeight > 0);
                 var startup = window.BeginAutoLaunchAsync();
                 if (needsConsent)
                 {
@@ -82,10 +83,15 @@ public sealed partial class MainWindowLayoutTests
                 {
                     Assert.Equal(0, activations);
                     Assert.False(window.IsActive);
-                    window.Show();
+                    // A shortcut can spend hours in the tray before the first show.
+                    window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
+                    window.OpenWorkbench();
                     window.Dispatcher.Invoke(static () => { }, DispatcherPriority.ApplicationIdle);
                     Assert.True(window.IsVisible);
                     Assert.True(window.IsLoaded);
+                    Assert.True(restore.IsVisible);
+                    Assert.True(restore.ActualWidth > 0 && restore.ActualHeight > 0);
+                    Assert.Same(source, PresentationSource.FromVisual(restore));
                 }
             }
             finally
@@ -542,16 +548,22 @@ public sealed partial class MainWindowLayoutTests
         Assert.Equal(new Size(960, 500), initial);
     }
 
-    [Fact]
-    public void Workbench_UsesExpandedCompactAndMobileModes()
+    [Theory]
+    [InlineData("en-US", "Selected", "Not selected")]
+    [InlineData("zh-CN", "已选择", "未选择")]
+    public void Workbench_UsesExpandedCompactAndMobileModes(string language, string selected, string notSelected)
     {
         StaTest.Run(
             () =>
             {
-                var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
+                var initialCulture = CultureInfo.CurrentUICulture;
+                var culture = CultureInfo.GetCultureInfo(language);
+                var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider(culture));
                 MainWindow? window = null;
                 try
                 {
+                    // XAML resolves automation names via the STA's UI culture.
+                    CultureInfo.CurrentUICulture = culture;
                     window = new MainWindow(
                         fixture.ViewModel,
                         fixture.Text,
@@ -653,10 +665,10 @@ public sealed partial class MainWindowLayoutTests
                     Assert.Equal(Visibility.Visible, previewModeIndicator.Visibility);
                     Assert.Equal(Visibility.Collapsed, adjustModeIndicator.Visibility);
                     Assert.Equal(
-                        "Selected",
+                        selected,
                         AutomationProperties.GetItemStatus(previewMode));
                     Assert.Equal(
-                        "Not selected",
+                        notSelected,
                         AutomationProperties.GetItemStatus(adjustMode));
 
                     adjustMode.RaiseEvent(
@@ -665,10 +677,10 @@ public sealed partial class MainWindowLayoutTests
                     Assert.Equal(Visibility.Collapsed, preview.Visibility);
                     Assert.Equal(Visibility.Visible, inspector.Visibility);
                     Assert.Equal(
-                        "Not selected",
+                        notSelected,
                         AutomationProperties.GetItemStatus(previewMode));
                     Assert.Equal(
-                        "Selected",
+                        selected,
                         AutomationProperties.GetItemStatus(adjustMode));
                     Assert.Equal(Visibility.Collapsed, previewModeIndicator.Visibility);
                     Assert.Equal(Visibility.Visible, adjustModeIndicator.Visibility);
@@ -699,6 +711,7 @@ public sealed partial class MainWindowLayoutTests
                 }
                 finally
                 {
+                    CultureInfo.CurrentUICulture = initialCulture;
                     if (window is null)
                     {
                         fixture.ViewModel.Dispose();

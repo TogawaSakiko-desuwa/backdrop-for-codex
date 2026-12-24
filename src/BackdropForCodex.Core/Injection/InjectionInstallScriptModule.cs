@@ -137,6 +137,9 @@ internal static class InjectionInstallScriptModule
         {
             ("__BFC_ROOT_ID__", InjectionOwnershipContract.RootElementId),
             ("__BFC_MAIN_VIEWPORT_SELECTOR__", PresentationEvidenceScriptBuilder.MainViewportSelector),
+            ("__BFC_EXCLUDED_AREAS__", PresentationEvidenceScriptBuilder.ExcludedAreasSelector),
+            ("__BFC_SHARED_PAGE_BACKING__", PresentationEvidenceScriptBuilder.SharedPageBackingSelector),
+            ("__BFC_THREAD_COMPOSER_SELECTOR__", PresentationEvidenceScriptBuilder.ThreadComposerSelector),
             ("__BFC_OBJECT_FIT__", objectFit),
             ("__BFC_FOCUS_X_PERCENT__", Format(focusX)),
             ("__BFC_FOCUS_Y_PERCENT__", Format(focusY)),

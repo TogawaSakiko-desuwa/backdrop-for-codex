@@ -65,7 +65,7 @@ Backdrop for Codex is an unofficial, open-source companion for **Windows 11 x64*
 
 1. Install the official Microsoft Store/MSIX x64 Codex desktop app on Windows 11 x64.
 2. Download `BackdropForCodex-v1.6.0-win-x64.zip` from [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest), then extract it into an empty directory writable by your standard user account.
-3. Fully exit every Codex process. When upgrading, also exit the previous Backdrop version from the notification area before starting the new `BackdropForCodex.exe`.
+3. If Codex is running without debugging, save your work and quit it completely. When upgrading Backdrop, exit the previous companion from the notification area before starting the new `BackdropForCodex.exe`. A Codex session already running in debugging mode can stay open.
 4. Create or select a backdrop profile, add local media or an installed Wallpaper Engine project, adjust the preview, and select **Apply & launch Codex**.
 5. Read the CDP risk notice that appears next. After you accept it, the companion launches Codex and applies the backdrop.
 6. After the first successful media activation, the companion attempts to create `Codex（动态背景）.lnk` on your desktop for future enhanced launches.
@@ -155,6 +155,8 @@ Experimental Scene/Web never uses Wallpaper Engine's global pause/play/mute comm
 
 Compatibility is determined from the current Codex page and process state. A failed safety check stops activation. If only optional visual effects are unavailable, the companion keeps the usable backdrop and applies a high-readability fallback. Codex updates may temporarily affect compatibility, so use the latest Backdrop for Codex release.
 
+**Unreleased source changes.** When Codex renames classes or moves a background layer, Backdrop checks the visible workspace, composer and surrounding layout. Known layouts work immediately. The next heartbeat rechecks any other identifiable canvas fills. No version selection is needed. Tracking the sidebar separately and checking the current workspace depth first reduces style recalculation as long threads update, while keeping your glass settings. Ambiguous workspaces and major layout changes can still interrupt some effects.
+
 ## Frequently asked questions
 
 ### Why is the companion still running after I close the window?
@@ -163,11 +165,13 @@ Closing the window or pressing `Alt+F4` hides the workbench in the notification 
 
 ### Codex cannot be found, or Apply fails. What should I do?
 
-Confirm that you are using the official Microsoft Store/MSIX x64 Codex and that Backdrop for Codex is not running as administrator. Fully exit every Codex process, then reopen the workbench or use `Codex（动态背景）.lnk`. If the problem remains, export a diagnostic report from Settings and open a [GitHub issue](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/issues/new/choose).
+Confirm that you are using the official Microsoft Store/MSIX x64 Codex and that Backdrop for Codex is running as a standard user. Once the workspace loads, retry with `Codex（动态背景）.lnk`. If the problem remains, export a diagnostic report from Settings and open a [GitHub issue](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/issues/new/choose).
 
 ### What if a Codex update breaks the backdrop?
 
-Restore Official, fully exit Codex, and check the [latest release](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest) for a compatibility update. Do not bypass a failed safety check.
+Keep the Codex window open. If a wallpaper was playing, the current development build looks for a running newer version of Codex for up to 20 seconds after losing the connection. It resumes the saved wallpaper only after confirming that the old process exited and verifying the new process and its sole work page. Paused wallpapers stay stopped and drafts remain untouched.
+
+If the wallpaper is still missing, retry with the enhanced desktop shortcut. Backdrop can reuse a verified Codex window running in debugging mode. If the current session started without debugging, save your work, quit Codex completely and start it from the shortcut. If a safety check fails, check the [latest release](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest) and export a diagnostic report.
 
 ### How do I restore the official background?
 

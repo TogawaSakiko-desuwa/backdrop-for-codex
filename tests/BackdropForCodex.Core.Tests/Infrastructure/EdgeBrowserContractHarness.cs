@@ -69,18 +69,21 @@ internal static class EdgeBrowserContractHarness
     internal static Task WithPageAsync(Func<IPage, Task> test, int protocolTimeoutMs = 5_000)
     {
         ArgumentNullException.ThrowIfNull(test);
-        return WithPageCoreAsync((page, _) => test(page), protocolTimeoutMs);
+        return WithPageCoreAsync((page, _, _) => test(page), protocolTimeoutMs);
     }
 
     internal static async Task WithPageAndWebSocketEndpointAsync(
         Func<IPage, Uri, Task> test)
     {
         ArgumentNullException.ThrowIfNull(test);
-        await WithPageCoreAsync(test, protocolTimeoutMs: 5_000);
+        await WithPageCoreAsync((page, endpoint, _) => test(page, endpoint), protocolTimeoutMs: 5_000);
     }
 
+    internal static Task WithOwnedBrowserAsync(Func<IPage, Uri, Process, Task> test) =>
+        WithPageCoreAsync(test, protocolTimeoutMs: 5_000);
+
     private static async Task WithPageCoreAsync(
-        Func<IPage, Uri, Task> test,
+        Func<IPage, Uri, Process, Task> test,
         int protocolTimeoutMs)
     {
         ArgumentNullException.ThrowIfNull(test);
@@ -117,7 +120,7 @@ internal static class EdgeBrowserContractHarness
                 Width = 1280,
                 Height = 900,
             });
-            await test(page, endpoint);
+            await test(page, endpoint, edge);
         }
         finally
         {

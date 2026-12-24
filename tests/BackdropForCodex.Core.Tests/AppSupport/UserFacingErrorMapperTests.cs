@@ -85,11 +85,10 @@ public sealed class UserFacingErrorMapperTests
     [Fact]
     public void RuntimeAlreadyRunningErrorUsesLocalizedRecoveryInsteadOfCoreMessage()
     {
-        const string RawRuntimeMessage =
-            "Codex is already running and was not launched by this coordinator.";
+        var rawRuntimeMessage = new CodexAlreadyRunningException().Message;
         var runtimeError = new WallpaperRuntimeError(
             "activation-failed",
-            RawRuntimeMessage,
+            rawRuntimeMessage,
             typeof(CodexAlreadyRunningException).FullName);
         var english = new UserFacingErrorMapper(
             new AppTextProvider(CultureInfo.GetCultureInfo("en")));
@@ -104,11 +103,13 @@ public sealed class UserFacingErrorMapperTests
             UserFacingOperation.ApplyWallpaper);
 
         Assert.Equal(UserFacingErrorCode.CodexAlreadyRunning, englishResult.Code);
-        Assert.Equal("Cannot start Codex safely", englishResult.Title);
-        Assert.Equal("无法安全启动 Codex", chineseResult.Title);
+        Assert.Equal("Cannot connect to Codex", englishResult.Title);
+        Assert.Equal("无法连接到 Codex", chineseResult.Title);
+        Assert.Contains("If debugging is off", englishResult.Recovery, StringComparison.Ordinal);
+        Assert.Contains("若未启用调试模式", chineseResult.Recovery, StringComparison.Ordinal);
         Assert.True(englishResult.CanRetry);
         Assert.DoesNotContain(
-            RawRuntimeMessage,
+            rawRuntimeMessage,
             $"{englishResult.Title} {englishResult.Message} {englishResult.Recovery}",
             StringComparison.Ordinal);
     }
@@ -148,6 +149,7 @@ public sealed class UserFacingErrorMapperTests
 
         Assert.Equal(UserFacingErrorCode.WallpaperApplyFailed, result.Code);
         Assert.True(result.CanRetry);
+        Assert.DoesNotContain("Close Codex", result.Recovery, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

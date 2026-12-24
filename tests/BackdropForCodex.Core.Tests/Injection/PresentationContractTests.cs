@@ -568,13 +568,15 @@ public sealed class PresentationContractTests
                 break;
             }
 
-            var precedingRuleEnd = source.LastIndexOf('}', occurrenceIndex);
-            var selectorStart = precedingRuleEnd >= 0
-                ? precedingRuleEnd + 1
-                : 0;
+            // The first selector in @scope follows an opening brace. Reject
+            // occurrences in declarations even if another rule follows them.
+            var selectorStart = Math.Max(
+                source.LastIndexOf('}', occurrenceIndex),
+                source.LastIndexOf('{', occurrenceIndex)) + 1;
             var declarationStart = source.IndexOf('{', selectorStart);
+            var nextEnd = source.IndexOf('}', selectorStart);
             Assert.True(
-                declarationStart > occurrenceIndex,
+                declarationStart > occurrenceIndex && (nextEnd < 0 || nextEnd > declarationStart),
                 $"Expected '{token}' to occur in a selector.");
             var selectorGroup = source[selectorStart..declarationStart];
             var matchingSelector = ExtractTopLevelSelectorAt(

@@ -247,7 +247,8 @@ public sealed class DynamicWallpaperActivationFactory :
         Exception? lastRecoverableFailure = null;
         var profiles = DynamicWallpaperRenderProfiles.ForPolicy(request.Profile.PerformancePolicy);
         var retryingCurrentProfile = false;
-        for (var profileIndex = 0; profileIndex < profiles.Count; profileIndex++)
+        var firstIndex = Math.Clamp(request.ResumeProfile?.StartIndex ?? 0, 0, profiles.Count - 1);
+        for (var profileIndex = firstIndex; profileIndex < profiles.Count; profileIndex++)
         {
             var profile = profiles[profileIndex];
             InjectionCapabilityState? stagedInitialCapabilityState = initialReadiness?
@@ -297,6 +298,7 @@ public sealed class DynamicWallpaperActivationFactory :
                     capabilityState,
                     profileIndex,
                     profiles.Count - 1,
+                    request.ResumeProfile,
                     (
                         targetProfileIndex,
                         lockedPresentationContract,
@@ -407,6 +409,16 @@ public sealed class DynamicWallpaperActivationFactory :
         {
             ThrowIfDisposalStarted();
             await ReleaseRetainedCleanupAsync().ConfigureAwait(false);
+            // The old browser may have exited during a renderer retry, after its page
+            // heartbeat stopped. Do not create another project window for that endpoint.
+            if (_pageSessionFactory is ICodexProcessExitVerifier verifier &&
+                verifier.HasExited(request.Endpoint.Candidate))
+            {
+                throw new DynamicWallpaperPageSessionException(
+                    "The original Codex process exited during stream recovery.",
+                    DynamicWallpaperPageSessionFailureKind.PageOwnershipNotProven);
+            }
+
             return await StartProfileWithTimeoutAsync(
                     request,
                     projectLease,
@@ -841,6 +853,19 @@ public sealed class DynamicWallpaperActivationFactory :
                 DynamicWallpaperCapabilityReasonCode.CodecUnavailable,
         };
 
+    // Reattaching to a live page is narrower than retrying a renderer. A user-closed
+    // window or a target, authorization or cleanup failure must remain stopped.
+    internal static bool IsRetryableStreamFailure(Exception exception) =>
+        !ContainsTerminalRecoveryBoundaryFailure(exception) &&
+        exception is EndOfStreamException or TimeoutException or PuppeteerSharp.PuppeteerException or
+            DynamicWallpaperPageSessionException { FailureKind: DynamicWallpaperPageSessionFailureKind.Transient } or
+            DynamicWallpaperUnavailableException
+        {
+            ReasonCode: DynamicWallpaperCapabilityReasonCode.EncodingFailed or
+                    DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure or
+                    DynamicWallpaperCapabilityReasonCode.DynamicStartupTimedOut,
+        };
+
     private static bool CanRecoverLocally(Exception exception)
     {
         if (ContainsTerminalRecoveryBoundaryFailure(exception))
@@ -942,6 +967,7 @@ public sealed class DynamicWallpaperActivationFactory :
         private readonly int _lastProfileIndex;
         private readonly int _initialProfileIndex;
         private bool _qualityRetryUsed;
+        private bool _priorStreamStable;
         private int _profileIndex;
         private long _lastRecoveryTimestamp;
         private int _lowestTierRestartCount;
@@ -957,6 +983,7 @@ public sealed class DynamicWallpaperActivationFactory :
             InjectionCapabilityState capabilityState,
             int profileIndex,
             int lastProfileIndex,
+            DynamicWallpaperResumeProfile? resumeProfile,
             Func<
                 int,
                 PresentationContractSnapshot,
@@ -1000,7 +1027,9 @@ public sealed class DynamicWallpaperActivationFactory :
                 throw new ArgumentOutOfRangeException(nameof(profileIndex));
             }
 
-            _initialProfileIndex = _profileIndex = profileIndex;
+            _profileIndex = profileIndex;
+            _initialProfileIndex = Math.Clamp(resumeProfile?.ProvenIndex ?? profileIndex, 0, profileIndex);
+            _qualityRetryUsed = resumeProfile?.QualityRetryUsed == true;
             _lastProfileIndex = lastProfileIndex;
             _startRecoveryProfile = startRecoveryProfile ??
                 throw new ArgumentNullException(nameof(startRecoveryProfile));
@@ -1015,6 +1044,23 @@ public sealed class DynamicWallpaperActivationFactory :
         public Guid? MediaId => _mediaId;
 
         public bool IsBelowRequestedQuality => Volatile.Read(ref _profileIndex) > 0;
+
+        public bool HasSustainedPlayback =>
+            _priorStreamStable || _pipeline?.QualityRecovery.HasSustainedPlayback == true;
+
+        public DynamicWallpaperResumeProfile GetResumeProfile(Exception failure)
+        {
+            // A cleanup timeout can mask the original append timeout. Keep the
+            // pressure downgrade even if a fresh generation is needed for safety.
+            var index = Volatile.Read(ref _profileIndex);
+            if (RequiresLowerRenderProfile(failure) ||
+                failure is DynamicWallpaperPageSessionException { IsCleanupTimeout: true })
+            {
+                index = Math.Min(index + 1, _lastProfileIndex);
+            }
+
+            return new(index, _initialProfileIndex, _qualityRetryUsed);
+        }
 
         public ActiveWallpaperDeliveryKind DeliveryKind =>
             ActiveWallpaperDeliveryKind.DynamicStream;
@@ -1257,6 +1303,7 @@ public sealed class DynamicWallpaperActivationFactory :
                     _lowestTierRestartCount = 0;
                 }
 
+                _priorStreamStable |= failedPipeline.QualityRecovery.HasSustainedPlayback;
                 await failedPipeline.DisposeAsync().ConfigureAwait(false);
                 _pipeline = null;
                 while (true)

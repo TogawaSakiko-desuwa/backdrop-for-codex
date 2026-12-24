@@ -224,6 +224,7 @@ internal static class EncodedStreamInjectionScriptModule
                   if (state.cleaned) return false;
                   state.cleaned = true;
                   state.stopModuleIndex?.();
+                  state.stopWorkspace?.();
                   state.mediaReady = false;
                   state.cleanupReason = reason || "requested";
                   state.cancelPreroll();
@@ -302,7 +303,7 @@ internal static class EncodedStreamInjectionScriptModule
                   if (globalObject[cfg.pendingStateProperty] === state) {
                     delete globalObject[cfg.pendingStateProperty];
                   }
-                  ({{InjectionTemplateResources.SurfaceClassScript}})(state);
+                  {{InjectionStyleScriptModule.StartSurfaceTracking}}
                   state.startRuntime();
                   return true;
                 }
@@ -374,16 +375,72 @@ internal static class EncodedStreamInjectionScriptModule
             RetainedHistorySeconds);
     }
 
-    // The array lives only for the lifetime of a single remote handle. No partial
-    // segment is published to the page, even if the transfer is cancelled.
-    internal const string StartTransferFunction = "part => [part]";
-    internal const string ContinueTransferFunction = "(parts, part) => parts.push(part)";
+    // This detached Text is a per-segment mailbox, held only by a short-lived
+    // CDP session. Never put a payload on the page, in script source or in a
+    // Runtime argument. V8 can retain large arguments across many appends.
+    internal static string BuildTransferNode(AppendPayload payload)
+    {
+        var settings = JsonSerializer.Serialize(new
+        {
+            payload.StateProperty,
+            payload.PendingStateProperty,
+            payload.Generation,
+            Size = payload.PayloadBase64.Length,
+        }, SerializerOptions);
+        return $$"""
+            (() => {
+              const cfg = {{settings}};
+              const pending = globalThis[cfg.pendingStateProperty];
+              const active = globalThis[cfg.stateProperty];
+              const state = pending?.generation === cfg.generation ? pending : active;
+              if (!state || state.cleaned || state.generation !== cfg.generation) return null;
+              const node = new Text(".");
+              const bytes = new Uint8Array(cfg.size);
+              let offset = 0;
+              const check = () => {
+                if (node.isConnected || node.parentNode || node.ownerDocument !== document ||
+                    state.cleaned || (state !== globalThis[cfg.pendingStateProperty] &&
+                                      state !== globalThis[cfg.stateProperty])) {
+                  throw new Error("Encoded transfer lost its owner");
+                }
+              };
+              check();
+              node.readPart = () => {
+                check();
+                const part = node.data;
+                node.data = ".";
+                const target = bytes.subarray(offset);
+                if (typeof target.setFromBase64 === "function") {
+                  const { read, written } = target.setFromBase64(part);
+                  if (read !== part.length) throw new RangeError("Encoded segment overflow");
+                  offset += written;
+                } else {
+                  const binary = atob(part);
+                  if (binary.length > target.length) throw new RangeError("Encoded segment overflow");
+                  for (let i = 0; i < binary.length; ++i) target[i] = binary.charCodeAt(i);
+                  offset += binary.length;
+                }
+                return offset;
+              };
+              node.takeBytes = () => {
+                check();
+                if (offset !== bytes.length) throw new RangeError("Incomplete encoded segment");
+                return bytes;
+              };
+              return node;
+            })()
+            """;
+    }
 
-    // A stable function lets V8 reuse the script. Send the segment as a separate
-    // argument so the JSON writer can encode its bytes directly into the CDP message.
+    internal const string ReadPartFunction = "function () { return this.readPart(); }";
+
+    internal const string AppendTransferFunction =
+        "function (cfg) { return (" + AppendFunction + ")(cfg, this.takeBytes()); }";
+
+    // Small messages and the deterministic script builder can still pass payloads directly.
     internal const string AppendFunction =
         """
-        async (cfg, parts) => {
+        async (cfg, transferredBytes) => {
           "use strict";
           const pending = globalThis[cfg.pendingStateProperty];
           const active = globalThis[cfg.stateProperty];
@@ -421,12 +478,10 @@ internal static class EncodedStreamInjectionScriptModule
                 "DataError");
             }
 
-            if (parts) {
-              parts.push(cfg.payloadBase64);
-              cfg.payloadBase64 = parts.join("");
-            }
             let bytes;
-            if (typeof Uint8Array.fromBase64 === "function") {
+            if (transferredBytes) {
+              bytes = transferredBytes;
+            } else if (typeof Uint8Array.fromBase64 === "function") {
               bytes = Uint8Array.fromBase64(cfg.payloadBase64);
             } else {
               const binary = atob(cfg.payloadBase64);
@@ -435,6 +490,7 @@ internal static class EncodedStreamInjectionScriptModule
                 bytes[index] = binary.charCodeAt(index);
               }
             }
+            cfg.payloadBase64 = null;
             const mutateSourceBuffer = (mutation, timeoutMessage) =>
               new Promise((resolve, reject) => {
               const sourceBuffer = state.sourceBuffer;

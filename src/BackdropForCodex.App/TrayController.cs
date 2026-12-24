@@ -112,8 +112,10 @@ internal sealed class TrayController : IAsyncDisposable
             return;
         }
 
-        // WPF-UI resolves its parent through FromVisual. EnsureHandle alone creates
-        // an HWND without attaching the visual tree on a background shortcut launch.
+        // WPF-UI resolves its parent through FromVisual. Attach a hidden window
+        // so WPF can measure the content without displaying it. Attaching the
+        // default collapsed root can leave the first tray open at 0 x 0.
+        window.Hide();
         var handle = new WindowInteropHelper(window).EnsureHandle();
         var source = HwndSource.FromHwnd(handle) ??
             throw new InvalidOperationException("The tray window source is unavailable.");

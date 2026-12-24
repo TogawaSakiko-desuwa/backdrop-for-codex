@@ -2429,6 +2429,27 @@ public sealed partial class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task ReconnectedWallpaperDismissesOnlyTheStoppedConnectionBanner()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(SettingsV3.CreateDefault());
+        using var preferencesStore = new FakeAppPreferencesStore();
+        using var viewModel = CreateViewModel(wallpaper, preferencesStore);
+        await viewModel.InitializeAsync();
+        Assert.True(await viewModel.ApplyAsync());
+        var revision = wallpaper.Workspace.LatestRevision;
+        Assert.True(viewModel.IsStatusOpen);
+        wallpaper.RaiseStatus(WallpaperRuntimePhase.Active, revision);
+        Assert.True(viewModel.IsStatusOpen);
+
+        wallpaper.RaiseStatus(WallpaperRuntimePhase.Faulted, revision);
+        Assert.True(viewModel.IsStatusOpen);
+        wallpaper.RaiseStatus(WallpaperRuntimePhase.Active, revision - 1);
+        Assert.True(viewModel.IsStatusOpen);
+        wallpaper.RaiseStatus(WallpaperRuntimePhase.Active, revision);
+        Assert.False(viewModel.IsStatusOpen);
+    }
+
+    [Fact]
     public async Task OlderRevisionStatusCannotOverwriteLatestUiState()
     {
         var wallpaper = new FakeWallpaperApplicationService(

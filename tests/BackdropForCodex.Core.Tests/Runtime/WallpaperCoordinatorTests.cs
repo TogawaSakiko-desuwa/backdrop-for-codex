@@ -1872,7 +1872,7 @@ public sealed partial class WallpaperCoordinatorTests
         private readonly VerifiedCodexIdentity _identity;
         private long _nextRevision;
 
-        public CoordinatorFixture(Version? packageVersion = null)
+        public CoordinatorFixture(Version? packageVersion = null, int processId = 42, int startOffsetSeconds = 0)
         {
             packageVersion ??=
                 BackdropForCodex.Core.Tests.Codex.CodexSecurityValidatorTests
@@ -1888,11 +1888,11 @@ public sealed partial class WallpaperCoordinatorTests
                 _identity.PackageRoot!,
                 "app/ChatGPT.exe");
             ReviewedProcess = new CodexProcessSnapshot(
-                42,
+                processId,
                 "ChatGPT.exe",
                 _identity.PackageFamilyName,
                 _identity.PackageFullName,
-                new DateTimeOffset(2026, 7, 22, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2026, 7, 22, 0, 0, 0, TimeSpan.Zero).AddSeconds(startOffsetSeconds),
                 WindowsCodexProcessSnapshotSource.CurrentSessionId,
                 null);
             Endpoint = new VerifiedCdpEndpoint(
@@ -2056,11 +2056,19 @@ public sealed partial class WallpaperCoordinatorTests
         }
     }
 
-    private sealed class FakeProcessSource : ICodexProcessSnapshotSource
+    private sealed class FakeProcessSource : ICodexProcessSnapshotSource, ICodexProcessExitVerifier
     {
         private int _callCount;
 
         public IReadOnlyList<CodexProcessSnapshot> Processes { get; set; } = [];
+
+        public CdpEndpointCandidate? ExitedOwner { get; set; }
+
+        public bool UseSystemExitCheck { get; set; }
+
+        public bool HasExited(CdpEndpointCandidate owner) => UseSystemExitCheck
+            ? WindowsCodexProcessSnapshotSource.HasExited(owner)
+            : owner == ExitedOwner;
 
         public int CallCount => Volatile.Read(ref _callCount);
 
@@ -2287,6 +2295,8 @@ public sealed partial class WallpaperCoordinatorTests
         public IReadOnlyList<int> LeaseDisposeAttemptsByLease =>
             _disposeAttemptCounters.Select(counter => counter.Count).ToArray();
 
+        public WallpaperContentKind CurrentContentKind { get; set; } = contentKind;
+
         public MediaSourceKind SourceKind { get; } = sourceKind;
 
         public ValueTask<IReadOnlyList<WallpaperSourceDescriptor>> DiscoverAsync(
@@ -2303,7 +2313,7 @@ public sealed partial class WallpaperCoordinatorTests
             ResolveCount++;
             cancellationToken.ThrowIfCancellationRequested();
             var snapshot = reference.Snapshot();
-            var deliveryKind = contentKind is
+            var deliveryKind = CurrentContentKind is
                 WallpaperContentKind.Scene or WallpaperContentKind.Web
                     ? WallpaperDeliveryKind.WallpaperEngineWindow
                     : WallpaperDeliveryKind.Unsupported;
@@ -2317,7 +2327,7 @@ public sealed partial class WallpaperCoordinatorTests
                         SourceKind,
                         snapshot.SourceIdentifier,
                         "Wallpaper Engine project",
-                        contentKind,
+                        CurrentContentKind,
                         deliveryKind,
                         capabilities),
                     directMediaMetadata: null));
@@ -2385,6 +2395,8 @@ public sealed partial class WallpaperCoordinatorTests
 
         public FakeDynamicActiveLease? ActiveLease { get; private set; }
 
+        public DynamicWallpaperResumeProfile? LastResumeProfile { get; private set; }
+
         public Exception? ActivateException { get; init; }
 
         public bool ReportMutationBeforeThrow { get; init; }
@@ -2425,6 +2437,7 @@ public sealed partial class WallpaperCoordinatorTests
                 throw ActivateException;
             }
 
+            LastResumeProfile = request.ResumeProfile;
             ActiveLease = new FakeDynamicActiveLease(
                 request.Generation,
                 request.Resolution.CanonicalReference.MediaId,
@@ -2453,6 +2466,7 @@ public sealed partial class WallpaperCoordinatorTests
         Guid mediaId,
         IAsyncDisposable project)
         : IActiveWallpaperLease,
+          IActiveWallpaperMediaIdentity,
           IDynamicWallpaperQualityStatus,
           IPausableActiveWallpaperLease,
           IActiveWallpaperHealthSource,
@@ -2461,6 +2475,11 @@ public sealed partial class WallpaperCoordinatorTests
         private readonly IAsyncDisposable _project = project;
 
         public bool IsBelowRequestedQuality { get; set; }
+
+        public bool HasSustainedPlayback { get; set; }
+
+        public DynamicWallpaperResumeProfile GetResumeProfile(Exception failure) => new(1, 0, false);
+
         private readonly TaskCompletionSource _completion =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -2486,6 +2505,11 @@ public sealed partial class WallpaperCoordinatorTests
 
         public Task Completion => _completion.Task;
 
+        public void LoseConnection(Exception? failure = null) =>
+            _completion.TrySetException(failure ?? new EndOfStreamException());
+
+        public Queue<Exception> ReleaseFailures { get; } = new();
+
         public CompatibilityCapabilities Capabilities { get; private set; } =
             PresentationContractCatalog.CreateFullySupportedCapabilities();
 
@@ -2507,6 +2531,11 @@ public sealed partial class WallpaperCoordinatorTests
         public async ValueTask DisposeAsync()
         {
             _completion.TrySetCanceled();
+            if (ReleaseFailures.TryDequeue(out var failure))
+            {
+                throw failure;
+            }
+
             await _project.DisposeAsync();
         }
 
