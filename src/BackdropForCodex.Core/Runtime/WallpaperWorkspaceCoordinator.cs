@@ -31,6 +31,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
     private LinkedListNode<ActorCommand>? _pendingApplyNode;
     private ApplyCommand? _runningApply;
     private CancellationTokenSource? _runningApplyCancellation;
+    private CancellationTokenSource? _sessionRecovery;
     private long _nextRevision;
     private bool _initialized;
     private bool _acceptingCommands = true;
@@ -213,6 +214,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         CancellationTokenSource? runningCancellation;
         lock (_mailboxLock)
         {
+            _ = _sessionRecovery?.CancelAsync();
             pending = _pendingApplyNode?.Value as ApplyCommand;
             if (pending is not null)
             {
@@ -590,6 +592,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         lock (_mailboxLock)
         {
             ThrowIfNotAccepting();
+            _ = _sessionRecovery?.CancelAsync();
             var replacedPending = _pendingApplyNode is not null;
             if (_pendingApplyNode is not null)
             {
@@ -632,6 +635,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         lock (_mailboxLock)
         {
             ThrowIfNotAccepting();
+            _ = _sessionRecovery?.CancelAsync();
             _mailbox.AddLast(command);
             _mailboxSignal.Release();
         }
@@ -680,10 +684,13 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
                     continue;
                 }
 
+                var before = State;
                 ReconcileRuntimeTruth(
-                    runtimeSync.ObservedRevision,
+                    runtimeSync.Observation.Revision,
                     WallpaperWorkspacePhase.Idle,
                     ToWorkspaceError(_runtime.Surface.Error));
+                await ResumeInterruptedWallpaperAsync(runtimeSync.Observation, before)
+                    .ConfigureAwait(false);
                 continue;
             }
 
@@ -721,6 +728,59 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
             }
 
             await command.ExecuteAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task ResumeInterruptedWallpaperAsync(
+        WallpaperRuntimeStatusChangedEventArgs observation,
+        WallpaperWorkspaceState before)
+    {
+        if (observation.InterruptedSession is null ||
+            _runtime is not IWallpaperSessionRecovery recovery ||
+            observation.Revision != before.LatestRevision ||
+            before.ActiveSnapshot is not { AcceptedCdpRisk: true } active ||
+            !SettingsV3Comparer.DurableEquals(active, before.SavedDesired))
+        {
+            return;
+        }
+
+        // Stay in the same actor as Apply and Restore, but yield to every user command.
+        // Nothing in this path saves settings, reads a draft or advances the revision.
+        using var cancellation = new CancellationTokenSource();
+        lock (_mailboxLock)
+        {
+            if (!_acceptingCommands || _mailbox.Count != 0 || Volatile.Read(ref _disposed) != 0 ||
+                State.LatestRevision != observation.Revision)
+            {
+                return;
+            }
+
+            _sessionRecovery = cancellation;
+        }
+
+        try
+        {
+            var result = await recovery.TryResumeAsync(observation, active, cancellation.Token)
+                .ConfigureAwait(false);
+            if (result is not null)
+            {
+                CommitRuntimeResult(result);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The bounded update window expired or a foreground command took precedence.
+        }
+        catch (Exception)
+        {
+            // Discovery is opportunistic. Retain the original observable fault for a manual retry.
+        }
+        finally
+        {
+            lock (_mailboxLock)
+            {
+                _sessionRecovery = null;
+            }
         }
     }
 
@@ -1242,7 +1302,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
                 if (_acceptingCommands && Volatile.Read(ref _disposed) == 0)
                 {
                     _mailbox.AddLast(
-                        new RuntimeStateSyncCommand(eventArgs.Revision));
+                        new RuntimeStateSyncCommand(eventArgs));
                     _mailboxSignal.Release();
                 }
             }
@@ -1336,9 +1396,9 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         internal override Task ExecuteAsync() => Task.CompletedTask;
     }
 
-    private sealed class RuntimeStateSyncCommand(long observedRevision) : ActorCommand
+    private sealed class RuntimeStateSyncCommand(WallpaperRuntimeStatusChangedEventArgs observation) : ActorCommand
     {
-        internal long ObservedRevision { get; } = observedRevision;
+        internal WallpaperRuntimeStatusChangedEventArgs Observation { get; } = observation;
 
         internal override Task ExecuteAsync() => Task.CompletedTask;
     }

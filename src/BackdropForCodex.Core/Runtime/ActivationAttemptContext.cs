@@ -1,4 +1,5 @@
 using BackdropForCodex.Core.Codex;
+using BackdropForCodex.Core.Dynamic;
 using BackdropForCodex.Core.Media;
 using BackdropForCodex.Core.Settings;
 
@@ -27,6 +28,10 @@ internal sealed class ActivationAttemptContext
     }
 
     public RuntimeActivationRequest Request { get; }
+
+    public VerifiedCdpEndpoint? RequiredEndpoint { get; init; }
+
+    public DynamicWallpaperResumeProfile? ResumeProfile { get; init; }
 
     public CancellationToken CallerCancellation { get; }
 

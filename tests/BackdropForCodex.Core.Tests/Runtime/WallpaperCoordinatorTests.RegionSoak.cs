@@ -38,11 +38,16 @@ public sealed partial class WallpaperCoordinatorTests
                     const string conversation = """
                         <div class="thread-scroll-container"><div data-thread-scroll-footer="true"></div></div>
                         """;
+                    const string sharedConversation = """
+                        <div role="region"><div><div data-thread-composer-backdrop><div data-codex-composer-root></div></div></div></div>
+                        """;
                     const string state = "globalThis.__codexWallpaperOwnedState_v1";
                     const string checkGraph = """
                         expected => document.querySelectorAll("#codex-wallpaper-owned-root").length === expected &&
                           document.querySelectorAll("#codex-wallpaper-owned-root :is(img,video)").length === expected &&
-                          globalThis.activeUrls.size === expected
+                          globalThis.activeUrls.size === expected &&
+                          getComputedStyle(document.getElementById("canvas"), "::before").backgroundColor ===
+                            (expected ? "rgba(0, 0, 0, 0)" : "rgb(41, 42, 43)")
                         """;
                     var devTools = await page.CreateCDPSessionAsync();
                     await devTools.SendAsync("Emulation.setEmulatedMedia", new
@@ -50,6 +55,7 @@ public sealed partial class WallpaperCoordinatorTests
                         features = new[] { new { name = "prefers-reduced-motion", value = "no-preference" } },
                     });
                     await File.WriteAllBytesAsync(video, await BrowserMediaFixture.RecordVideoAsync(page), token);
+                    var reloads = 0;
                     await LoadHomeAsync();
                     var fixture = await CreateFixtureAsync(page, uri);
                     var settings = RegionSettings(fixture);
@@ -76,7 +82,6 @@ public sealed partial class WallpaperCoordinatorTests
                     using var process = Process.GetCurrentProcess();
                     var clock = Stopwatch.StartNew();
                     var cycles = 0;
-                    var reloads = 0;
                     var checkedLongDocument = false;
                     await ReportResourcesAsync(afterCollection: true);
                     do
@@ -88,6 +93,8 @@ public sealed partial class WallpaperCoordinatorTests
                         if (!checkedLongDocument && clock.Elapsed >= duration * .75)
                         {
                             await AssertInputsReleasedAsync(page);
+                            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                                "oldChecks.length > 0 && oldChecks.every(ref => !ref.deref())"));
                             await ReportResourcesAsync(afterCollection: true);
                             checkedLongDocument = true;
                         }
@@ -114,8 +121,30 @@ public sealed partial class WallpaperCoordinatorTests
                             await page.EvaluateExpressionAsync("delete globalThis.originalPlayer");
                         }
 
-                        await NavigateAsync(conversation, SemanticRegion.Conversation, null);
+                        await NavigateAsync(cycles % 2 == 0 ? sharedConversation : conversation, SemanticRegion.Conversation, null);
                         await NavigateAsync("", SemanticRegion.Global, png);
+                        if (cycles % 10 == 0)
+                        {
+                            // A response can mount before its composer. Exercise the
+                            // lazy class index and scope boundaries on the live image.
+                            Assert.True(await page.EvaluateExpressionAsync<bool>("""
+                                (async () => {
+                                  const pane = document.getElementById("pane");
+                                  pane.innerHTML = '<div data-response-annotation-conversation data-response-annotation-target>' +
+                                    '<div data-markdown-table="true" data-wide-block><div class="_TableScroller_lazy">' +
+                                    '<div class="_TableWrapper_lazy"><table class="_Table_lazy"></table></div></div></div></div>';
+                                  await Promise.resolve();
+                                  const card = pane.firstElementChild;
+                                  const wide = () => getComputedStyle(card, "::before").backdropFilter !== "none";
+                                  if (!wide()) return false;
+                                  pane.setAttribute("role", "tabpanel");
+                                  const protectedPane = !wide();
+                                  pane.removeAttribute("role");
+                                  return protectedPane && wide();
+                                })()
+                                """));
+                        }
+
                         await NavigateAsync(Home, SemanticRegion.Home, video);
                         cycles++;
                         if (cycles % 100 == 0)
@@ -143,11 +172,44 @@ public sealed partial class WallpaperCoordinatorTests
 
                     async Task LoadHomeAsync()
                     {
-                        await page.SetContentAsync(Shell(Home));
+                        // Alternate an unmarked backing and an untyped main with
+                        // a wrapped backing. Both need a new measured rule on
+                        // every generation, including after document replacement.
+                        var workspace = reloads % 2 == 0
+                            ? $$"""
+                                <div id="canvas" aria-hidden="true"></div>
+                                <main data-app-shell-main-surface="default" style="height:90vh">
+                                  <div data-app-shell-main-pane="true" id="pane">{{Home}}</div>
+                                </main>
+                                """
+                            : $$"""
+                                <div data-app-shell-workspace="true">
+                                  <div data-app-shell-page-surface="true">
+                                    <section style="display:contents">
+                                      <div id="canvas" aria-hidden="true" data-app-shell-surface-backing="true"></div>
+                                    </section>
+                                    <header data-app-shell-titlebar="true" data-app-shell-application-menu-bar></header>
+                                    <main style="height:90vh">
+                                      <div data-app-shell-main-pane="true" data-app-shell-focus-area="main">
+                                        <div data-app-shell-active-page="true" id="pane">{{Home}}</div>
+                                      </div>
+                                    </main>
+                                  </div>
+                                </div>
+                                """;
+                        await page.SetContentAsync($$"""
+                            <!doctype html><style>
+                              #canvas { position: absolute; inset: 0; pointer-events: none; }
+                              #canvas::before { content: ""; position: absolute; inset: 0; background: rgb(41 42 43); }
+                            </style><body><div id="root"><div style="position:relative">
+                              {{workspace}}
+                            </div></div></body>
+                            """);
                         await ObserveInputsAsync(page);
                         await page.EvaluateExpressionAsync("""
                             (() => {
                               const live = globalThis.activeUrls = new Set();
+                              globalThis.oldChecks = [];
                               const create = URL.createObjectURL.bind(URL);
                               const revoke = URL.revokeObjectURL.bind(URL);
                               URL.createObjectURL = value => {
@@ -163,7 +225,15 @@ public sealed partial class WallpaperCoordinatorTests
                     async Task NavigateAsync(string markup, SemanticRegion expected, string? locked)
                     {
                         var start = Stopwatch.GetTimestamp();
-                        await page.EvaluateFunctionAsync("html => document.getElementById('pane').innerHTML = html", markup);
+                        await page.EvaluateFunctionAsync("""
+                            html => {
+                              const state = globalThis.__codexWallpaperOwnedState_v1;
+                              for (const check of [state?.refreshWorkspace, state?.stopModuleIndex]) {
+                                if (check && oldChecks.length < 16) oldChecks.push(new WeakRef(check));
+                              }
+                              document.getElementById("pane").innerHTML = html;
+                            }
+                            """, markup);
                         using var change = CancellationTokenSource.CreateLinkedTokenSource(token);
                         change.CancelAfter(TimeSpan.FromSeconds(30));
                         while (coordinator.Surface.Region is { } region && region.Observed != expected)
@@ -178,6 +248,11 @@ public sealed partial class WallpaperCoordinatorTests
                         Assert.False(coordinator.Surface.Region?.MediaUnavailable);
                         Assert.Equal(coordinator.Surface.PlaybackOwnership, pool.ActiveOwnership);
                         Assert.Equal(locked is not null, pool.ActiveLease is not null);
+                        if (locked is not null)
+                        {
+                            await BrowserMediaFixture.WaitUntilAsync(page, $"{state}?.mediaReady");
+                        }
+
                         Assert.True(await page.EvaluateFunctionAsync<bool>(checkGraph, locked is null ? 0 : 1));
                         if (locked == png) AssertLocked(png); else AssertReleased(png);
                         if (locked == video) AssertLocked(video); else AssertReleased(video);

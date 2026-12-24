@@ -1808,6 +1808,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 case WallpaperRuntimePhase.Active:
                     Settings.RefreshWorkspace();
                     IsPaused = false;
+                    if (!IsBusy && IsStatusOpen && string.Equals(
+                            StatusTitle,
+                            _text.GetStringOrFallback("Status_RuntimeStoppedTitle", "Wallpaper connection stopped"),
+                            StringComparison.Ordinal))
+                    {
+                        // An update can recover without a foreground Apply to clear this banner.
+                        IsStatusOpen = false;
+                    }
+
                     break;
                 case WallpaperRuntimePhase.Paused:
                     Settings.RefreshWorkspace();

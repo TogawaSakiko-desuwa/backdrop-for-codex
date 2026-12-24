@@ -340,6 +340,7 @@ public sealed class EncodedWallpaperPageStreamLeaseTests
 
         var failure = await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(() =>
             lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.True(failure.IsCleanupTimeout);
         Assert.Equal(
             DynamicWallpaperPageSessionFailureKind.CleanupNotProven,
             failure.FailureKind);
@@ -379,6 +380,7 @@ public sealed class EncodedWallpaperPageStreamLeaseTests
             DynamicWallpaperPageSessionFailureKind.CleanupNotProven,
             thrown.FailureKind);
         Assert.Equal(nameof(IOException), thrown.PrimaryDiagnosticExceptionType);
+        Assert.False(thrown.IsCleanupTimeout);
         Assert.Equal(failure.HResult, thrown.PrimaryDiagnosticHResult);
         Assert.Null(thrown.InnerException);
         Assert.Equal(0, sink.DisposeCount);

@@ -174,6 +174,28 @@ public sealed class InjectionScriptBuilderTests
     }
 
     [Fact]
+    public void BuildInstall_SeparatesRailDetectionFromDescendantNavigationInvalidation()
+    {
+        var sheet = BuildStyleSheet(CreateOptions());
+        var compact = string.Concat(sheet.Where(character => !char.IsWhiteSpace(character)));
+        const string Splitter = ":has(>div>[role=\"separator\"][aria-orientation=\"vertical\"])";
+        const string Navigation = "div:has(>nav[role=\"navigation\"])";
+        const string Container = "@containerstyle(--codex-wallpaper-navigation-rail:1){";
+
+        // Combining the two :has() conditions in a descendant selector
+        // invalidates ordinary editor and transcript divs in Chromium.
+        Assert.DoesNotContain(Splitter + Navigation, compact, StringComparison.Ordinal);
+        Assert.Contains(Splitter + "{", compact, StringComparison.Ordinal);
+        var container = compact.IndexOf(Container, StringComparison.Ordinal);
+        Assert.True(container > compact.IndexOf(Splitter, StringComparison.Ordinal));
+        Assert.Contains(Navigation, compact[container..], StringComparison.Ordinal);
+        Assert.Contains(
+            ":where(:has(>[data-app-shell-surface-backing=\"true\"][aria-hidden=\"true\"])):has(",
+            compact,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void BuildInstall_LayersOnlyBodyLevelBrowserHostsAboveTheApp()
     {
         var script = BuildStyleSheet(CreateOptions());
@@ -211,8 +233,10 @@ public sealed class InjectionScriptBuilderTests
 
         Assert.DoesNotMatch("""\[class~="[a-zA-Z_-][a-zA-Z_0-9-]*"\]""", css);
         const string wideTableGuard = "):where(:has(table)):has(:is([class^=\"_tableContainer_\"]";
-        Assert.Equal(3, compact.Split(wideTableGuard, StringSplitOptions.None).Length - 1);
+        Assert.Equal(1, compact.Split(wideTableGuard, StringSplitOptions.None).Length - 1);
         Assert.Contains(",[data-markdown-table=\"true\"][data-wide-block]>", compact, StringComparison.Ordinal);
+        Assert.Contains("[data-markdown-table=\"true\"][data-wide-block]>div>div>table", compact, StringComparison.Ordinal);
+        Assert.Contains("&:dir(rtl)::before", compact, StringComparison.Ordinal);
         Assert.DoesNotContain(":has(:is(:is([class^=\"_tableContainer_\"]", compact, StringComparison.Ordinal);
     }
 
@@ -607,18 +631,20 @@ public sealed class InjectionScriptBuilderTests
     {
         var script = BuildStyleSheet(CreateOptions());
         var compactScript = string.Concat(script.Where(character => !char.IsWhiteSpace(character)));
-        const string LegacyFallback =
-            "bodymain" +
-            "[data-content-search-unit-key]>" +
+        Assert.Contains(
+            "@scope(:root)to(aside,dialog,[role=dialog],[role=tabpanel]," +
+            "[data-mcp-extension-surface],[data-app-shell-focus-area=right-panel]," +
+            "[data-app-shell-active-page=false],[hidden],[inert],[aria-hidden=true]){",
+            compactScript,
+            StringComparison.Ordinal);
+        const string Unit = "bodymain[data-content-search-unit-key]>";
+        const string LegacyFallback = Unit +
             "h4.sr-only.select-none+" +
             "div.group.flex.min-w-0.flex-col" +
             ":not([data-response-annotation-target])" +
             ":has(>[data-selected-text-overlay-target])";
-        const string CurrentFallback =
-            "bodymain" +
-            "[data-content-search-unit-key]>" +
-            "div.group.flex.min-w-0.flex-col" +
-            ":not([data-response-annotation-target])" +
+        const string CurrentFallback = Unit +
+            "div:not([role],[tabindex],[contenteditable],[data-user-message-bubble],[data-user-message-has-prompt])" +
             ":has(>[data-selected-text-overlay-target]" +
             "[data-markdown-text-style=\"assistant-message\"])";
 

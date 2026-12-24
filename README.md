@@ -65,7 +65,7 @@ Backdrop for Codex 是一个面向 **Windows 11 x64** 的非官方开源伴侣�
 
 1. 在 Windows 11 x64 上安装官方 Microsoft Store / MSIX x64 Codex。
 2. 从 [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest) 下载 `BackdropForCodex-v1.6.0-win-x64.zip`，解压到普通用户可写的空目录。
-3. 完全退出所有 Codex 进程；升级时也请从通知区域退出旧版 Backdrop，再启动新版 `BackdropForCodex.exe`。
+3. 首次使用时，如果 Codex 未开启调试模式，请先保存工作并完全退出 Codex。升级 Backdrop 时，从通知区域退出旧版，再启动新版 `BackdropForCodex.exe`。已开启调试的 Codex 可以保留。
 4. 新建或选择背景方案，添加本地图片、视频或已安装的 Wallpaper Engine 项目，调整预览后点击“应用并启动 Codex”。
 5. 在随后出现的 CDP 风险提示中阅读安全边界；确认后，应用才会继续启动 Codex 并应用背景。
 6. 首次媒体激活成功后，应用会尝试在桌面创建 `Codex（动态背景）.lnk`；以后可用它执行增强启动。
@@ -155,6 +155,8 @@ gh attestation verify .\BackdropForCodex-v1.6.0-win-x64.zip `
 
 兼容性依据实际 Codex 页面和进程状态判断。安全核验失败时不会注入；只有部分视觉效果不可用时，应用会保留可用背景并使用高可读性回退。Codex 更新可能暂时影响兼容性，请优先使用最新版本的 Backdrop for Codex。
 
+**当前源码的改进（尚未发布）**　当 Codex 更改组件类名或移动底色层时，Backdrop 会结合可见工作区、输入栏和页面结构重新识别背景。已知布局立即生效，其他可确认的底色层会在下一次心跳时复查。无需手动选择 Codex 版本。侧栏和工作区分开匹配，减少长对话中输入和滚动加载时的样式重算，玻璃参数保持不变。多个工作区同时可见、控件含义不清或页面大幅改版时，部分效果仍可能失效。
+
 ## 常见问题
 
 ### 关闭窗口后为什么还在运行？
@@ -163,11 +165,13 @@ gh attestation verify .\BackdropForCodex-v1.6.0-win-x64.zip `
 
 ### 找不到 Codex，或者应用背景失败怎么办？
 
-确认使用的是官方 Microsoft Store / MSIX x64 Codex，且 Backdrop for Codex 没有以管理员身份运行。完全退出所有 Codex 进程后，重新打开工作台或使用 `Codex（动态背景）.lnk`。仍然失败时，可在设置中导出诊断报告，并通过 [GitHub Issues](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/issues/new/choose) 提交问题。
+确认使用的是官方 Microsoft Store / MSIX x64 Codex，且 Backdrop for Codex 没有以管理员身份运行。等工作页加载完成后，使用 `Codex（动态背景）.lnk` 重试。仍然失败时，可在设置中导出诊断报告，并通过 [GitHub Issues](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/issues/new/choose) 提交问题。
 
 ### Codex 更新后背景失效怎么办？
 
-先恢复官方背景并完全退出 Codex，再查看[最新 Release](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest)是否包含兼容性更新。不要尝试绕过失败的安全核验。
+如果更新前壁纸正在播放，请先保留 Codex 窗口。当前开发版会在断线后用最多 20 秒查找已启动的新版 Codex。确认旧进程已退出、新进程及唯一工作页通过核验后，它会尝试恢复原来的壁纸。暂停的壁纸不会自动播放，草稿也不会被保存。
+
+如果背景仍未出现，请先用桌面的增强快捷方式重试。已通过调试模式运行的 Codex 可以直接复用。只有当前实例未开启调试模式时，才需要先保存工作、完全退出 Codex，再从增强快捷方式启动。若安全核验失败，请查看[最新 Release](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest)并导出诊断报告。
 
 ### 如何恢复官方背景？
 

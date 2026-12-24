@@ -882,7 +882,7 @@ public sealed class WallpaperWorkspaceCoordinatorTests
         }
     }
 
-    private sealed class ControllableSettingsRepository(
+    internal sealed class ControllableSettingsRepository(
         SettingsV3 initialSettings) : ISettingsRepository
     {
         private SettingsV3 _stored = initialSettings.CreateSnapshot();

@@ -51,9 +51,9 @@ public sealed partial class ReviewedSelectorBrowserContractTests
                 const string Indexed = """
                     (() => {
                       const style = document.getElementById('codex-wallpaper-owned-style');
-                      const rules = [...style.sheet.cssRules].flatMap(r => [...(r.cssRules || [])]);
-                      return !rules.some(r => /_tableContainer_|_markdownContent_/.test(r.selectorText) &&
-                        r.selectorText.includes('[class'));
+                      const css = Array.from(style.sheet.cssRules, r => r.cssText).join(" ");
+                      return css.includes("._tableContainer_a") && !css.includes('[class^="_tableContainer_"]') &&
+                        !css.includes('[class^="_markdownContent_"]');
                     })()
                     """;
                 Assert.True(await page.EvaluateExpressionAsync<bool>(Wide));

@@ -878,6 +878,35 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
     }
 
     [Fact]
+    public async Task DisconnectedPageRetainsCleanupUntilOriginalBrowserProcessExits()
+    {
+        var events = new List<string>();
+        var page = new FakeVerifiedPage(events, PresentationEvidence.FullySupported);
+        var connection = new FakeBrowserConnection(events, page);
+        await using var factory = Factory(connection, new ManualHeartbeatScheduler());
+        var buffer = BufferWithStartup();
+        var lease = (await factory.StartAsync(Endpoint(), buffer, Options())).Lease;
+
+        // A lost socket alone cannot prove that a live document no longer owns our stream.
+        connection.CanVerifyForCleanup = false;
+        var failure = await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(() =>
+            lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4)));
+        Assert.Equal(DynamicWallpaperPageSessionFailureKind.CleanupNotProven, failure.FailureKind);
+        Assert.DoesNotContain("sink-dispose", events);
+        Assert.Equal(0, connection.DisconnectCount);
+
+        // An MSIX update terminated this browser. Never run a cleanup script in its successor.
+        connection.HasVerifiedProcessExited = true;
+        await lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(4));
+        await lease.DisposeAsync();
+        Assert.DoesNotContain("cleanup:73", events);
+        Assert.Equal(1, events.Count(item => item == "sink-dispose"));
+        Assert.Equal(1, connection.DisconnectCount);
+        Assert.Throws<ObjectDisposedException>(() =>
+            buffer.TryWrite(Media(sequence: 2, isKeyFrame: false)));
+    }
+
+    [Fact]
     public async Task CleanupDeadlineRetainsTheVerifiedConnectionUntilRetrySucceeds()
     {
         var events = new List<string>();
@@ -1307,6 +1336,12 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
 
         public int DisconnectCount { get; private set; }
 
+        public bool CanVerifyForCleanup { get; set; } = true;
+
+        public bool HasVerifiedProcessExited { get; set; }
+
+        public bool HasClosedTarget(IDynamicWallpaperVerifiedPage page) => false;
+
         public void FailNextVerification(Exception failure)
         {
             ArgumentNullException.ThrowIfNull(failure);
@@ -1359,7 +1394,7 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
         public ValueTask<bool> IsPageStillVerifiedAsync(
             IDynamicWallpaperVerifiedPage page,
             CancellationToken cancellationToken = default) =>
-            ValueTask.FromResult(true);
+            ValueTask.FromResult(CanVerifyForCleanup);
 
         public ValueTask DisconnectAsync()
         {

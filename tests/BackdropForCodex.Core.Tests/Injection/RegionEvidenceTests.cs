@@ -58,6 +58,9 @@ public sealed class RegionEvidenceTests
 
             Assert.Equal(SemanticRegion.Home, await ReadAsync(Home));
             Assert.Equal(SemanticRegion.Home, await ReadAsync("<section class='group/home-suggestions'></section>"));
+            Assert.Equal(SemanticRegion.Home, await ReadAsync("<div data-home-feed-viewport><div data-home-feed-composer></div></div>"));
+            Assert.Equal(SemanticRegion.Home, await ReadAsync("<section data-home-below-composer><div data-home-suggestion-group></div></section>"));
+            Assert.Equal(SemanticRegion.Global, await ReadAsync("<div data-home-feed-composer></div>"));
             Assert.Equal(SemanticRegion.Conversation, await ReadAsync(Thread));
             Assert.Equal(SemanticRegion.Conversation, await ReadAsync("""
                 <div class="thread-scroll-container">
@@ -75,6 +78,12 @@ public sealed class RegionEvidenceTests
             Assert.Equal(SemanticRegion.Global, await ReadAsync(Home + "<div data-settings-panel></div>"));
             Assert.Equal(SemanticRegion.Global, await ReadAsync(Home, surface: "browser"));
             Assert.Equal(SemanticRegion.Global, await ReadAsync($"<aside>{Thread}</aside>"));
+            Assert.Equal(SemanticRegion.Global, await ReadAsync($"<div role='dialog'>{Thread}</div>"));
+            Assert.Equal(SemanticRegion.Global, await ReadAsync($"<dialog open>{Thread}</dialog>"));
+            Assert.Equal(SemanticRegion.Global, await ReadAsync($"<div data-mcp-extension-surface>{Thread}</div>"));
+            Assert.Equal(SemanticRegion.Global, await ReadAsync($"<div inert>{Thread}</div>"));
+            Assert.Equal(SemanticRegion.Global, await ReadAsync($"<div aria-hidden='true'>{Thread}</div>"));
+            Assert.Equal(SemanticRegion.Global, await ReadAsync("<div data-thread-scroll-footer='true'></div><div data-codex-composer-root></div>"));
             Assert.Equal(SemanticRegion.Global, await ReadAsync($"<div data-app-shell-focus-area='right-panel'>{Home}</div>"));
             Assert.Equal(SemanticRegion.Global, await ReadAsync($"<main>{Thread}</main>"));
             Assert.Equal(SemanticRegion.Global, await ReadAsync($"<div data-app-shell-active-page='false'>{Home}</div>"));
