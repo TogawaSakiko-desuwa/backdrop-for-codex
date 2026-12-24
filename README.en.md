@@ -12,11 +12,11 @@ Backdrop for Codex is an unofficial, open-source companion for **Windows 11 x64*
 [![CI](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/actions/workflows/ci.yml/badge.svg)](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[Quick start](#download-and-quick-start) · [What's new](#whats-new-in-v160) · [Features](#features) · [Compatibility](#compatibility-and-limitations) · [Build](#build-from-source)
+[Quick start](#download-and-quick-start) · [What's new](#whats-new-in-v161) · [Features](#features) · [Compatibility](#compatibility-and-limitations) · [Build](#build-from-source)
 
 [**Download the Windows 11 x64 portable build →**](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest)
 
-`v1.6.0` · No installer · Runs as a standard user · Supports local media, Wallpaper Engine Image/Video, and experimental Scene/Web
+`v1.6.1` · No installer · Runs as a standard user · Supports local media, Wallpaper Engine Image/Video, and experimental Scene/Web
 
 > [!CAUTION]
 > Backdrop for Codex is an independent community project. It is not affiliated with, sponsored, endorsed, or supported by OpenAI or Microsoft. It works through the Chrome DevTools Protocol (CDP) on a local loopback address. Never run the companion as administrator or expose the debugging port beyond loopback, and fully exit Codex when finished. See the [security policy](SECURITY.md) and [threat model](THREAT_MODEL.md).
@@ -44,36 +44,36 @@ Backdrop for Codex is an unofficial, open-source companion for **Windows 11 x64*
 
 <p align="center"><sub>Example media is shown only to demonstrate local backdrop rendering and is not distributed with the project or its releases.</sub></p>
 
-## What's new in v1.6.0
+## What's new in v1.6.1
 
-- **Make your own wallpaper.** Mix four patterns with eight palettes in Wallpaper studio. Save a PNG up to 4K and reopen it to continue editing.
-- **Give Home and Conversation different backdrops.** Turn on Switch by page to choose an image, a muted video or the official background for each.
-- **Organize a collection.** Drop in a folder, preview media, create profiles in batches and reconnect moved files.
-- **Keep motion smooth.** This release fixes an opaque layer that could cover a wallpaper after switching conversations in Codex `26.1212`. It also reduces work during scrolling and sidebar resizing. Experimental Scene/Web projects now offer quality targets up to 1440p at 60 FPS.
+- **Keep the wallpaper visible in Codex `26.1218`.** Backdrop now checks the visible workspace when components change names or move. This fixes an opaque conversation background and a strip below the composer.
+- **Reduce work in long conversations.** Backdrop checks the sidebar separately from the conversation, reducing style recalculation during edits, streaming replies and scrolling. Your glass settings stay the same.
+- **Recover dynamic playback.** Backdrop releases temporary resources after each video segment and can reconnect to the original page after an interruption. When Codex restarts after an update, Backdrop verifies the new process before trying to resume the saved profile.
+- **Open the workbench from the tray.** The preview and settings now finish layout before the first open after a silent launch.
 
 ![Wallpaper studio with the mountain pattern and sunset palette](docs/images/backdrop-preview-studio.png)
 
-[Read the full changelog](CHANGELOG.md#160---2026-12-17)
+[Read the full changelog](CHANGELOG.md#161---2026-12-24)
 
 ## Download and quick start
 
 | Release file | Purpose |
 | --- | --- |
-| `BackdropForCodex-v1.6.0-win-x64.zip` | The portable app most users should download |
-| `BackdropForCodex-v1.6.0-SHA256SUMS.txt` | SHA-256 checksums for downloaded artifacts |
-| `BackdropForCodex-v1.6.0-win-x64.spdx.json` | Machine-readable SPDX SBOM |
+| `BackdropForCodex-v1.6.1-win-x64.zip` | The portable app most users should download |
+| `BackdropForCodex-v1.6.1-SHA256SUMS.txt` | SHA-256 checksums for downloaded artifacts |
+| `BackdropForCodex-v1.6.1-win-x64.spdx.json` | Machine-readable SPDX SBOM |
 
 1. Install the official Microsoft Store/MSIX x64 Codex desktop app on Windows 11 x64.
-2. Download `BackdropForCodex-v1.6.0-win-x64.zip` from [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest), then extract it into an empty directory writable by your standard user account.
+2. Download `BackdropForCodex-v1.6.1-win-x64.zip` from [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest), then extract it into an empty directory writable by your standard user account.
 3. If Codex is running without debugging, save your work and quit it completely. When upgrading Backdrop, exit the previous companion from the notification area before starting the new `BackdropForCodex.exe`. A Codex session already running in debugging mode can stay open.
 4. Create or select a backdrop profile, add local media or an installed Wallpaper Engine project, adjust the preview, and select **Apply & launch Codex**.
 5. Read the CDP risk notice that appears next. After you accept it, the companion launches Codex and applies the backdrop.
 6. After the first successful media activation, the companion attempts to create `Codex（动态背景）.lnk` on your desktop for future enhanced launches.
 
-**Upgrading from v1.5.5?** Your saved profiles load automatically. Apply once from the new folder to refresh the desktop shortcut. To return to v1.5.5 later, first turn off **Switch by page** in v1.6.0 and save. The older version cannot read the enabled switch.
+**Upgrading from v1.6.0 or v1.5.5?** Your saved profiles load automatically. Apply once from the new folder to refresh the desktop shortcut. To return to v1.5.5 later, first turn off **Switch by page** in v1.6.1 and save. The older version cannot read the enabled switch.
 
 > [!NOTE]
-> The `v1.6.0` portable build is not Authenticode-signed. If Windows SmartScreen appears, first confirm that the file came from this repository's Release page and verify its SHA-256 or GitHub artifact attestation.
+> The `v1.6.1` portable build is not Authenticode-signed. If Windows SmartScreen appears, first confirm that the file came from this repository's Release page and verify its SHA-256 or GitHub artifact attestation.
 
 <details>
 <summary><strong>Verify SHA-256 and GitHub build provenance</strong></summary>
@@ -81,14 +81,14 @@ Backdrop for Codex is an unofficial, open-source companion for **Windows 11 x64*
 Open PowerShell in the download directory:
 
 ```powershell
-Get-FileHash .\BackdropForCodex-v1.6.0-win-x64.zip -Algorithm SHA256
-Get-Content .\BackdropForCodex-v1.6.0-SHA256SUMS.txt
+Get-FileHash .\BackdropForCodex-v1.6.1-win-x64.zip -Algorithm SHA256
+Get-Content .\BackdropForCodex-v1.6.1-SHA256SUMS.txt
 ```
 
 Confirm that the ZIP hash exactly matches the checksum manifest. If [GitHub CLI](https://cli.github.com/) is installed, you can also verify build provenance:
 
 ```powershell
-gh attestation verify .\BackdropForCodex-v1.6.0-win-x64.zip `
+gh attestation verify .\BackdropForCodex-v1.6.1-win-x64.zip `
   --repo TogawaSakiko-desuwa/backdrop-for-codex
 ```
 
@@ -155,7 +155,7 @@ Experimental Scene/Web never uses Wallpaper Engine's global pause/play/mute comm
 
 Compatibility is determined from the current Codex page and process state. A failed safety check stops activation. If only optional visual effects are unavailable, the companion keeps the usable backdrop and applies a high-readability fallback. Codex updates may temporarily affect compatibility, so use the latest Backdrop for Codex release.
 
-**Unreleased source changes.** When Codex renames classes or moves a background layer, Backdrop checks the visible workspace, composer and surrounding layout. Known layouts work immediately. The next heartbeat rechecks any other identifiable canvas fills. No version selection is needed. Tracking the sidebar separately and checking the current workspace depth first reduces style recalculation as long threads update, while keeping your glass settings. Ambiguous workspaces and major layout changes can still interrupt some effects.
+**Layout detection.** When Codex renames classes or moves a background layer, Backdrop checks the visible workspace, composer and surrounding layout. Known layouts work immediately. The next heartbeat rechecks any other identifiable canvas fills. No version selection is needed. Tracking the sidebar separately and checking the current workspace depth first reduces style recalculation as long threads update, while keeping your glass settings. Ambiguous workspaces and major layout changes can still interrupt some effects.
 
 ## Frequently asked questions
 

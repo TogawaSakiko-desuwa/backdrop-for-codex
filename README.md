@@ -12,11 +12,11 @@ Backdrop for Codex 是一个面向 **Windows 11 x64** 的非官方开源伴侣�
 [![CI](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/actions/workflows/ci.yml/badge.svg)](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[快速开始](#下载与快速开始) · [v1.6.0 更新](#v160-更新亮点) · [核心功能](#核心功能) · [兼容性](#兼容性与限制) · [源码构建](#从源码构建)
+[快速开始](#下载与快速开始) · [v1.6.1 更新](#v161-更新亮点) · [核心功能](#核心功能) · [兼容性](#兼容性与限制) · [源码构建](#从源码构建)
 
 [**下载 Windows 11 x64 便携版 →**](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest)
 
-`v1.6.0` · 无需安装 · 使用普通用户权限运行 · 支持本地媒体、Wallpaper Engine Image / Video，以及实验性 Scene / Web
+`v1.6.1` · 无需安装 · 使用普通用户权限运行 · 支持本地媒体、Wallpaper Engine Image / Video，以及实验性 Scene / Web
 
 > [!CAUTION]
 > Backdrop for Codex 是独立社区项目，与 OpenAI 或 Microsoft 无隶属、赞助、认可或支持关系。它通过本机回环地址上的 Chrome DevTools Protocol（CDP）工作；请勿以管理员身份运行或转发调试端口，使用完毕后应完全退出 Codex。详情见[安全说明](SECURITY.md)和[威胁模型](THREAT_MODEL.md)。
@@ -44,36 +44,36 @@ Backdrop for Codex 是一个面向 **Windows 11 x64** 的非官方开源伴侣�
 
 <p align="center"><sub>示例媒体仅用于展示本地背景效果，不随本项目或 Release 发布。</sub></p>
 
-## v1.6.0 更新亮点
+## v1.6.1 更新亮点
 
-- **自己做壁纸。** 在壁纸工坊组合四种图案和八组配色，导出最高 4K 的 PNG。重新打开原图还能接着调。
-- **首页与对话页分别设置。** 打开“按页面切换”，让首页播放视频，对话页换成静图，也能为其中一页保留官方背景。
-- **一次整理一批素材。** 拖入文件夹就能用本地图库预览、批量建方案。移动文件后，可以在方案库重新定位。
-- **滚动与拖动更流畅。** 修复 Codex `26.1212` 切换会话后壁纸被底色遮挡的问题，减少滚动和调整侧栏宽度时的卡顿。实验性 Scene / Web 新增最高 1440p 60 FPS 的画质选项。
+- **更新后重新识别工作区。** 修复 Codex `26.1218` 对话区底色遮挡壁纸、输入栏下方残留色带的问题。组件改名或容器层级变化时，Backdrop 会根据可见布局重新判断。
+- **减少长对话中的样式重算。** 输入、滚动加载和追加回复时，侧栏和工作区分别匹配，沿用原来的玻璃模糊和透明度。
+- **动态壁纸更容易恢复。** 视频分段传输后及时释放资源。遇到短暂中断时尝试在原工作页恢复。Codex 更新并重新启动后，Backdrop 会核验新进程，再尝试恢复正在播放的已保存方案。
+- **修复托盘工作台空白。** 静默启动后首次从托盘打开工作台时，预览和设置区会先完成布局。
 
 ![壁纸工坊中的山岚图案与晚霞配色](docs/images/backdrop-preview-studio.png)
 
-[查看完整更新日志](CHANGELOG.md#160---2026-12-17)
+[查看完整更新日志](CHANGELOG.md#161---2026-12-24)
 
 ## 下载与快速开始
 
 | Release 文件 | 用途 |
 | --- | --- |
-| `BackdropForCodex-v1.6.0-win-x64.zip` | 普通用户下载；解压后直接运行 |
-| `BackdropForCodex-v1.6.0-SHA256SUMS.txt` | 核对下载文件的 SHA-256 |
-| `BackdropForCodex-v1.6.0-win-x64.spdx.json` | 机器可读的 SPDX SBOM |
+| `BackdropForCodex-v1.6.1-win-x64.zip` | 普通用户下载；解压后直接运行 |
+| `BackdropForCodex-v1.6.1-SHA256SUMS.txt` | 核对下载文件的 SHA-256 |
+| `BackdropForCodex-v1.6.1-win-x64.spdx.json` | 机器可读的 SPDX SBOM |
 
 1. 在 Windows 11 x64 上安装官方 Microsoft Store / MSIX x64 Codex。
-2. 从 [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest) 下载 `BackdropForCodex-v1.6.0-win-x64.zip`，解压到普通用户可写的空目录。
+2. 从 [GitHub Releases](https://github.com/TogawaSakiko-desuwa/backdrop-for-codex/releases/latest) 下载 `BackdropForCodex-v1.6.1-win-x64.zip`，解压到普通用户可写的空目录。
 3. 首次使用时，如果 Codex 未开启调试模式，请先保存工作并完全退出 Codex。升级 Backdrop 时，从通知区域退出旧版，再启动新版 `BackdropForCodex.exe`。已开启调试的 Codex 可以保留。
 4. 新建或选择背景方案，添加本地图片、视频或已安装的 Wallpaper Engine 项目，调整预览后点击“应用并启动 Codex”。
 5. 在随后出现的 CDP 风险提示中阅读安全边界；确认后，应用才会继续启动 Codex 并应用背景。
 6. 首次媒体激活成功后，应用会尝试在桌面创建 `Codex（动态背景）.lnk`；以后可用它执行增强启动。
 
-**从 v1.5.5 升级**会沿用原方案。请从新目录运行并应用一次，让桌面快捷方式指向新版本。若需回到 v1.5.5，先在 v1.6.0 中关闭“按页面切换”并保存，旧版才能读取设置。
+**从 v1.6.0 或 v1.5.5 升级**会沿用已保存的方案。请从新目录运行并应用一次，让桌面快捷方式指向新版本。若需回到 v1.5.5，先在 v1.6.1 中关闭“按页面切换”并保存，旧版才能读取设置。
 
 > [!NOTE]
-> `v1.6.0` 便携版未进行 Authenticode 代码签名。遇到 Windows SmartScreen 提示时，请先确认文件来自本仓库的 Release，并核对 SHA-256 或 GitHub artifact attestation。
+> `v1.6.1` 便携版未进行 Authenticode 代码签名。遇到 Windows SmartScreen 提示时，请先确认文件来自本仓库的 Release，并核对 SHA-256 或 GitHub artifact attestation。
 
 <details>
 <summary><strong>验证 SHA-256 与 GitHub 构建来源</strong></summary>
@@ -81,14 +81,14 @@ Backdrop for Codex 是一个面向 **Windows 11 x64** 的非官方开源伴侣�
 在下载目录打开 PowerShell：
 
 ```powershell
-Get-FileHash .\BackdropForCodex-v1.6.0-win-x64.zip -Algorithm SHA256
-Get-Content .\BackdropForCodex-v1.6.0-SHA256SUMS.txt
+Get-FileHash .\BackdropForCodex-v1.6.1-win-x64.zip -Algorithm SHA256
+Get-Content .\BackdropForCodex-v1.6.1-SHA256SUMS.txt
 ```
 
 确认 ZIP 的散列与清单完全一致。安装 [GitHub CLI](https://cli.github.com/) 后还可以验证构建来源：
 
 ```powershell
-gh attestation verify .\BackdropForCodex-v1.6.0-win-x64.zip `
+gh attestation verify .\BackdropForCodex-v1.6.1-win-x64.zip `
   --repo TogawaSakiko-desuwa/backdrop-for-codex
 ```
 
@@ -155,7 +155,7 @@ gh attestation verify .\BackdropForCodex-v1.6.0-win-x64.zip `
 
 兼容性依据实际 Codex 页面和进程状态判断。安全核验失败时不会注入；只有部分视觉效果不可用时，应用会保留可用背景并使用高可读性回退。Codex 更新可能暂时影响兼容性，请优先使用最新版本的 Backdrop for Codex。
 
-**当前源码的改进（尚未发布）**　当 Codex 更改组件类名或移动底色层时，Backdrop 会结合可见工作区、输入栏和页面结构重新识别背景。已知布局立即生效，其他可确认的底色层会在下一次心跳时复查。无需手动选择 Codex 版本。侧栏和工作区分开匹配，减少长对话中输入和滚动加载时的样式重算，玻璃参数保持不变。多个工作区同时可见、控件含义不清或页面大幅改版时，部分效果仍可能失效。
+**自动适配布局。** 当 Codex 更改组件类名或移动底色层时，Backdrop 会结合可见工作区、输入栏和页面结构重新识别背景。已知布局立即生效，其他可确认的底色层会在下一次心跳时复查。无需手动选择 Codex 版本。侧栏和工作区分开匹配，减少长对话中输入和滚动加载时的样式重算，玻璃参数保持不变。多个工作区同时可见、控件含义不清或页面大幅改版时，部分效果仍可能失效。
 
 ## 常见问题
 
