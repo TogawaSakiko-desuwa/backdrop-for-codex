@@ -306,9 +306,9 @@
   <data name="Error_MediaInvalid_Recovery" xml:space="preserve"><value>请选择有效的 PNG、JPEG、WebP、MP4 或 WebM 文件。</value></data>
   <data name="Error_RiskAcknowledgementRequired_Message" xml:space="preserve"><value>启用本机调试前，增强启动需要得到你的确认。</value></data>
   <data name="Error_RiskAcknowledgementRequired_Recovery" xml:space="preserve"><value>请阅读安全说明，并在愿意继续时确认。</value></data>
-  <data name="Error_CodexAlreadyRunning_Title" xml:space="preserve"><value>无法安全启动 Codex</value></data>
-  <data name="Error_CodexAlreadyRunning_Message" xml:space="preserve"><value>检测到一个已在运行、但不是由 Backdrop 启动的 Codex。</value></data>
-  <data name="Error_CodexAlreadyRunning_Recovery" xml:space="preserve"><value>请先关闭所有 Codex 窗口，再重试。</value></data>
+  <data name="Error_CodexAlreadyRunning_Title" xml:space="preserve"><value>无法连接到 Codex</value></data>
+  <data name="Error_CodexAlreadyRunning_Message" xml:space="preserve"><value>Backdrop 无法验证当前 Codex 的调试连接。</value></data>
+  <data name="Error_CodexAlreadyRunning_Recovery" xml:space="preserve"><value>请等工作页打开后重试。若未启用调试模式，请保存工作，完全退出 Codex 后用增强快捷方式启动。</value></data>
   <data name="Error_CodexUnavailable_Message" xml:space="preserve"><value>找不到受支持的官方 Codex 安装。</value></data>
   <data name="Error_CodexUnavailable_Recovery" xml:space="preserve"><value>请安装或修复官方 Codex 应用后重试。</value></data>
   <data name="Error_CodexSecurityRejected_Message" xml:space="preserve"><value>Codex 安装或当前会话未通过安全检查。</value></data>
@@ -320,7 +320,7 @@
   <data name="Error_MediaLoadFailed_Message" xml:space="preserve"><value>Codex 无法载入所选媒体。</value></data>
   <data name="Error_MediaLoadFailed_Recovery" xml:space="preserve"><value>请选择其他本地文件，或关闭 Codex 后重试。</value></data>
   <data name="Error_WallpaperApplyFailed_Message" xml:space="preserve"><value>设置已保存，但壁纸未能启用。</value></data>
-  <data name="Error_WallpaperApplyFailed_Recovery" xml:space="preserve"><value>请完全退出 Codex，然后重试已保存的壁纸。</value></data>
+  <data name="Error_WallpaperApplyFailed_Recovery" xml:space="preserve"><value>请等 Codex 工作页打开后重试。若仍失败，可在设置中导出诊断报告。</value></data>
   <data name="Error_WallpaperRestoreFailed_Message" xml:space="preserve"><value>无法确认官方背景已经恢复。</value></data>
   <data name="Error_WallpaperRestoreFailed_Recovery" xml:space="preserve"><value>请重试，或完全退出 Codex 以移除注入页面。</value></data>
   <data name="Error_ShortcutCreateFailed_Message" xml:space="preserve"><value>壁纸已经就绪，但未能创建增强启动快捷方式。</value></data>

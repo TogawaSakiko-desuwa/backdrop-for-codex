@@ -137,12 +137,21 @@
         background: transparent !important;
       }
       /*
-       * 26.1209 paints a separate backing behind the active page and its panes.
-       * 26.1212 can also move the active marker inside a shared main pane.
-       * Clear the decorative layer even if optional effects are unavailable.
-       * A retained inactive conversation must not affect a different active page.
+       * The backing can belong to the workspace or to its shared page. Treat
+       * paint on the element and its pseudos as one surface. Keep the frame,
+       * borders and hit targets intact, including in global-only mode.
        */
-      body > #root [data-app-shell-workspace="true"]:has(
+      body > #root :is(
+        [data-app-shell-workspace="true"], [data-app-shell-page-surface="true"]
+      ):where(:has(> [data-app-shell-surface-backing="true"][aria-hidden="true"])):has(
+        /* Reject containers without a plate first. On the shared workspace,
+         * check the shallow path before either descendant search. Both the
+         * editor and streamed Markdown replace nodes below the active page. */
+        > * > main[data-app-shell-main-surface="default"] > * > __BFC_MAIN_VIEWPORT_SELECTOR__
+          > * > [data-app-shell-active-page="true"]:not(
+            [data-app-shell-active-page="false"] *, aside *, [role="tabpanel"] *,
+            [data-app-shell-focus-area="right-panel"] *
+          ),
         > [data-app-shell-active-page="true"] > :where([data-app-shell-page-surface="true"])
           > * > main[data-app-shell-main-surface="default"],
         [data-app-shell-active-page="true"] main[data-app-shell-main-surface="default"],
@@ -151,8 +160,14 @@
             [data-app-shell-active-page="false"] *, aside *, [role="tabpanel"] *,
             [data-app-shell-focus-area="right-panel"] *
           )
-      ) > [data-app-shell-surface-backing="true"][aria-hidden="true"] {
+      ) > [data-app-shell-surface-backing="true"][aria-hidden="true"]:not(
+        [role], [tabindex], [contenteditable],
+        [data-app-shell-active-page="false"] *, main *, aside *, [role="tabpanel"] *, [role="dialog"] *
+      ) {
         background: transparent !important;
+        &::before, &::after {
+          background: transparent !important;
+        }
       }
       /*
        * The 26.901 unified workspace paints the main canvas in ::before as well
@@ -568,25 +583,49 @@
         backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation)) !important;
         border-color: var(--codex-wallpaper-border);
       }
+      /* A shared titlebar belongs to the frame rather than the main. Verify
+       * its sibling backing; a header inside page content is not chrome. */
+      __BFC_GLASS_BODY_SELECTOR__ > #root [data-app-shell-workspace="true"]
+        [data-app-shell-page-surface="true"]:has(__BFC_SHARED_PAGE_BACKING__)
+        > header[data-app-shell-titlebar="true"][data-app-shell-application-menu-bar]:not(
+          main *, aside *, [role="dialog"] *, [role="tabpanel"] *, [data-app-shell-active-page="false"] *
+        ),
       __BFC_GLASS_BODY_SELECTOR__ header[data-app-shell-application-menu-bar][data-app-shell-header-edge-scroll] {
         background: transparent !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
-      }
-      __BFC_GLASS_BODY_SELECTOR__ header[data-app-shell-application-menu-bar][data-app-shell-header-edge-scroll]
-        > [data-testid="app-shell-header-context-menu-surface"] {
-        background: transparent !important;
-        -webkit-backdrop-filter: none !important;
-        backdrop-filter: none !important;
-        border-color: transparent !important;
+        & > [data-testid="app-shell-header-context-menu-surface"] {
+          background: transparent !important;
+          -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+          border-color: transparent !important;
+        }
       }
       /*
        * The page layout adds fills inside the already surfaced sidebar and
        * header. Clear those chrome owners once; nested navigation, action
        * controls and ordinary content retain their own backgrounds.
-       * 26.1007 marks the outer sidebar with data-slate-sidebar-content instead
-       * of relative; keep the full layout signature and nested-navigation guard.
+       * Newer rails own both a vertical splitter and a direct navigation
+       * wrapper. Older rails use the sidebar layout signature.
        */
+      __BFC_GLASS_BODY_SELECTOR__ > #root [data-app-shell-workspace="true"]
+        > aside:not([data-app-shell-focus-area="right-panel"], [aria-hidden="true"]):has(
+          > div > [role="separator"][aria-orientation="vertical"]
+        ) {
+        /* Combining the splitter test with a descendant div:has() makes
+         * Blink reconsider unrelated divs on every text-node replacement.
+         * Publish the result on the rail, never on the workspace or body. */
+        --codex-wallpaper-navigation-rail: 1;
+      }
+      @container style(--codex-wallpaper-navigation-rail: 1) {
+        __BFC_GLASS_BODY_SELECTOR__ > #root [data-app-shell-workspace="true"]
+          > aside:not([data-app-shell-focus-area="right-panel"], [aria-hidden="true"])
+          div:has(> nav[role="navigation"]):not(
+            [role], [tabindex], [contenteditable], nav *, aside aside *, [role="dialog"] *, [role="tabpanel"] *
+          ) {
+          background-color: transparent !important;
+        }
+      }
       __BFC_GLASS_BODY_SELECTOR__ > #root
         [data-app-shell-frame="true"][data-app-shell-page-surface="true"]
         aside.app-shell-left-panel[data-app-shell-left-panel-appearance]
@@ -645,7 +684,22 @@
                                   [class^="MainContentTopFade-"], [class*=" MainContentTopFade-"]) {
         background-image: none !important;
       }
-      /* 26.1111 paints the fade and bottom fill on the wrapper around the marked footer. */
+      /* The dock is a sibling of the transcript or the direct owner of the
+       * footer. Check that before searching for a composer so most wrappers
+       * in a long thread skip the descendant test on theme changes. */
+      __BFC_ADVANCED_BODY_SELECTOR__ > #root :is(
+          main[data-app-shell-main-surface="default"],
+          main:not([data-app-shell-main-surface]) __BFC_MAIN_VIEWPORT_SELECTOR__ [data-app-shell-focus-area="main"]
+        )
+        :is(.thread-scroll-container, [role="region"]):not(:is(__BFC_EXCLUDED_AREAS__) *)
+        > div:not([role], [data-thread-scroll-footer], [data-thread-find-target]):where(
+          :not(:only-child), :has(> [data-thread-scroll-footer="true"])
+        ):has(__BFC_THREAD_COMPOSER_SELECTOR__) {
+        &::before, &::after {
+          background: transparent !important;
+        }
+      }
+      /* Older docks can be empty before the composer mounts. */
       __BFC_ADVANCED_BODY_SELECTOR__ main[data-app-shell-main-surface="default"]
         .thread-scroll-container
         > .pointer-events-none.absolute.inset-x-0.bottom-0:has(> [data-thread-scroll-footer="true"])::before,
@@ -717,150 +771,123 @@
         > .pointer-events-none.absolute.inset-x-0.-bottom-1.h-7.bg-gradient-to-t.from-token-main-surface-primary.to-transparent {
         background-image: none !important;
       }
-      __BFC_ADVANCED_BODY_SELECTOR__ main [data-response-annotation-conversation][data-response-annotation-target],
-      __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > h4.sr-only.select-none
-        + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
-      __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
-          > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
-        ),
-      __BFC_ADVANCED_BODY_SELECTOR__ main [data-user-message-bubble="true"] {
-        background-color: var(--codex-wallpaper-glass) !important;
-        -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
-        backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
-        border: 1px solid var(--codex-wallpaper-border);
-        border-radius: var(--codex-wallpaper-radius);
-        box-sizing: border-box;
-        box-shadow: 0 8px 28px rgb(0 0 0 / 0.18);
-      }
-      __BFC_ADVANCED_BODY_SELECTOR__ main [data-response-annotation-conversation][data-response-annotation-target],
-      __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > h4.sr-only.select-none
-        + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
-      __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
-        > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
-          > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
-        ) {
-        padding: 12px var(--codex-wallpaper-conversation-inline-padding);
-      }
-      /*
-       * Markdown tables intentionally escape the normal thread column through
-       * a centered wide-block scroller. Keep that native layout and scrollbar,
-       * but let one assistant glass layer cover the reviewed wide-table span.
-       * Keep the two paths directly in :has(). Wrapping these chains in one
-       * :is() makes a class change above the thread invalidate every card.
-       * Check for a table first to skip both paths on ordinary messages
-       * during resize and scrolling. :where() preserves specificity.
-       */
-      __BFC_ADVANCED_BODY_SELECTOR__ main :is(
-        [data-response-annotation-conversation][data-response-annotation-target],
-        [data-content-search-unit-key]
+      /* Resolve excluded branches once per scope. Repeating an ancestor
+       * exclusion on every card is expensive on a long thread during theme
+       * changes. Keep the scope above body so capability guards still apply. */
+      @scope (:root) to (__BFC_EXCLUDED_AREAS__) {
+        /* An assistant Markdown root paired with its search unit identifies
+         * the card even while annotations or utility classes are changing.
+         * Keep the narrower legacy shape for untyped selected text. */
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-response-annotation-conversation][data-response-annotation-target],
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
           > h4.sr-only.select-none
           + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
-        [data-content-search-unit-key]
-          > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
+          > div:not([role], [tabindex], [contenteditable], [data-user-message-bubble], [data-user-message-has-prompt]):has(
             > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
-          )
-      ):where(:has(table)):has(
-        :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
-          > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
-          > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
-          > table:is([class^="_table_"], [class*=" _table_"]),
-        [data-markdown-table="true"][data-wide-block]
-          > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
-          > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
-          > table:is([class^="_Table_"], [class*=" _Table_"])
-      ) {
-        --codex-wallpaper-wide-table-glass-width: min(
-          calc(
-            var(--markdown-wide-block-max-width, 56rem) + 8rem +
-            (var(--thread-content-margin, 24px) * 2)
           ),
-          max(
-            calc(
-              100% + (var(--thread-content-margin, 24px) * 2) -
-              (var(--codex-wallpaper-conversation-inline-padding, 16px) * 2)
-            ),
-            calc(
-              100cqi - (var(--padding-toolbar, 1rem) * 2) -
-              (var(--spacing, 0.25rem) * 18) -
-              (var(--thread-wide-block-inline-shift, 0px) * 2)
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key] > div > div
+          > div[data-user-message-has-prompt="true"]:not([data-user-message-bubble], [role], [tabindex], [contenteditable]):has([data-selected-text-overlay-target]),
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-user-message-bubble="true"] {
+          background-color: var(--codex-wallpaper-glass) !important;
+          -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
+          backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
+          border: 1px solid var(--codex-wallpaper-border);
+          border-radius: var(--codex-wallpaper-radius);
+          box-sizing: border-box;
+          box-shadow: 0 8px 28px rgb(0 0 0 / 0.18);
+        }
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-response-annotation-conversation][data-response-annotation-target],
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
+          > h4.sr-only.select-none
+          + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
+        __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key]
+          > div:not([role], [tabindex], [contenteditable], [data-user-message-bubble], [data-user-message-has-prompt]):has(
+            > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
+          ) {
+          padding: 12px var(--codex-wallpaper-conversation-inline-padding);
+        }
+        /*
+         * Markdown tables intentionally escape the normal thread column through
+         * a centered wide-block scroller. Keep that native layout and scrollbar,
+         * but let one assistant glass layer cover the reviewed wide-table span.
+         * Keep the paths directly in :has(). Wrapping these chains in one
+         * :is() makes a class change above the thread invalidate every card.
+         * Check for a table first to skip all paths on ordinary messages
+         * during resize and scrolling. :where() preserves specificity.
+         */
+        __BFC_ADVANCED_BODY_SELECTOR__ main :is(
+          [data-response-annotation-conversation][data-response-annotation-target],
+          [data-content-search-unit-key]
+            > h4.sr-only.select-none
+            + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
+          [data-content-search-unit-key]
+            > div:not([role], [tabindex], [contenteditable], [data-user-message-bubble], [data-user-message-has-prompt]):has(
+              > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
             )
-          )
-        );
-        position: relative;
-        isolation: isolate;
-        background-color: transparent !important;
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-        border-color: transparent;
-        box-shadow: none;
-      }
-      __BFC_ADVANCED_BODY_SELECTOR__ main :is(
-        [data-response-annotation-conversation][data-response-annotation-target],
-        [data-content-search-unit-key]
-          > h4.sr-only.select-none
-          + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
-        [data-content-search-unit-key]
-          > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
-            > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
-          )
-      ):where(:has(table)):has(
-        :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
-          > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
-          > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
-          > table:is([class^="_table_"], [class*=" _table_"]),
-        [data-markdown-table="true"][data-wide-block]
-          > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
-          > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
-          > table:is([class^="_Table_"], [class*=" _Table_"])
-      )::before {
-        content: "";
-        position: absolute;
-        z-index: -1;
-        inset-block: 0;
-        left: 50%;
-        width: var(--codex-wallpaper-wide-table-glass-width);
-        transform: translateX(-50%);
-        pointer-events: none;
-        box-sizing: border-box;
-        background-color: var(--codex-wallpaper-glass) !important;
-        -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
-        backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
-        border: 1px solid var(--codex-wallpaper-border);
-        border-radius: var(--codex-wallpaper-radius);
-        box-shadow: 0 8px 28px rgb(0 0 0 / 0.18);
-      }
-      /*
-       * The native RTL wide block grows toward physical left because its
-       * reviewed layout uses margin-left. Anchor glass to the same right edge.
-       */
-      __BFC_ADVANCED_BODY_SELECTOR__ main :is(
-        [data-response-annotation-conversation][data-response-annotation-target],
-        [data-content-search-unit-key]
-          > h4.sr-only.select-none
-          + div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(> [data-selected-text-overlay-target]),
-        [data-content-search-unit-key]
-          > div.group.flex.min-w-0.flex-col:not([data-response-annotation-target]):has(
-            > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
-          )
-      ):where(:has(table)):has(
-        :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
-          > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
-          > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
-          > table:is([class^="_table_"], [class*=" _table_"]),
-        [data-markdown-table="true"][data-wide-block]
-          > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
-          > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
-          > table:is([class^="_Table_"], [class*=" _Table_"])
-      ):dir(rtl)::before {
-        left: auto;
-        right: calc(
-          var(--codex-wallpaper-conversation-inline-padding, 16px) -
-          var(--thread-content-margin, 24px)
-        );
-        transform: none;
+        ):where(:has(table)):has(
+          :is([class^="_tableContainer_"], [class*=" _tableContainer_"]):is([class^="_tableWideBlock_"], [class*=" _tableWideBlock_"])
+            > :is([class^="_tableScroller_"], [class*=" _tableScroller_"])
+            > :is([class^="_tableWrapper_"], [class*=" _tableWrapper_"])
+            > table:is([class^="_table_"], [class*=" _table_"]),
+          [data-markdown-table="true"][data-wide-block]
+            > :is([class^="_TableScroller_"], [class*=" _TableScroller_"])
+            > :is([class^="_TableWrapper_"], [class*=" _TableWrapper_"])
+            > table:is([class^="_Table_"], [class*=" _Table_"]),
+          > [data-selected-text-overlay-target][data-markdown-text-style="assistant-message"]
+            [data-markdown-table="true"][data-wide-block] > div > div > table
+        ) {
+          --codex-wallpaper-wide-table-glass-width: min(
+            calc(
+              var(--markdown-wide-block-max-width, 56rem) + 8rem +
+              (var(--thread-content-margin, 24px) * 2)
+            ),
+            max(
+              calc(
+                100% + (var(--thread-content-margin, 24px) * 2) -
+                (var(--codex-wallpaper-conversation-inline-padding, 16px) * 2)
+              ),
+              calc(
+                100cqi - (var(--padding-toolbar, 1rem) * 2) -
+                (var(--spacing, 0.25rem) * 18) -
+                (var(--thread-wide-block-inline-shift, 0px) * 2)
+              )
+            )
+          );
+          position: relative;
+          isolation: isolate;
+          background-color: transparent !important;
+          -webkit-backdrop-filter: none;
+          backdrop-filter: none;
+          border-color: transparent;
+          box-shadow: none;
+          &::before {
+            content: "";
+            position: absolute;
+            z-index: -1;
+            inset-block: 0;
+            left: 50%;
+            width: var(--codex-wallpaper-wide-table-glass-width);
+            transform: translateX(-50%);
+            pointer-events: none;
+            box-sizing: border-box;
+            background-color: var(--codex-wallpaper-glass) !important;
+            -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
+            backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
+            border: 1px solid var(--codex-wallpaper-border);
+            border-radius: var(--codex-wallpaper-radius);
+            box-shadow: 0 8px 28px rgb(0 0 0 / 0.18);
+          }
+          /* The native RTL wide block uses the right edge as its anchor. */
+          &:dir(rtl)::before {
+            left: auto;
+            right: calc(
+              var(--codex-wallpaper-conversation-inline-padding, 16px) -
+              var(--thread-content-margin, 24px)
+            );
+            transform: none;
+          }
+        }
       }
       __BFC_ADVANCED_BODY_SELECTOR__ main [data-local-conversation-item-target-ids] {
         background-color: var(--codex-wallpaper-activity) !important;

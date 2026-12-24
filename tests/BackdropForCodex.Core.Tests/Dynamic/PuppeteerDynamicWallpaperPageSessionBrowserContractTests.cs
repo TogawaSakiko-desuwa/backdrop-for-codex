@@ -3,6 +3,7 @@ using System.Text.Json;
 using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Dynamic;
 using BackdropForCodex.Core.Injection;
+using BackdropForCodex.Core.Runtime;
 using BackdropForCodex.Core.Tests.Infrastructure;
 using PuppeteerSharp;
 using Xunit;
@@ -117,6 +118,87 @@ public sealed class PuppeteerDynamicWallpaperPageSessionBrowserContractTests
             Assert.Equal(DynamicWallpaperHeartbeat.Rejected, await verified.HeartbeatAsync(generation));
             await page.EvaluateExpressionAsync("document.querySelector('video').dataset.codexWallpaperOwner = 'codex-wallpaper'");
         });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task ClosingOnlyTheOriginalPageReleasesItsStreamWithoutTouchingTheNewPage()
+    {
+        await WithPageAndWebSocketEndpointAsync(async (first, socket) =>
+        {
+            var browser = first.Browser;
+            await InstallFixtureAsync(first);
+            var initial = Endpoint(browser, socket,
+                (await DescribeTargetAsync(first), CdpTargetClassification.CodexPage));
+            await using var factory = new PuppeteerDynamicWallpaperPageSessionFactory();
+            var readiness = Assert.IsAssignableFrom<IDynamicWallpaperInitialPresentationReadinessSource>(factory);
+            var presentation = await readiness.WaitForInitialPresentationAsync(initial);
+            var stream = await factory.StartAsync(
+                initial, BufferWithStartup(906), PreparedOptions(906, presentation));
+            Assert.Equal(906L, await ReadActiveGenerationAsync(first));
+
+            var next = await browser.NewPageAsync();
+            await InstallFixtureAsync(next);
+            await first.CloseAsync();
+            var health = Assert.IsAssignableFrom<IActiveWallpaperHealthSource>(stream.Lease);
+            var failure = await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(
+                () => health.Completion.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(DynamicWallpaperPageSessionFailureKind.PageOwnershipNotProven, failure.FailureKind);
+            await stream.Lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(browser.IsConnected);
+            Assert.Null(await ReadActiveGenerationAsync(next));
+
+            var current = Endpoint(browser, socket,
+                (await DescribeTargetAsync(next), CdpTargetClassification.CodexPage));
+            presentation = await readiness.WaitForInitialPresentationAsync(current);
+            var fresh = await factory.StartAsync(current, BufferWithStartup(907), PreparedOptions(907, presentation));
+            Assert.Equal(907L, await ReadActiveGenerationAsync(next));
+            await fresh.Lease.DisposeAsync();
+            Assert.Null(await ReadActiveGenerationAsync(next));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task ProductionSessionReleasesStreamAfterBrowserExitAndReusesFactory()
+    {
+        await using var factory = new PuppeteerDynamicWallpaperPageSessionFactory();
+        var readinessSource = Assert.IsAssignableFrom<
+            IDynamicWallpaperInitialPresentationReadinessSource>(factory);
+        DynamicWallpaperActivationResult? previous = null;
+        foreach (var generation in new[] { 904L, 905L })
+        {
+            await WithOwnedBrowserAsync(async (page, socket, process) =>
+            {
+                await InstallFixtureAsync(page);
+                var fixture = Endpoint(page.Browser, socket,
+                    (await DescribeTargetAsync(page), CdpTargetClassification.CodexPage));
+                var endpoint = new VerifiedCdpEndpoint(
+                    fixture.Candidate with
+                    {
+                        ProcessId = process.Id,
+                        StartTimeUtc = process.StartTime.ToUniversalTime(),
+                    },
+                    fixture.Browser, socket, fixture.Targets, fixture.Identity);
+                if (previous is not null)
+                {
+                    // Only the harness-owned browser from the previous iteration has exited.
+                    await previous.Lease.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+                    Assert.Null(await ReadActiveGenerationAsync(page));
+                }
+
+                var readiness = await readinessSource.WaitForInitialPresentationAsync(endpoint);
+                previous = await factory.StartAsync(
+                    endpoint, BufferWithStartup(generation), PreparedOptions(generation, readiness));
+                Assert.Equal(generation, await ReadActiveGenerationAsync(page));
+                if (generation == 905)
+                {
+                    await previous.Lease.DisposeAsync();
+                    Assert.Null(await ReadActiveGenerationAsync(page));
+                    Assert.True(page.Browser.IsConnected);
+                }
+            });
+        }
     }
 
     [BrowserContractFact]
@@ -257,7 +339,7 @@ public sealed class PuppeteerDynamicWallpaperPageSessionBrowserContractTests
             requireCurrentGlobalBaseline: true,
             readiness.TargetIdentity);
 
-    private static Task InstallFixtureAsync(IPage page) =>
+    internal static Task InstallFixtureAsync(IPage page) =>
         page.SetContentAsync(
             """
             <!doctype html>

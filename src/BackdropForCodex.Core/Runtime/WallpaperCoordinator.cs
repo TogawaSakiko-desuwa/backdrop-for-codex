@@ -40,6 +40,8 @@ public sealed class WallpaperRuntimeStatusChangedEventArgs : EventArgs
     public string Detail { get; }
 
     public long Revision { get; }
+
+    internal InterruptedCodexSession? InterruptedSession { get; init; }
 }
 
 public sealed record WallpaperCoordinatorOptions
@@ -161,11 +163,12 @@ public interface IWallpaperRuntimeCapabilitySource
 }
 
 /// <summary>
-/// Owns the complete enhanced-launch lifecycle. It never terminates Codex and never attaches to a
-/// Codex process that predates this coordinator instance.
+/// Owns the enhanced-launch lifecycle. It may reuse a verified running Codex instance but
+/// never terminates Codex.
 /// </summary>
 public sealed partial class WallpaperCoordinator :
     IWallpaperRuntime,
+    IWallpaperSessionRecovery,
     IWallpaperRuntimeCapabilitySource,
     IDynamicWallpaperCapabilitySource
 {
@@ -366,9 +369,15 @@ public sealed partial class WallpaperCoordinator :
             transport);
     }
 
-    public async Task<RuntimeActivationResult> ActivateAsync(
+    public Task<RuntimeActivationResult> ActivateAsync(
         RuntimeActivationRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ActivateCoreAsync(request, cancellationToken);
+
+    private async Task<RuntimeActivationResult> ActivateCoreAsync(
+        RuntimeActivationRequest request,
+        CancellationToken cancellationToken,
+        RecoveryAttachment? recovery = null)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(request);
@@ -377,11 +386,23 @@ public sealed partial class WallpaperCoordinator :
             request,
             Surface,
             ActiveSnapshot,
-            cancellationToken);
+            cancellationToken)
+        {
+            RequiredEndpoint = recovery?.Endpoint,
+            ResumeProfile = recovery is { SamePage: true }
+                ? recovery.Interruption.InterruptedSession?.ResumeProfile
+                : null,
+        };
         try
         {
             ThrowIfDisposed();
+            if (recovery is not null && !ReferenceEquals(recovery.Interruption, Status))
+            {
+                return RuntimeActivationResult.Superseded(request.Revision, Surface, ActiveSnapshot);
+            }
+
             await ReleaseRetainedAttemptCleanupAsync().ConfigureAwait(false);
+            _sameSessionRetryUsed = recovery is { SamePage: true };
             _activeRevision = request.Revision;
 
             if (request.IsOfficial)
@@ -526,6 +547,18 @@ public sealed partial class WallpaperCoordinator :
             return CompleteMediaPreparationFailure(attempt, exception);
         }
 
+        // Reject a changed project (especially Scene -> Web) before acquiring a renderer.
+        // Fail through the outer attempt owner in case a direct file was already pinned.
+        if (attempt.RequiredEndpoint is not null &&
+            (media.LastKnownContentKind != resolution.Descriptor.ContentKind ||
+             media.SourceKind != resolution.Descriptor.SourceKind ||
+             !WallpaperSourceIdentifier.AreEqual(
+                 media.SourceKind, media.SourceIdentifier, resolution.CanonicalReference.SourceIdentifier)))
+        {
+            throw new WallpaperSourceCapabilityException(
+                "The active wallpaper source changed during the Codex update.");
+        }
+
         var (_, security) = LocateVerifiedPackage();
         attempt.SetIdentity(security.Identity!);
         if (attempt.PendingLease is not null)
@@ -657,7 +690,19 @@ public sealed partial class WallpaperCoordinator :
             }
         }
 
-        if (!_hasActivationProcess && reviewedProcesses.Length != 0)
+        if (attempt.RequiredEndpoint?.Candidate is { } required)
+        {
+            var changedOwner = _hasActivationProcess && (_activationProcessId != required.ProcessId ||
+                _activationProcessStartTimeUtc != required.StartTimeUtc);
+            if (changedOwner || !reviewedProcesses.Any(process =>
+                    process.ProcessId == required.ProcessId && process.StartTimeUtc == required.StartTimeUtc &&
+                    process.PackageFullName == required.PackageFullName))
+            {
+                throw new CodexAlreadyRunningException();
+            }
+        }
+
+        if ((!_hasActivationProcess || attempt.RequiredEndpoint is not null) && reviewedProcesses.Length != 0)
         {
             // A companion restart must not require restarting an already debuggable Codex.
             // Discovery proves the official package, live listener ownership and page route.
@@ -674,6 +719,12 @@ public sealed partial class WallpaperCoordinator :
 
             if (existing.Length == 1)
             {
+                if (attempt.RequiredEndpoint is { } expected &&
+                    (discovery.Endpoints.Count != 1 || !MatchesRecoveryEndpoint(expected, existing[0])))
+                {
+                    throw new CodexAlreadyRunningException();
+                }
+
                 _endpoint = existing[0];
                 _activationProcessId = checked((uint)_endpoint.Candidate.ProcessId);
                 _activationProcessStartTimeUtc = _endpoint.Candidate.StartTimeUtc;
@@ -694,6 +745,18 @@ public sealed partial class WallpaperCoordinator :
     {
         var request = attempt.Request;
         var identity = attempt.RequireIdentity();
+        if (attempt.RequiredEndpoint is not null)
+        {
+            // Recovery can only consume the unique endpoint revalidated immediately above.
+            // Never fall through to the application activation manager, even during a race.
+            if (!_hasActivationProcess || _endpoint is null)
+            {
+                throw new CodexAlreadyRunningException();
+            }
+
+            return;
+        }
+
         if (!_hasActivationProcess && !_injectionSession.IsActive)
         {
             Publish(
@@ -815,7 +878,10 @@ public sealed partial class WallpaperCoordinator :
             endpoint,
             resolution,
             attempt.Request.GlobalProfile,
-            attempt.MutationSignal);
+            attempt.MutationSignal)
+        {
+            ResumeProfile = attempt.ResumeProfile,
+        };
         DynamicWallpaperActivationResult activation;
         try
         {
@@ -1076,6 +1142,8 @@ public sealed partial class WallpaperCoordinator :
             var currentSnapshot = ActiveSnapshot;
             var currentSurface = Surface;
             if (currentSnapshot is null ||
+                (_endpoint is not null && _processSource is ICodexProcessExitVerifier verifier &&
+                 verifier.HasExited(_endpoint.Candidate)) ||
                 (!request.IsOfficial && !request.SettingsSnapshot.AcceptedCdpRisk) ||
                 !SettingsV3Comparer.RuntimeEquivalent(
                     currentSnapshot,
@@ -1698,6 +1766,7 @@ public sealed partial class WallpaperCoordinator :
                 return;
             }
 
+            var interrupted = CaptureInterruptedSession();
             var security = _injectionMonitor.Compatibility.Security;
             if (security.Identity is { } identity)
             {
@@ -1723,7 +1792,8 @@ public sealed partial class WallpaperCoordinator :
                 Publish(
                     WallpaperRuntimePhase.Faulted,
                     "The wallpaper heartbeat stopped and cleanup could not be confirmed.",
-                    _activeRevision);
+                    _activeRevision,
+                    interrupted);
                 return;
             }
 
@@ -1739,7 +1809,8 @@ public sealed partial class WallpaperCoordinator :
             Publish(
                 WallpaperRuntimePhase.Faulted,
                 "The wallpaper heartbeat stopped after repeated target or connection failures.",
-                _activeRevision);
+                _activeRevision,
+                interrupted);
         }
         catch (ObjectDisposedException)
         {
@@ -1968,6 +2039,7 @@ public sealed partial class WallpaperCoordinator :
                 return;
             }
 
+            var interrupted = CaptureInterruptedSession(failure);
             try
             {
                 await StopInjectedContentAndMediaAsync(CancellationToken.None)
@@ -1975,6 +2047,15 @@ public sealed partial class WallpaperCoordinator :
             }
             catch (Exception cleanupFailure)
             {
+                if (interrupted is not null)
+                {
+                    interrupted = interrupted.RetryPage is not null &&
+                        cleanupFailure is DynamicWallpaperPageSessionException { IsCleanupTimeout: true } &&
+                        _playbackPool.ActiveOwnership == ownership && ReferenceEquals(_playbackPool.ActiveLease, lease)
+                            ? interrupted with { PendingRelease = ownership }
+                            : interrupted with { RetryPage = null };
+                }
+
                 failure = new AggregateException(
                     "The dynamic wallpaper failed and cleanup could not be confirmed.",
                     failure,
@@ -1989,8 +2070,9 @@ public sealed partial class WallpaperCoordinator :
             _paused = false;
             Publish(
                 WallpaperRuntimePhase.Faulted,
-                "The dynamic wallpaper stream stopped and its owned resources were removed.",
-                _activeRevision);
+                "The dynamic wallpaper stream stopped.",
+                _activeRevision,
+                interrupted);
         }
         catch (ObjectDisposedException)
         {
@@ -2072,9 +2154,13 @@ public sealed partial class WallpaperCoordinator :
     private void Publish(
         WallpaperRuntimePhase phase,
         string detail,
-        long revision = 0)
+        long revision = 0,
+        InterruptedCodexSession? interrupted = null)
     {
-        var status = new WallpaperRuntimeStatusChangedEventArgs(phase, detail, revision);
+        var status = new WallpaperRuntimeStatusChangedEventArgs(phase, detail, revision)
+        {
+            InterruptedSession = interrupted,
+        };
         Status = status;
         var handlers = StatusChanged;
         if (handlers is null)
@@ -2134,7 +2220,7 @@ public sealed class WallpaperNotActiveException : InvalidOperationException
 public sealed class CodexAlreadyRunningException : InvalidOperationException
 {
     public CodexAlreadyRunningException()
-        : base("Codex is already running and was not launched by this coordinator.")
+        : base("The running Codex instance could not be matched to a verified debugging endpoint.")
     {
     }
 }

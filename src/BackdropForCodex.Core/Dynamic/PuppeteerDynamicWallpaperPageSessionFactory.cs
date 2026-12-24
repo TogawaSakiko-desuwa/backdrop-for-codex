@@ -11,13 +11,14 @@ namespace BackdropForCodex.Core.Dynamic;
 /// <summary>
 /// Establishes a generation-scoped encoded wallpaper stream on the sole page authorized by an
 /// immutable <see cref="VerifiedCdpEndpoint"/>. This component owns only its CDP connection and
-/// page stream; it disconnects from Codex only after owned DOM cleanup is confirmed and has no
-/// operation that closes the browser.
+/// page stream. Cleanup requires the owned page's receipt or proof that its browser process
+/// has exited. No operation closes the browser.
 /// </summary>
 public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
     IDynamicWallpaperPageSessionFactory,
     IDynamicWallpaperInitialPresentationReadinessSource,
     IRetryableDynamicWallpaperPageSessionCleanup,
+    ICodexProcessExitVerifier,
     IAsyncDisposable
 {
     private readonly IDynamicWallpaperBrowserConnector _connector;
@@ -27,6 +28,9 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
     private FailedPageSessionCleanupOwner? _retainedCleanup;
     private int _disposeStarted;
     private int _disposed;
+
+    bool ICodexProcessExitVerifier.HasExited(CdpEndpointCandidate owner) =>
+        WindowsCodexProcessSnapshotSource.HasExited(owner);
 
     public PuppeteerDynamicWallpaperPageSessionFactory()
         : this(
@@ -770,7 +774,9 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
                     .IsPageStillVerifiedAsync(_page, cancellationToken)
                     .ConfigureAwait(false))
             {
-                return false;
+                // Only retire the DOM obligation when the original target is gone.
+                // Missing from a filtered list or temporarily unreachable is insufficient.
+                return _connection.HasVerifiedProcessExited || _connection.HasClosedTarget(_page);
             }
 
             return await _inner.CleanupAsync(generation, cancellationToken)
@@ -948,6 +954,16 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
                 var completed = await Task
                     .WhenAny(pageStream.Completion, heartbeatWait)
                     .ConfigureAwait(false);
+                if (!_stop.IsCancellationRequested &&
+                    (connection.HasVerifiedProcessExited || connection.HasClosedTarget(_page)))
+                {
+                    // Neither a lower render tier nor a fresh encoder can recover a dead
+                    // browser. Let the workspace rediscover a new package and endpoint.
+                    throw new DynamicWallpaperPageSessionException(
+                        "The verified Codex browser or work page has closed.",
+                        DynamicWallpaperPageSessionFailureKind.PageOwnershipNotProven);
+                }
+
                 if (ReferenceEquals(completed, pageStream.Completion))
                 {
                     await pageStream.Completion.ConfigureAwait(false);
@@ -1080,6 +1096,17 @@ public sealed class DynamicWallpaperPageSessionException : WallpaperInjectionExc
     /// </summary>
     public DynamicWallpaperPageSessionFailureKind FailureKind { get; }
 
+    // A timeout may be resolved by a later positive cleanup acknowledgement. A
+    // rejected request or a lost page identity must not be treated as a timeout.
+    internal bool IsCleanupTimeout { get; private init; }
+
+    internal static DynamicWallpaperPageSessionException CleanupTimedOut() =>
+        new("The verified Codex page did not confirm encoded stream cleanup before the deadline.",
+            DynamicWallpaperPageSessionFailureKind.CleanupNotProven)
+        {
+            IsCleanupTimeout = true,
+        };
+
     /// <summary>
     /// Gets the path-free CLR type name of the primary CDP boundary failure. The original
     /// exception, message, stack and endpoint details are deliberately not retained.
@@ -1111,6 +1138,10 @@ internal interface IDynamicWallpaperBrowserConnector
 
 internal interface IDynamicWallpaperBrowserConnection
 {
+    bool HasVerifiedProcessExited { get; }
+
+    bool HasClosedTarget(IDynamicWallpaperVerifiedPage page);
+
     ValueTask<DynamicWallpaperPageVerification> VerifySolePageAsync(
         CancellationToken cancellationToken = default);
 
@@ -1252,6 +1283,7 @@ internal sealed class PuppeteerDynamicWallpaperBrowserConnection :
     IDynamicWallpaperBrowserConnection
 {
     private readonly IBrowser _browser;
+    private readonly CdpEndpointCandidate _originalOwner;
     private VerifiedCdpEndpoint _endpoint;
     private readonly VerifiedCodexPageSelector _selector = new();
     private readonly SemaphoreSlim _stateGate = new(1, 1);
@@ -1266,6 +1298,28 @@ internal sealed class PuppeteerDynamicWallpaperBrowserConnection :
     {
         _browser = browser ?? throw new ArgumentNullException(nameof(browser));
         _endpoint = endpoint ?? throw new ArgumentNullException(nameof(endpoint));
+        _originalOwner = endpoint.Candidate;
+    }
+
+    public bool HasVerifiedProcessExited =>
+        !_browser.IsConnected && WindowsCodexProcessSnapshotSource.HasExited(_originalOwner);
+
+    public bool HasClosedTarget(IDynamicWallpaperVerifiedPage page)
+    {
+        // Codex may close the last work window and keep the browser process alive.
+        // Require both the close notification for this exact page and its absence
+        // from the connected browser's unfiltered target set. Never touch a successor.
+        if (page is not PuppeteerDynamicWallpaperVerifiedPage original ||
+            !original.Page.IsClosed || !ReferenceEquals(original.Page.Browser, _browser) ||
+            !_browser.IsConnected || Volatile.Read(ref _disconnectRequested) != 0)
+        {
+            return false;
+        }
+
+        var targetId = original.StableIdentity;
+        return !string.IsNullOrWhiteSpace(targetId) &&
+            _browser.Targets().All(target => target is CdpTarget current && current.TargetId != targetId) &&
+            _browser.IsConnected && Volatile.Read(ref _disconnectRequested) == 0;
     }
 
     public async ValueTask<DynamicWallpaperPageVerification> VerifySolePageAsync(

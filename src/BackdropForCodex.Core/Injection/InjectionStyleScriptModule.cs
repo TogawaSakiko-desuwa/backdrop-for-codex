@@ -16,6 +16,19 @@ internal static class InjectionStyleScriptModule
     private const string AdvancedStartMarker = "/* codex-wallpaper-advanced:start */";
     private const string AdvancedEndMarker = "/* codex-wallpaper-advanced:end */";
 
+    // Run only after the media is published. Both delivery paths use the same
+    // shell selection as the host, and only edit the generation's own CSSOM.
+    internal static string StartSurfaceTracking { get; } = $$"""
+        ({{InjectionTemplateResources.SurfaceClassScript}})(state);
+        ({{InjectionTemplateResources.AdaptWorkspaceScript}})(state, () => {
+          {{PresentationEvidenceScriptBuilder.ShellSelection}}
+          return shellStructure
+            ? { main: shellCandidates[0].candidate, viewport: probe.mainViewportSelector,
+                excluded: '{{PresentationEvidenceScriptBuilder.ExcludedAreasSelector}}', isDisplayed }
+            : null;
+        });
+        """;
+
     internal static InjectionStyleCapabilities Resolve(
         CompatibilityCapabilities capabilities)
     {
@@ -103,8 +116,9 @@ internal static class InjectionStyleScriptModule
                 state.advancedSurfacesEnabled = false;
               }
               state.stopModuleIndex?.();
+              state.stopWorkspace?.();
               state.style.textContent = css;
-              ({{InjectionTemplateResources.SurfaceClassScript}})(state);
+              {{StartSurfaceTracking}}
               return true;
             })()
             """;

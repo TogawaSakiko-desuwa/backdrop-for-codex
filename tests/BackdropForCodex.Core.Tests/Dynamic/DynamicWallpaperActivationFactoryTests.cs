@@ -12,6 +12,10 @@ namespace BackdropForCodex.Core.Tests.Dynamic;
 
 public sealed class DynamicWallpaperActivationFactoryTests
 {
+    internal static DynamicWallpaperActivationFactory CreateWithSyntheticCapture(
+        List<string> events, IDynamicWallpaperPageSessionFactory pages) =>
+        new(new FakeWindowRenderer(events), new FakeCaptureFactory(events), new FakeEncoderFactory(events), pages);
+
     [Fact]
     public async Task ActivateAsyncWaitsForPresentationReadinessBeforeStartingAnyMediaResource()
     {
@@ -409,6 +413,80 @@ public sealed class DynamicWallpaperActivationFactoryTests
         Assert.False(project.IsDisposed);
         Assert.True(events.IndexOf("page-dispose") < events.IndexOf("capture-dispose"));
         Assert.True(events.IndexOf("capture-dispose") < events.IndexOf("window-dispose"));
+    }
+
+    [Fact]
+    public void SamePageRetryRequiresOneMinuteOfSegmentAcknowledgements()
+    {
+        var clock = new RecoveryClock();
+        var recovery = new DynamicWallpaperQualityRecovery(clock);
+        for (var i = 0; i < 59; i++)
+        {
+            clock.AdvanceSeconds(1);
+            recovery.Observe(pageHidden: false);
+        }
+
+        Assert.False(recovery.HasSustainedPlayback);
+        clock.AdvanceSeconds(6);
+        recovery.Observe(pageHidden: true);
+        Assert.False(recovery.HasSustainedPlayback);
+        for (var i = 0; i < 59; i++)
+        {
+            clock.AdvanceSeconds(1);
+            recovery.Observe(pageHidden: false);
+        }
+
+        recovery.OnPauseChanged();
+        for (var i = 0; i < 59; i++)
+        {
+            clock.AdvanceSeconds(1);
+            recovery.Observe(pageHidden: true);
+        }
+
+        Assert.False(recovery.HasSustainedPlayback);
+        clock.AdvanceSeconds(1);
+        recovery.Observe(pageHidden: false);
+        Assert.True(recovery.HasSustainedPlayback);
+        Assert.False(recovery.CanRetry);
+        clock.AdvanceSeconds(15);
+        Assert.True(recovery.HasSustainedPlayback);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResumingAfterCleanupTimeoutKeepsTheDowngradeAndHiddenRetryBudget(bool used)
+    {
+        var events = new List<string>();
+        var window = new FakeWindowRenderer(events);
+        var pages = new FakePageSessionFactory(events);
+        var factory = new DynamicWallpaperActivationFactory(
+            window, new FakeCaptureFactory(events), new FakeEncoderFactory(events), pages);
+        var project = new FakeProjectLease(Resolution(), events);
+        var request = Request(project.Resolution) with
+        {
+            ResumeProfile = new DynamicWallpaperResumeProfile(1, 0, used),
+        };
+        await using var active = (await factory.ActivateAsync(request, project)).Lease;
+        var quality = Assert.IsAssignableFrom<IDynamicWallpaperQualityStatus>(active);
+        Assert.Equal(1280, Assert.Single(window.Options).Width);
+        Assert.True(quality.IsBelowRequestedQuality);
+        Assert.False(quality.HasSustainedPlayback);
+        var timeout = DynamicWallpaperPageSessionException.CleanupTimedOut();
+        Assert.Equal(new DynamicWallpaperResumeProfile(2, 0, used), quality.GetResumeProfile(timeout));
+        Assert.Equal(request.ResumeProfile, quality.GetResumeProfile(new EndOfStreamException()));
+
+        pages.Leases[0].AcknowledgeStableBackground();
+        if (used)
+        {
+            pages.Leases[0].Fail(DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure);
+        }
+
+        await WaitUntilAsync(() => pages.Leases.Count == 2, TimeSpan.FromSeconds(5));
+        Assert.Equal(used ? 960 : 1920, window.Options[1].Width);
+        Assert.True(quality.HasSustainedPlayback);
+        Assert.Equal(new DynamicWallpaperResumeProfile(used ? 2 : 1, 0, true), quality.GetResumeProfile(timeout));
+        Assert.False(project.IsDisposed);
     }
 
     [Fact]
@@ -940,6 +1018,29 @@ public sealed class DynamicWallpaperActivationFactoryTests
         await WaitUntilAsync(() => pages.Leases.Count == 2, TimeSpan.FromSeconds(5));
         Assert.False(health.Completion.IsCompleted);
         Assert.False(project.IsDisposed);
+    }
+
+    [Fact]
+    public async Task ProcessExitDuringRendererRecoveryStopsBeforeAnotherWindowIsOpened()
+    {
+        var events = new List<string>();
+        var pages = new FakePageSessionFactory(events);
+        await using var factory = CreateWithSyntheticCapture(events, pages);
+        var project = new FakeProjectLease(Resolution(), events);
+        var request = Request(project.Resolution);
+        await using var active = (await factory.ActivateAsync(request, project)).Lease;
+        var health = Assert.IsAssignableFrom<IActiveWallpaperHealthSource>(active);
+
+        pages.ExitedOwner = request.Endpoint.Candidate;
+        Assert.Single(pages.Leases).Fail(new DynamicWallpaperUnavailableException(
+            DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure));
+
+        var observed = await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(
+            () => health.Completion.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(DynamicWallpaperPageSessionFailureKind.PageOwnershipNotProven, observed.FailureKind);
+        Assert.Single(pages.Leases);
+        Assert.Equal(1, events.Count(item => item == "capture-start"));
+        Assert.Equal(1, events.Count(item => item == "window-dispose"));
     }
 
     [Fact]
@@ -3696,10 +3797,14 @@ public sealed class DynamicWallpaperActivationFactoryTests
     }
 
     private sealed class FakePageSessionFactory(List<string> events)
-        : IDynamicWallpaperPageSessionFactory
+        : IDynamicWallpaperPageSessionFactory, ICodexProcessExitVerifier
     {
         private readonly object _sync = new();
         private readonly Queue<Exception> _pauseFailures = new();
+
+        public CdpEndpointCandidate? ExitedOwner { get; set; }
+
+        public bool HasExited(CdpEndpointCandidate owner) => owner == ExitedOwner;
 
         public List<FakePageLease> Leases { get; } = [];
 

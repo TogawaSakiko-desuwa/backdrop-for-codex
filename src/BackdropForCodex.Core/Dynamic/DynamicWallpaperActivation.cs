@@ -65,6 +65,8 @@ public sealed record DynamicWallpaperActivationRequest
     public WallpaperProfile Profile { get; }
 
     internal RuntimeMutationSignal? MutationSignal { get; }
+
+    internal DynamicWallpaperResumeProfile? ResumeProfile { get; init; }
 }
 
 /// <summary>
@@ -188,9 +190,19 @@ internal sealed class DynamicWallpaperInitialPresentationReadiness
     internal InjectionCapabilityState CapabilityState { get; }
 }
 
+// Volatile playback state for reattaching to the exact same page. Never persisted.
+internal readonly record struct DynamicWallpaperResumeProfile(
+    int StartIndex,
+    int ProvenIndex,
+    bool QualityRetryUsed);
+
 internal interface IDynamicWallpaperQualityStatus
 {
     bool IsBelowRequestedQuality { get; }
+
+    bool HasSustainedPlayback { get; }
+
+    DynamicWallpaperResumeProfile GetResumeProfile(Exception failure);
 }
 
 internal interface IRetryableDynamicWallpaperPageSessionCleanup

@@ -55,6 +55,7 @@ public sealed class PuppeteerEncodedWallpaperPageSink : IEncodedWallpaperPageSin
     // Keep each CDP message small enough for the renderer to process input between
     // calls. Whole triples of bytes have no Base64 padding before the final part.
     private const int TransferPartBytes = 144 * 1024;
+    private const int DirectAppendLimit = 1024;
 
     private readonly IPage _page;
     private readonly CompatibilityCapabilities? _capabilities;
@@ -89,7 +90,7 @@ public sealed class PuppeteerEncodedWallpaperPageSink : IEncodedWallpaperPageSin
     {
         cancellationToken.ThrowIfCancellationRequested();
         var payload = EncodedStreamInjectionScriptModule.CreateAppendPayload(segment);
-        var append = payload.PayloadBase64.Length <= TransferPartBytes
+        var append = payload.PayloadBase64.Length <= DirectAppendLimit
             ? _page.EvaluateFunctionAsync<EncodedWallpaperAppendReceipt>(
                 EncodedStreamInjectionScriptModule.AppendFunction, payload)
             : AppendInPartsAsync(payload, cancellationToken);
@@ -100,31 +101,91 @@ public sealed class PuppeteerEncodedWallpaperPageSink : IEncodedWallpaperPageSin
         EncodedStreamInjectionScriptModule.AppendPayload payload,
         CancellationToken cancellationToken)
     {
-        var remaining = payload.PayloadBase64;
-        var parts = await _page.EvaluateFunctionHandleAsync(
-                EncodedStreamInjectionScriptModule.StartTransferFunction,
-                remaining[..TransferPartBytes])
-            .ConfigureAwait(false);
-        await using (parts.ConfigureAwait(false))
+        // Chromium retains DOM editing history per session. Detach after each
+        // segment, including on a cancelled write, so history cannot accumulate.
+        var session = await _page.CreateCDPSessionAsync().ConfigureAwait(false);
+        try
         {
-            remaining = remaining[TransferPartBytes..];
-            while (remaining.Length > TransferPartBytes)
+            cancellationToken.ThrowIfCancellationRequested();
+            var node = RemoteResult(await session.SendAsync<JsonElement>("Runtime.evaluate", new
+            {
+                expression = EncodedStreamInjectionScriptModule.BuildTransferNode(payload),
+            }).ConfigureAwait(false));
+            if (node.TryGetProperty("subtype", out var subtype) && subtype.GetString() == "null")
+            {
+                return new(false, false, "generation-not-owned", payload.Sequence);
+            }
+
+            if (subtype.ValueKind != JsonValueKind.String || subtype.GetString() != "node" ||
+                !node.TryGetProperty("objectId", out var id) || string.IsNullOrEmpty(id.GetString()))
+            {
+                throw new InvalidOperationException("The page did not create a detached transfer node.");
+            }
+
+            // DOM.requestNode requires a bound document. Depth zero requests
+            // only the document itself. Never enumerate or select page children.
+            var objectId = id.GetString();
+            cancellationToken.ThrowIfCancellationRequested();
+            await session.SendAsync<JsonElement>("DOM.getDocument", new { depth = 0 }).ConfigureAwait(false);
+            var handle = await session.SendAsync<JsonElement>("DOM.requestNode", new { objectId })
+                .ConfigureAwait(false);
+            if (!handle.TryGetProperty("nodeId", out var handleId) || !handleId.TryGetInt32(out var nodeId) ||
+                nodeId <= 0)
+            {
+                throw new InvalidOperationException("The page did not bind the detached transfer node.");
+            }
+
+            var remaining = payload.PayloadBase64;
+            while (!remaining.IsEmpty)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await parts.EvaluateFunctionAsync<int>(
-                        EncodedStreamInjectionScriptModule.ContinueTransferFunction,
-                        remaining[..TransferPartBytes])
+                var count = Math.Min(remaining.Length, TransferPartBytes);
+                await session.SendAsync<JsonElement>("DOM.setNodeValue", new { nodeId, value = remaining[..count] })
                     .ConfigureAwait(false);
-                remaining = remaining[TransferPartBytes..];
+                cancellationToken.ThrowIfCancellationRequested();
+                var receipt = RemoteResult(await session.SendAsync<JsonElement>("Runtime.callFunctionOn", new
+                {
+                    objectId,
+                    functionDeclaration = EncodedStreamInjectionScriptModule.ReadPartFunction,
+                    returnByValue = true,
+                }).ConfigureAwait(false));
+                remaining = remaining[count..];
+                if (!receipt.TryGetProperty("value", out var written) || !written.TryGetInt32(out var offset) ||
+                    offset != payload.PayloadBase64.Length - remaining.Length)
+                {
+                    throw new InvalidOperationException("The page did not confirm the encoded transfer length.");
+                }
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return await _page.EvaluateFunctionAsync<EncodedWallpaperAppendReceipt>(
-                    EncodedStreamInjectionScriptModule.AppendFunction,
-                    payload with { PayloadBase64 = remaining },
-                    parts)
-                .ConfigureAwait(false);
+            var result = RemoteResult(await session.SendAsync<JsonElement>("Runtime.callFunctionOn", new
+            {
+                objectId,
+                functionDeclaration = EncodedStreamInjectionScriptModule.AppendTransferFunction,
+                arguments = new[] { new { value = payload with { PayloadBase64 = ReadOnlyMemory<byte>.Empty } } },
+                awaitPromise = true,
+                returnByValue = true,
+            }).ConfigureAwait(false));
+            return result.TryGetProperty("value", out var value) &&
+                value.Deserialize<EncodedWallpaperAppendReceipt>(JsonSerializerOptions.Web) is { } append
+                    ? append
+                    : throw new InvalidOperationException("The page did not acknowledge the encoded segment.");
         }
+        finally
+        {
+            await session.DetachAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static JsonElement RemoteResult(JsonElement response)
+    {
+        if (response.TryGetProperty("exceptionDetails", out _) ||
+            !response.TryGetProperty("result", out var result) || result.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidOperationException("The verified page rejected the encoded transfer.");
+        }
+
+        return result;
     }
 
     public Task<bool> SetPausedAsync(
@@ -457,7 +518,7 @@ public sealed class EncodedWallpaperPageStreamLease :
                     "The verified Codex page rejected the playback state change.");
             }
 
-            QualityRecovery.Observe(pageHidden: false);
+            QualityRecovery.OnPauseChanged();
         }
         finally
         {
@@ -727,9 +788,7 @@ public sealed class EncodedWallpaperPageStreamLease :
         catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             _ = ObserveLateCleanupAsync(cleanup);
-            throw new DynamicWallpaperPageSessionException(
-                "The verified Codex page did not confirm encoded stream cleanup before the deadline.",
-                DynamicWallpaperPageSessionFailureKind.CleanupNotProven);
+            throw DynamicWallpaperPageSessionException.CleanupTimedOut();
         }
         catch (DynamicWallpaperPageSessionException exception) when (
             exception.FailureKind == DynamicWallpaperPageSessionFailureKind.CleanupNotProven)

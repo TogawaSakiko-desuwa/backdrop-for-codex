@@ -306,9 +306,9 @@
   <data name="Error_MediaInvalid_Recovery" xml:space="preserve"><value>Choose a valid PNG, JPEG, WebP, MP4, or WebM file.</value></data>
   <data name="Error_RiskAcknowledgementRequired_Message" xml:space="preserve"><value>Enhanced launch needs your acknowledgement before local debugging can be enabled.</value></data>
   <data name="Error_RiskAcknowledgementRequired_Recovery" xml:space="preserve"><value>Review the safety notice and confirm if you want to continue.</value></data>
-  <data name="Error_CodexAlreadyRunning_Title" xml:space="preserve"><value>Cannot start Codex safely</value></data>
-  <data name="Error_CodexAlreadyRunning_Message" xml:space="preserve"><value>Codex is already running, but it was not launched by Backdrop.</value></data>
-  <data name="Error_CodexAlreadyRunning_Recovery" xml:space="preserve"><value>Close every Codex window completely, then retry.</value></data>
+  <data name="Error_CodexAlreadyRunning_Title" xml:space="preserve"><value>Cannot connect to Codex</value></data>
+  <data name="Error_CodexAlreadyRunning_Message" xml:space="preserve"><value>Backdrop could not verify the running Codex debugging connection.</value></data>
+  <data name="Error_CodexAlreadyRunning_Recovery" xml:space="preserve"><value>Retry when the workspace opens. If debugging is off, save your work, quit Codex and use the enhanced shortcut.</value></data>
   <data name="Error_CodexUnavailable_Message" xml:space="preserve"><value>The supported official Codex installation could not be found.</value></data>
   <data name="Error_CodexUnavailable_Recovery" xml:space="preserve"><value>Install or repair the official Codex app, then retry.</value></data>
   <data name="Error_CodexSecurityRejected_Message" xml:space="preserve"><value>The Codex installation or current session did not pass safety checks.</value></data>
@@ -320,7 +320,7 @@
   <data name="Error_MediaLoadFailed_Message" xml:space="preserve"><value>Codex could not load the selected media.</value></data>
   <data name="Error_MediaLoadFailed_Recovery" xml:space="preserve"><value>Choose another local file or retry after closing Codex.</value></data>
   <data name="Error_WallpaperApplyFailed_Message" xml:space="preserve"><value>The settings were saved, but the wallpaper could not be activated.</value></data>
-  <data name="Error_WallpaperApplyFailed_Recovery" xml:space="preserve"><value>Close Codex completely and retry the saved wallpaper.</value></data>
+  <data name="Error_WallpaperApplyFailed_Recovery" xml:space="preserve"><value>Retry when the Codex workspace opens. If it still fails, export a diagnostic report from Settings.</value></data>
   <data name="Error_WallpaperRestoreFailed_Message" xml:space="preserve"><value>The official background could not be confirmed as restored.</value></data>
   <data name="Error_WallpaperRestoreFailed_Recovery" xml:space="preserve"><value>Retry, or exit Codex completely to remove the injected page.</value></data>
   <data name="Error_ShortcutCreateFailed_Message" xml:space="preserve"><value>The wallpaper is ready, but the enhanced-launch shortcut could not be created.</value></data>

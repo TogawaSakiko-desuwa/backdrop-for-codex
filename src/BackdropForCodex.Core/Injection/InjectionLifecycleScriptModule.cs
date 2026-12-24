@@ -62,6 +62,7 @@ internal static class InjectionLifecycleScriptModule
               }
               state.lastHeartbeat = Date.now();
               state.hostHeartbeatSeen = true;
+              state.refreshWorkspace?.();
               return true;
             })()
             """;

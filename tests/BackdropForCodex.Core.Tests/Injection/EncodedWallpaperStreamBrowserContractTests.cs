@@ -34,6 +34,44 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
 
     [BrowserContractFact]
     [Trait("Category", "BrowserContract")]
+    public async Task SharedWorkspace_StreamAdaptsOnlyOnPublishAndReleasesTheOldGeneration()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            await page.EvaluateExpressionAsync("""
+                document.getElementById("native").outerHTML =
+                  '<div id="root"><div style="position:relative">' +
+                  '<div id="paint" aria-hidden="true" style="position:absolute;inset:0;pointer-events:none;background:navy"></div>' +
+                  '<main data-app-shell-main-surface="default" style="height:95vh"><div data-app-shell-main-pane="true"></div></main>' +
+                  '</div></div>';
+                """);
+            const string Paint = "getComputedStyle(document.getElementById('paint')).backgroundColor";
+            var original = await page.EvaluateExpressionAsync<string>(Paint);
+            const long generation = 1205;
+            await page.EvaluateExpressionAsync<PrepareReceipt>(InjectionScriptBuilder.BuildPrepareEncodedStream(
+                Options(generation), Descriptor(generation)));
+            Assert.Equal(original, await page.EvaluateExpressionAsync<string>(Paint));
+            await AppendStartupAsync(page, generation);
+            Assert.Equal("rgba(0, 0, 0, 0)", await page.EvaluateExpressionAsync<string>(Paint));
+            await page.EvaluateExpressionAsync("""
+                window.oldState = globalThis.__codexWallpaperOwnedState_v1;
+                window.oldRefresh = window.oldState.refreshWorkspace;
+                """);
+            await PublishAsync(page, generation + 1);
+            Assert.True(await page.EvaluateExpressionAsync<bool>("oldState.cleaned && !oldState.refreshWorkspace"));
+            await page.EvaluateExpressionAsync("oldRefresh()");
+            Assert.Equal("rgba(0, 0, 0, 0)", await page.EvaluateExpressionAsync<string>(Paint));
+            await page.EvaluateExpressionAsync("document.getElementById('paint').setAttribute('role', 'alert')");
+            Assert.Equal(original, await page.EvaluateExpressionAsync<string>(Paint));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildCleanupEncodedStream(generation + 1)));
+            Assert.Equal(original, await page.EvaluateExpressionAsync<string>(Paint));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
     public async Task ModuleClasses_StreamSkipsDisabledSurfacesOnStartupAndDowngrade()
     {
         await EdgeBrowserContractHarness.WithPageAsync(async page =>
@@ -48,9 +86,9 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
             const string Reduced = """
                 (() => {
                   const state = globalThis.__codexWallpaperOwnedState_v1;
-                  const rules = [...state.style.sheet.cssRules].flatMap(r => [...(r.cssRules || [])]);
+                  const css = Array.from(state.style.sheet.cssRules, r => r.cssText).join(" ");
                   return !state.stopModuleIndex && state.root.dataset.codexWallpaperContrastFallback === 'true' &&
-                    !rules.some(r => r.selectorText?.includes('[class^="_tableContainer_"]'));
+                    !css.includes('[class^="_tableContainer_"]');
                 })()
                 """;
             await page.EvaluateExpressionAsync<PrepareReceipt>(
@@ -83,10 +121,10 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
             const string Active = """
                 (() => {
                   const state = globalThis.__codexWallpaperOwnedState_v1;
-                  const rules = [...state.style.sheet.cssRules].flatMap(r => [...(r.cssRules || [])]);
-                  return typeof state.stopModuleIndex === 'function' && !rules.some(r =>
-                    r.selectorText?.includes('[class~="@container/app-shell-detail-panel"]') ||
-                    r.selectorText?.includes('[class^="_TableWrapper_"]'));
+                  const css = Array.from(state.style.sheet.cssRules, r => r.cssText).join(" ");
+                  return typeof state.stopModuleIndex === 'function' &&
+                    !css.includes('[class~="@container/app-shell-detail-panel"]') &&
+                    !css.includes('[class^="_TableWrapper_"]');
                 })()
                 """;
             Assert.True(await page.EvaluateExpressionAsync<bool>(Active));
@@ -167,6 +205,79 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
 
     [BrowserContractFact]
     [Trait("Category", "BrowserContract")]
+    public async Task PageSink_LargeFragmentDeliveryDoesNotRetainTransferPayloads()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            // Model decoded video metadata too, so the real heartbeat keeps
+            // the synthetic player alive even on a slow runner.
+            await page.EvaluateExpressionAsync("""
+                void Object.defineProperties(HTMLVideoElement.prototype, {
+                  currentSrc: { get() { return this.src; }, configurable: true },
+                  readyState: { get() { return 4; }, configurable: true },
+                  videoWidth: { get() { return 1920; }, configurable: true },
+                  videoHeight: { get() { return 1080; }, configurable: true },
+                  error: { get() { return null; }, configurable: true }
+                });
+                """);
+            const long generation = 711;
+            await using var sink = new PuppeteerEncodedWallpaperPageSink(page);
+            Assert.True((await sink.PrepareAsync(Options(generation), Descriptor(generation))).Prepared);
+            var bytes = new byte[(2 * 1024 * 1024) + 5];
+            var random = new Random(711);
+            var init = Segment(generation, 0, EncodedWallpaperSegmentKind.Initialization, false, bytes.AsMemory(0, 7));
+            Assert.True((await sink.AppendAsync(init)).Appended);
+            var session = await page.CreateCDPSessionAsync();
+            try
+            {
+                async Task<long> MeasureRetainedBytesAsync()
+                {
+                    await session.SendAsync("HeapProfiler.collectGarbage");
+                    var usage = await session.SendAsync<System.Text.Json.JsonElement>("Runtime.getHeapUsage");
+                    return usage.GetProperty("usedSize").GetInt64() + usage.GetProperty("backingStorageSize").GetInt64();
+                }
+
+                long baseline = 0;
+                long peakHeap = 0;
+                for (var sequence = 1; sequence <= 40; sequence++)
+                {
+                    random.NextBytes(bytes);
+                    var fragment = Segment(generation, sequence, EncodedWallpaperSegmentKind.Media, true, bytes);
+                    var receipt = await sink.AppendAsync(fragment);
+                    Assert.True(receipt.Appended && receipt.Published);
+                    if (sequence == 4)
+                    {
+                        baseline = await MeasureRetainedBytesAsync();
+                    }
+
+                    if (sequence % 5 == 0)
+                    {
+                        // Repeated Runtime arguments can grow V8 by two copies of
+                        // each base64 string until a major GC. Check before forcing it.
+                        var usage = await session.SendAsync<System.Text.Json.JsonElement>("Runtime.getHeapUsage");
+                        peakHeap = Math.Max(peakHeap, usage.GetProperty("usedSize").GetInt64());
+                        var heartbeat = await page.EvaluateExpressionAsync<int>(
+                            EncodedStreamInjectionScriptModule.BuildPlaybackHeartbeat(generation));
+                        Assert.NotEqual((int)DynamicWallpaperHeartbeat.Rejected, heartbeat);
+                    }
+                }
+
+                Assert.True(peakHeap - baseline < 64 * 1024 * 1024,
+                    $"Heap grew by {peakHeap - baseline} bytes before collection.");
+                var retained = await MeasureRetainedBytesAsync() - baseline;
+                Assert.True(retained < 16 * 1024 * 1024, $"Retained {retained} bytes after 36 large fragments.");
+                Assert.True(await sink.CleanupAsync(generation));
+            }
+            finally
+            {
+                await session.DetachAsync();
+            }
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
     public async Task PageSink_PublishesLargeSegmentsOnceAndIgnoresCancelledTransfers()
     {
         await EdgeBrowserContractHarness.WithPageAsync(async page =>
@@ -209,6 +320,29 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
             Assert.Equal(media.Sequence, result.Sequence);
             Assert.Equal(expected, await page.EvaluateExpressionAsync<int[]>(Received));
 
+            // The compatibility decoder must also work for multipart data. No
+            // complete base64 copy should be passed to the decoder on this path.
+            await page.EvaluateExpressionAsync("""
+                (() => {
+                  Uint8Array.prototype.setFromBase64 = undefined;
+                  Uint8Array.fromBase64 = undefined;
+                  const decode = globalThis.atob;
+                  globalThis.atob = part => {
+                    if (part.length > 192 * 1024) throw new Error("Oversized transfer");
+                    return decode.call(globalThis, part);
+                  };
+                })()
+                """);
+            const int part = 144 * 1024;
+            foreach (var length in new[] { 1023, 1024, 1025, part - 1, part, part + 1, part * 2, bytes.Length })
+            {
+                var next = Segment(generation, expected.Length, EncodedWallpaperSegmentKind.Media, true,
+                    bytes.AsMemory(0, length));
+                Assert.True((await sink.AppendAsync(next)).Appended);
+                expected = [.. expected, length];
+            }
+
+            Assert.Equal(expected, await page.EvaluateExpressionAsync<int[]>(Received));
             Assert.True(await sink.CleanupAsync(generation));
             var stale = await sink.AppendAsync(media);
             Assert.False(stale.Appended);
@@ -691,7 +825,7 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
             <html><head></head><body><main id="native">Codex</main>
             <script>
               globalThis.matchMedia = query => ({
-                matches: false,
+                matches: query === "(forced-colors: none)",
                 media: query,
                 onchange: null,
                 addEventListener() {},

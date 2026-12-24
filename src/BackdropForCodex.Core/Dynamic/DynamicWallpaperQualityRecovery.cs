@@ -6,6 +6,7 @@ namespace BackdropForCodex.Core.Dynamic;
 /// </summary>
 internal sealed class DynamicWallpaperQualityRecovery
 {
+    private static readonly TimeSpan RetryRearmInterval = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan StablePlayback = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan HiddenDuration = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MaxGap = TimeSpan.FromSeconds(5);
@@ -16,6 +17,7 @@ internal sealed class DynamicWallpaperQualityRecovery
     private long _lastAppend;
     private long? _hiddenSince;
     private bool _eligible;
+    private bool _hasSustainedPlayback;
 
     internal DynamicWallpaperQualityRecovery(TimeProvider clock)
     {
@@ -28,7 +30,18 @@ internal sealed class DynamicWallpaperQualityRecovery
     internal bool CanRetry =>
         Volatile.Read(ref _eligible) && _clock.GetElapsedTime(Volatile.Read(ref _lastAppend)) <= MaxGap;
 
-    // Called serially under the page gate, including when the user pauses playback.
+    // Latched for this stream only. Clock time spent paused or waiting for an
+    // acknowledgement cannot rearm a same-page retry after a failed replacement.
+    internal bool HasSustainedPlayback => Volatile.Read(ref _hasSustainedPlayback);
+
+    internal void OnPauseChanged()
+    {
+        _stableSince = _clock.GetTimestamp();
+        _hiddenSince = null;
+        Volatile.Write(ref _eligible, false);
+    }
+
+    // Called serially under the page gate after an acknowledged segment.
     internal void Observe(bool pageHidden)
     {
         var now = _clock.GetTimestamp();
@@ -36,6 +49,11 @@ internal sealed class DynamicWallpaperQualityRecovery
         {
             _stableSince = now;
             _hiddenSince = null;
+        }
+
+        if (!_hasSustainedPlayback && _clock.GetElapsedTime(_stableSince, now) >= RetryRearmInterval)
+        {
+            Volatile.Write(ref _hasSustainedPlayback, true);
         }
 
         _hiddenSince = pageHidden ? _hiddenSince ?? now : null;

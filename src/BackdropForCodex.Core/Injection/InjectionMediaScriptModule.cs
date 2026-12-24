@@ -128,7 +128,7 @@ internal static class InjectionMediaScriptModule
                 state.activationPending = false;
                 state.mediaReady = true;
                 state.lastHeartbeat = Date.now();
-                ({{InjectionTemplateResources.SurfaceClassScript}})(state);
+                {{InjectionStyleScriptModule.StartSurfaceTracking}}
                 state.startRuntime();
                 return { applied: true, generation: {{generation}}, mediaKind: state.mediaKind };
               });
