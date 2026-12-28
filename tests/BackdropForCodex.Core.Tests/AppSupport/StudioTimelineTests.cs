@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
@@ -31,6 +32,7 @@ public sealed class StudioTimelineTests
     [InlineData(640, 90_120.5)]
     [InlineData(640, 98.5)]
     [InlineData(884, 98.5)]
+    [InlineData(1024, 95.5)]
     [InlineData(1260, 95.5)]
     public void TimelineShowsNamedNativeRangesAndFitsItsContainer(int width, double duration)
     {
@@ -41,7 +43,8 @@ public sealed class StudioTimelineTests
             {
                 Assert.InRange(line.DesiredSize.Height, 100, 122);
                 Assert.True(line.IsVisible);
-                Assert.True(line.Film.ActualWidth >= width - 72);
+                Assert.InRange(line.ActualWidth, width - 1, width + 1);
+                Assert.InRange(line.Film.ActualWidth, width - 72, width);
                 Assert.Equal(TimelineClock.Format(duration), line.TotalTime.Text);
                 Assert.Equal(TimelineClock.Format(duration / 2), line.OutputTime.Text);
                 Assert.NotEmpty(line.Ruler.Children.OfType<System.Windows.Controls.TextBlock>());
@@ -461,7 +464,9 @@ public sealed class StudioTimelineTests
             Top = -20000,
             ShowActivated = false,
             ShowInTaskbar = false,
-            Content = line,
+            // Windows can cap a top-level window at the runner's desktop width.
+            // Give the timeline its own layout slot so wide cases still exercise the full toolbar.
+            Content = new Border { Width = width, Child = line },
         };
         try
         {
