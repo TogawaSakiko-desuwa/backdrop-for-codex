@@ -304,6 +304,52 @@ public sealed partial class MainWindowLayoutTests
     }
 
     [Fact]
+    public void StudioAutosavesBeforeContinuousInputStops()
+    {
+        var root = Directory.CreateTempSubdirectory("Backdrop-studio-input-");
+        try
+        {
+            StaTest.Run(() => WithStudioWindow(root.FullName, (window, _) =>
+            {
+                window.PreviewView.AuroraSample.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                var folder = window.StudioFolder!;
+                var path = StudioProject.DraftPath(folder);
+                var model = StudioModel(window);
+                Assert.False(File.Exists(path));
+
+                // Always queue the next input before returning, as during a sustained drag.
+                DispatcherOperation? input = null;
+                var ticks = 0;
+                void QueueInput()
+                {
+                    ticks++;
+                    input = window.Dispatcher.InvokeAsync(QueueInput, DispatcherPriority.Input);
+                }
+
+                model.Hue = 81;
+                QueueInput();
+                try
+                {
+                    PumpStudioUntil(() => File.Exists(path));
+                    Assert.True(ticks > 1);
+                }
+                finally
+                {
+                    input?.Abort();
+                }
+
+                var read = StudioProject.ReadDraftAsync(folder, default);
+                StudioTask(read);
+                Assert.Equal(81, read.GetAwaiter().GetResult()!.Active.Current.Recipe.Hue);
+            }));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void StudioAutosavesBothSourcesAndResumesOnlyOnRequestAfterAnInterruptedSession()
     {
         var root = Directory.CreateTempSubdirectory("Backdrop-interrupted-studio-");

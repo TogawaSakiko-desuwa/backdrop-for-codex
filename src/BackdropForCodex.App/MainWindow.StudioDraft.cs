@@ -29,7 +29,9 @@ public partial class MainWindow
         // should leave a recent checkpoint if the process is interrupted.
         if (_studioDraftTimer is null)
         {
-            _studioDraftTimer = new DispatcherTimer(DispatcherPriority.Background)
+            // Continuous input can starve a Background tick. Capture the edit on
+            // the normal UI queue and keep hashing and file I/O on workers.
+            _studioDraftTimer = new DispatcherTimer(DispatcherPriority.Normal)
             {
                 Interval = TimeSpan.FromMilliseconds(750),
             };
