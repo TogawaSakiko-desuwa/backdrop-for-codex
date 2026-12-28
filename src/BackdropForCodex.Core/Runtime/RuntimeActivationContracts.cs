@@ -213,10 +213,10 @@ public sealed record WallpaperRuntimeSurface
     {
         if (Region is { } region)
         {
-            if (!RegionWallpaperPlan.IsActive(settings) ||
+            if (!RegionWallpaperPlan.IsActive(settings, observing: true) ||
                 region.Applied != (region.MediaUnavailable
                     ? SemanticRegion.Global
-                    : RegionWallpaperPlan.Resolve(settings, region.Observed).Applied))
+                    : RegionWallpaperPlan.Resolve(settings, region.Observed, observing: true).Applied))
             {
                 return false;
             }

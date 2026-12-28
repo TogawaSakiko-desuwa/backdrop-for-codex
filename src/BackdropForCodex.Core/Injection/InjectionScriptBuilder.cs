@@ -28,8 +28,9 @@ public static class InjectionScriptBuilder
 
     internal static string BuildInstall(
         WallpaperInjectionOptions options,
-        CompatibilityCapabilities capabilities) =>
-        InjectionInstallScriptModule.Build(options, capabilities);
+        CompatibilityCapabilities capabilities,
+        WallpaperTransition? transition = null) =>
+        InjectionInstallScriptModule.Build(options, capabilities, transition);
 
     public static string BuildActivateMedia(long generation) =>
         InjectionMediaScriptModule.BuildActivateMedia(generation);

@@ -36,6 +36,9 @@ public sealed record SettingsV3
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RegionSwitchingEnabled { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AutomaticReadability { get; init; }
+
     /// <summary>
     /// Retained only to migrate and round-trip settings written by older releases.
     /// It does not participate in compatibility selection or runtime behavior.
@@ -76,6 +79,7 @@ public sealed record SettingsV3
             MediaCatalog = [.. edited.MediaCatalog, .. preserved],
             RegionBindings = edited.RegionBindings,
             RegionSwitchingEnabled = edited.RegionSwitchingEnabled,
+            AutomaticReadability = edited.AutomaticReadability,
         }).CreateSnapshot();
     }
 

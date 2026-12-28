@@ -133,7 +133,7 @@ public sealed partial class MainWindowLayoutTests
             finally
             {
                 CloseWindow(window, fixture);
-                root.Delete(recursive: true);
+                DeleteGalleryFixture(root);
             }
         });
     }
@@ -170,7 +170,7 @@ public sealed partial class MainWindowLayoutTests
             finally
             {
                 CloseWindow(window, fixture);
-                root.Delete(recursive: true);
+                DeleteGalleryFixture(root);
             }
         });
     }
@@ -220,7 +220,7 @@ public sealed partial class MainWindowLayoutTests
             finally
             {
                 CloseWindow(window, fixture);
-                folder.Delete(recursive: true);
+                DeleteGalleryFixture(folder);
             }
         });
     }
@@ -269,7 +269,7 @@ public sealed partial class MainWindowLayoutTests
             finally
             {
                 CloseWindow(window, fixture);
-                root.Delete(recursive: true);
+                DeleteGalleryFixture(root);
             }
 
             void Notify()
@@ -339,6 +339,26 @@ public sealed partial class MainWindowLayoutTests
             finally
             {
                 CloseWindow(window, fixture);
+            }
+        });
+    }
+
+    private static void DeleteGalleryFixture(DirectoryInfo root)
+    {
+        // Unloading cancels thumbnail work, but the last decoder can be unwinding
+        // on the dispatcher. Retry the actual delete only for a Windows sharing
+        // violation. A leaked file handle must still fail the bounded wait.
+        const int sharingViolation = unchecked((int)0x80070020);
+        StaTest.PumpUntil(() =>
+        {
+            try
+            {
+                root.Delete(recursive: true);
+                return true;
+            }
+            catch (IOException error) when (error.HResult == sharingViolation)
+            {
+                return false;
             }
         });
     }

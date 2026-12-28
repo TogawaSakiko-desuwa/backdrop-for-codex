@@ -868,7 +868,8 @@ public sealed partial class ReviewedSelectorBrowserContractTests
                         AssertClear(snapshots, id);
                     }
 
-                    AssertNative(snapshots, "split-composer", "split-send-button", "split-content-card",
+                    AssertGlass(snapshots, "split-composer");
+                    AssertNative(snapshots, "split-send-button", "split-content-card",
                         "split-nested-surface", "split-disclaimer-text", "unreviewed-split-surface",
                         "unreviewed-split-disclaimer-surface");
                     Assert.Equal(original["unreviewed-split-fade"].BackgroundImage,
@@ -891,6 +892,7 @@ public sealed partial class ReviewedSelectorBrowserContractTests
                             Generation, CreateCapabilities(glassAvailable: false, advancedAvailable: false))));
                     var downgraded = await ReadSnapshotsAsync(page);
                     AssertNative(downgraded, surfaces);
+                    AssertNative(downgraded, "split-composer", "split-send-button");
                     Assert.Equal(original["split-fade"].BackgroundImage, downgraded["split-fade"].BackgroundImage);
                 }
             }

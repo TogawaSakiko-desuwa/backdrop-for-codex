@@ -127,6 +127,10 @@ public sealed partial class PuppeteerWallpaperSession :
     private CancellationTokenSource? _heartbeatCancellation;
     private Task? _heartbeatTask;
     private bool _paused;
+    private volatile WallpaperTransition _transition = new();
+    internal WallpaperTransition Transition { get => _transition; set => _transition = value; }
+    private volatile int _pageTheme;
+    internal bool? UsesDarkTheme => _pageTheme switch { 1 => true, 2 => false, _ => null };
     private long _faultedGeneration;
     private PresentationContractSnapshot _publishedPresentationContract =
         PresentationContractSnapshot.NotEvaluated;
@@ -183,6 +187,21 @@ public sealed partial class PuppeteerWallpaperSession :
             // selected presentation contract or allow a downgraded capability to recover.
             continuesCurrentGeneration = options is not null && _observation is null &&
                 ContinuesCompatibilityGeneration(_options, options);
+            // Each tray selection revalidates the endpoint, producing a fresh snapshot.
+            // Retain the connection only for the same process, socket and unique page.
+            // The selector still revalidates the live document before each upload.
+            if (_transition.Mode != WallpaperTransitionMode.Off && _options is not null && options is not null &&
+                _endpoint is { InjectableTargets: [var current] } previous &&
+                endpoint.InjectableTargets is [var next] && previous.Candidate == endpoint.Candidate &&
+                previous.Identity.PackageFullName == endpoint.Identity.PackageFullName &&
+                previous.Identity.AppUserModelId == endpoint.Identity.AppUserModelId &&
+                previous.BrowserWebSocketUri == endpoint.BrowserWebSocketUri &&
+                current.Id == next.Id && current.WebSocketDebuggerUrl == next.WebSocketDebuggerUrl &&
+                Uri.TryCreate(current.Url, UriKind.Absolute, out var document) &&
+                VerifiedCodexPageSelector.IsSameReviewedDocument(document, next.Url))
+            {
+                _endpoint = endpoint;
+            }
             if (_browser is null || !_browser.IsConnected || _endpoint != endpoint ||
                 _observation is not null || observation is not null)
             {
@@ -207,6 +226,7 @@ public sealed partial class PuppeteerWallpaperSession :
             if (!continuesCurrentGeneration)
             {
                 _paused = false;
+                _pageTheme = 0;
                 _capabilityState.Reset();
                 _presentationContractState.Reset();
             }
@@ -264,7 +284,7 @@ public sealed partial class PuppeteerWallpaperSession :
                         "The verified Codex page did not match the Global presentation baseline.");
                 }
 
-                if (applyResult.EligibleCount != 0)
+                if (applyResult.MediaUnavailable)
                 {
                     throw new WallpaperMediaLoadException(
                         "The reviewed Codex page could not load the selected wallpaper media.");
@@ -711,6 +731,9 @@ public sealed partial class PuppeteerWallpaperSession :
             return new PageApplyResult(1, 0, false, false, evidence.AwaitingMain);
         }
 
+        // Reuse the sole verified work page's structural sample. Never retain attributes,
+        // page text or navigation history just to select the light/dark profile.
+        _pageTheme = evidence.UsesDarkTheme switch { true => 1, false => 2, null => 0 };
         _observation?.Sample(selectedPage, capabilityTransition.Current.Regions.IsAvailable
             ? ReviewedSemanticRegionResolver.ResolvePage(evidence)
             : SemanticRegion.Global);
@@ -727,8 +750,17 @@ public sealed partial class PuppeteerWallpaperSession :
                 return new PageApplyResult(1, 1, false, false);
             }
 
-            var installed = await TryInstallMediaAsync(selectedPage, _options, cancellationToken)
-                .ConfigureAwait(false);
+            bool installed;
+            try
+            {
+                installed = await TryInstallMediaAsync(selectedPage, _options, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (WallpaperMediaLoadException)
+            {
+                return new PageApplyResult(1, 0, false, false, MediaUnavailable: true);
+            }
+
             if (!installed)
             {
                 return new PageApplyResult(
@@ -781,7 +813,7 @@ public sealed partial class PuppeteerWallpaperSession :
             var session = page.Client;
             preparedHandle = await page
                 .EvaluateExpressionHandleAsync(
-                    InjectionScriptBuilder.BuildInstall(options, _capabilityState.Current))
+                    InjectionScriptBuilder.BuildInstall(options, _capabilityState.Current, _transition))
                 .WaitAsync(cancellationToken)
                 .ConfigureAwait(false);
             if (preparedHandle is not PuppeteerSharp.Cdp.CdpElementHandle fileInput ||
@@ -813,30 +845,22 @@ public sealed partial class PuppeteerWallpaperSession :
                     new { objectId = fileInput.RemoteObject.ObjectId, files = new[] { options.LocalMediaPath } })
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
             var activation = InjectionScriptBuilder.BuildActivateMedia(options.Generation);
-            if (_observation is null)
+            // A decoder verdict is final for this file. Missing documents, navigation
+            // and transport failures must never trigger a media-only fallback.
+            var result = await page.EvaluateExpressionAsync<int>($$"""
+                (async () => {
+                  const result = await ({{activation}});
+                  if (result?.applied === true) return 1;
+                  return ["media-load-error", "media-load-timeout", "media-dimensions-invalid"]
+                    .includes(result?.reason) ? 2 : 0;
+                })()
+                """).WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (result == 2)
             {
-                activated = await PuppeteerPageScriptExecutor.TryEvaluateAsync(
-                    page, WrapActivateExpression(activation), cancellationToken).ConfigureAwait(false);
+                throw new WallpaperMediaLoadException("The selected media could not be decoded.");
             }
-            else
-            {
-                // Only an explicit decoder failure may trigger a regional media fallback.
-                // An invalid document, handle, ownership graph or transport is terminal.
-                var result = await page.EvaluateExpressionAsync<int>($$"""
-                    (async () => {
-                      const result = await ({{activation}});
-                      if (result?.applied === true) return 1;
-                      return ["media-load-error", "media-load-timeout", "media-dimensions-invalid"]
-                        .includes(result?.reason) ? 2 : 0;
-                    })()
-                    """).WaitAsync(cancellationToken).ConfigureAwait(false);
-                if (result == 2)
-                {
-                    throw new WallpaperMediaLoadException("The regional media could not be decoded.");
-                }
 
-                activated = result == 1;
-            }
+            activated = result == 1;
             return activated;
         }
         catch (PuppeteerException)
@@ -923,9 +947,6 @@ public sealed partial class PuppeteerWallpaperSession :
         }
     }
 
-    private static string WrapActivateExpression(string activateExpression) =>
-        $"(async () => {{ const result = await ({activateExpression}); return result?.applied === true; }})()";
-
     private Task<Task?> StopCoreAsync(
         bool observeHeartbeat = true,
         long preservedFaultGeneration = 0)
@@ -978,6 +999,7 @@ public sealed partial class PuppeteerWallpaperSession :
             _endpoint = null;
             _observation = null;
             _paused = false;
+            _pageTheme = 0;
             if (!preserveCompatibilityState)
             {
                 _options = null;

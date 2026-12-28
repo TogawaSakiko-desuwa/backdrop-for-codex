@@ -64,6 +64,30 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="AreaSegment" TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Pill" CornerRadius="5" Background="Transparent" MinHeight="30" Margin="1">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+              </Trigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </UserControl.Resources>
 
   <Grid>
@@ -111,7 +135,7 @@
     <ScrollViewer x:Name="InspectorScroller" Grid.Row="1"
                   VerticalScrollBarVisibility="Auto"
                   HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Margin="24,4,24,24">
+      <StackPanel Margin="24,4,24,14">
 
         <!-- Media -->
         <Grid>
@@ -124,6 +148,34 @@
                      VerticalAlignment="Center"
                      AutomationProperties.HeadingLevel="Level2" />
           <StackPanel Grid.Column="1" Orientation="Horizontal">
+            <ui:Button x:Name="EditImageButton" Height="32" Padding="10,3" Margin="0,0,4,0"
+                       IsEnabled="{Binding IsEditingEnabled}"
+                       Content="{localization:Loc Studio_Edit, Fallback=Edit}" Click="EditImage_Click">
+              <ui:Button.Style>
+                <Style TargetType="ui:Button" BasedOn="{StaticResource WorkbenchQuietButtonStyle}">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                  <Style.Triggers>
+                    <MultiDataTrigger>
+                      <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding SelectedMediaKind}" Value="Image" />
+                        <Condition Binding="{Binding IsMediaMissing}" Value="False" />
+                      </MultiDataTrigger.Conditions>
+                      <Setter Property="Visibility" Value="Visible" />
+                    </MultiDataTrigger>
+                    <MultiDataTrigger>
+                      <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding SelectedMediaKind}" Value="Video" />
+                        <Condition Binding="{Binding IsMediaMissing}" Value="False" />
+                      </MultiDataTrigger.Conditions>
+                      <Setter Property="Visibility" Value="Visible" />
+                    </MultiDataTrigger>
+                    <DataTrigger Binding="{Binding SelectedMediaPath}" Value="{x:Null}">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </ui:Button.Style>
+            </ui:Button>
             <ui:Button Width="32"
                        Height="32"
                        Margin="0,0,4,0"
@@ -145,7 +197,7 @@
           </StackPanel>
         </Grid>
 
-        <StackPanel Margin="0,10,0,0">
+        <StackPanel Margin="0,6,0,0">
           <TextBlock Text="{Binding SelectedMediaName}"
                      Style="{DynamicResource WorkbenchBodyTextStyle}"
                      FontSize="{DynamicResource WorkbenchTypeControl}"
@@ -159,7 +211,7 @@
                      Visibility="{Binding IsMediaMissing, Converter={StaticResource BooleanToVisibilityConverter}}" />
         </StackPanel>
 
-        <StackPanel Margin="0,12,0,0"
+        <StackPanel Margin="0,8,0,0"
                     DataContext="{Binding DataContext.Regions, RelativeSource={RelativeSource AncestorType={x:Type ui:FluentWindow}}}"
                     IsEnabled="{Binding DataContext.CanEditDraft, RelativeSource={RelativeSource AncestorType={x:Type ui:FluentWindow}}}">
           <CheckBox x:Name="RegionSwitchingToggle"
@@ -207,7 +259,7 @@
           </Grid>
         </StackPanel>
 
-        <Border Margin="0,20,0,16" Style="{DynamicResource WorkbenchDividerStyle}" />
+        <Border Margin="0,12,0,12" Style="{DynamicResource WorkbenchDividerStyle}" />
 
         <!-- Composition -->
         <TextBlock Text="{localization:Loc Section_Composition, Fallback=Composition}"
@@ -230,7 +282,7 @@
                         Tag="{x:Static settings:WallpaperFit.Stretch}" />
         </ComboBox>
 
-        <Grid Margin="0,20,0,0"
+        <Grid Margin="0,10,0,0"
               MinHeight="32"
               ToolTip="{localization:Loc Hint_FocusControl, Fallback='Drag the marker or use the arrow keys. Hold Shift for larger steps.'}"
               Visibility="{Binding ShowCropFocus, Converter={StaticResource BooleanToVisibilityConverter}}">
@@ -278,7 +330,7 @@
           </ComboBox>
         </Grid>
 
-        <Border Margin="0,20,0,16" Style="{DynamicResource WorkbenchDividerStyle}" />
+        <Border Margin="0,12,0,12" Style="{DynamicResource WorkbenchDividerStyle}" />
 
         <!-- Readability -->
         <Grid>
@@ -317,92 +369,163 @@
           </ui:Button>
         </Grid>
         <Grid>
-          <StackPanel x:Name="ReadabilityControls">
+          <StackPanel x:Name="ReadabilityControls" IsEnabled="{Binding IsEditingEnabled}">
+            <Grid Margin="0,8,0,4">
+              <CheckBox x:Name="AutoReadabilityToggle" MinHeight="30" HorizontalAlignment="Left"
+                        IsChecked="{Binding AutomaticReadability, Mode=TwoWay}"
+                        Content="{localization:Loc Glass_Auto, Fallback='Auto adjust'}" />
+              <ui:Button x:Name="ResetAreaButton" HorizontalAlignment="Right" Click="ResetArea_Click"
+                         Style="{DynamicResource WorkbenchQuietButtonStyle}" Padding="6,2" Height="30"
+                         Visibility="{Binding HasAreaOverride, Converter={StaticResource BooleanToVisibilityConverter}}"
+                         Content="{localization:Loc Glass_Link, Fallback='Use global settings'}" />
+            </Grid>
+            <Border CornerRadius="7" Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" Padding="1">
+              <ListBox x:Name="AreaPicker" Background="Transparent" BorderThickness="0" Padding="0"
+                       AutomationProperties.Name="{localization:Loc Glass_Region, Fallback=Panel}"
+                       ItemContainerStyle="{StaticResource AreaSegment}" SelectedIndex="{Binding SelectedArea, Mode=TwoWay}"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <ListBox.Template>
+                  <ControlTemplate TargetType="ListBox">
+                    <ItemsPresenter />
+                  </ControlTemplate>
+                </ListBox.Template>
+                <ListBox.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <UniformGrid Columns="4" />
+                  </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBoxItem Content="{localization:Loc Glass_All, Fallback=All}" />
+                <ListBoxItem Content="{localization:Loc Glass_Sidebar, Fallback=Sidebar}" />
+                <ListBoxItem Content="{localization:Loc Glass_Chat, Fallback=Chat}" />
+                <ListBoxItem Content="{localization:Loc Glass_Composer, Fallback=Input}" />
+              </ListBox>
+            </Border>
             <Grid Margin="0,12,0,0">
               <TextBlock Style="{DynamicResource WorkbenchInspectorLabelStyle}"
                          Text="{localization:Loc Label_PanelOpacity, Fallback='Panel opacity'}" />
               <TextBlock HorizontalAlignment="Right"
                          Style="{DynamicResource WorkbenchValueTextStyle}"
-                         Text="{Binding PanelOpacityPercent}" />
+                         Text="{Binding SelectedOpacity, StringFormat={}{0:P0}}" />
             </Grid>
             <Slider x:Name="PanelOpacitySlider"
                     MinHeight="32"
-                    Margin="0,4,0,0"
-                    Minimum="0.60"
-                    Maximum="0.95"
+                    Margin="0,0,0,0"
+                    Minimum="{Binding MinimumOpacity}"
+                    Maximum="{Binding MaximumOpacity}"
                     TickFrequency="0.01"
                     SmallChange="0.01"
                     LargeChange="0.05"
                     IsSnapToTickEnabled="True"
-                    Value="{Binding PanelOpacity, Mode=TwoWay}"
+                    Value="{Binding SelectedOpacity, Mode=TwoWay}"
                     IsEnabled="{Binding IsEditingEnabled}"
                     AutomationProperties.Name="{localization:Loc Label_PanelOpacity, Fallback='Panel opacity'}" />
 
-            <Grid Margin="0,16,0,0">
+            <Grid Margin="0,8,0,0">
               <TextBlock Style="{DynamicResource WorkbenchInspectorLabelStyle}"
                          Text="{localization:Loc Label_Blur, Fallback='Background blur'}" />
               <TextBlock HorizontalAlignment="Right"
                          Style="{DynamicResource WorkbenchValueTextStyle}"
-                         Text="{Binding BlurLabel}" />
+                         Text="{Binding SelectedBlur, StringFormat={}{0:N0} px}" />
             </Grid>
             <Slider x:Name="BlurSlider"
                     MinHeight="32"
-                    Margin="0,4,0,0"
+                    Margin="0,0,0,0"
                     Minimum="0"
                     Maximum="24"
                     TickFrequency="1"
                     IsSnapToTickEnabled="True"
-                    Value="{Binding BlurPx, Mode=TwoWay}"
+                    Value="{Binding SelectedBlur, Mode=TwoWay}"
                     IsEnabled="{Binding IsEditingEnabled}"
                     AutomationProperties.Name="{localization:Loc Label_Blur, Fallback='Background blur'}" />
 
-            <Grid Margin="0,16,0,0">
-              <TextBlock Style="{DynamicResource WorkbenchInspectorLabelStyle}"
-                         Text="{localization:Loc Label_DarkOverlay, Fallback='Dark theme overlay'}" />
+            <Grid Margin="0,8,0,0">
+              <StackPanel Orientation="Horizontal">
+                <ui:Button x:Name="DarkTintButton" Width="30" Height="28" Padding="3" Margin="-3,0,6,0"
+                           Style="{DynamicResource WorkbenchQuietButtonStyle}" Click="PickTint_Click"
+                           AutomationProperties.Name="{localization:Loc Label_DarkOverlay, Fallback='Dark theme overlay'}"
+                           ToolTip="{localization:Loc Glass_Color, Fallback='Overlay color'}">
+                  <Border Background="{Binding DarkTintHex}" BorderThickness="1" Width="22" Height="18"
+                          CornerRadius="5" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                </ui:Button>
+                <TextBlock Style="{DynamicResource WorkbenchInspectorLabelStyle}" VerticalAlignment="Center"
+                           Text="{localization:Loc Label_DarkOverlay, Fallback='Dark theme overlay'}" />
+              </StackPanel>
               <TextBlock HorizontalAlignment="Right"
                          Style="{DynamicResource WorkbenchValueTextStyle}"
-                         Text="{Binding DarkOverlayPercent}" />
+                         Text="{Binding EffectiveDarkOverlay, StringFormat={}{0:P0}}" />
             </Grid>
             <Slider x:Name="DarkOverlaySlider"
                     MinHeight="32"
-                    Margin="0,4,0,0"
+                    Margin="0,0,0,0"
                     Minimum="0"
                     Maximum="0.60"
                     TickFrequency="0.01"
                     SmallChange="0.01"
                     LargeChange="0.10"
                     IsSnapToTickEnabled="True"
-                    Value="{Binding DarkOverlay, Mode=TwoWay}"
+                    Value="{Binding EffectiveDarkOverlay, Mode=TwoWay}"
                     IsEnabled="{Binding IsEditingEnabled}"
                     AutomationProperties.Name="{localization:Loc Label_DarkOverlay, Fallback='Dark theme overlay'}" />
 
-            <Grid Margin="0,16,0,0">
-              <TextBlock Style="{DynamicResource WorkbenchInspectorLabelStyle}"
-                         Text="{localization:Loc Label_LightOverlay, Fallback='Light theme overlay'}" />
+            <Grid Margin="0,8,0,0">
+              <StackPanel Orientation="Horizontal">
+                <ui:Button x:Name="LightTintButton" Width="30" Height="28" Padding="3" Margin="-3,0,6,0"
+                           Style="{DynamicResource WorkbenchQuietButtonStyle}" Click="PickTint_Click"
+                           AutomationProperties.Name="{localization:Loc Label_LightOverlay, Fallback='Light theme overlay'}"
+                           ToolTip="{localization:Loc Glass_Color, Fallback='Overlay color'}">
+                  <Border Background="{Binding LightTintHex}" BorderThickness="1" Width="22" Height="18"
+                          CornerRadius="5" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                </ui:Button>
+                <TextBlock Style="{DynamicResource WorkbenchInspectorLabelStyle}" VerticalAlignment="Center"
+                           Text="{localization:Loc Label_LightOverlay, Fallback='Light theme overlay'}" />
+              </StackPanel>
               <TextBlock HorizontalAlignment="Right"
                          Style="{DynamicResource WorkbenchValueTextStyle}"
-                         Text="{Binding LightOverlayPercent}" />
+                         Text="{Binding EffectiveLightOverlay, StringFormat={}{0:P0}}" />
             </Grid>
             <Slider x:Name="LightOverlaySlider"
                     MinHeight="32"
-                    Margin="0,4,0,0"
+                    Margin="0,0,0,0"
                     Minimum="0"
                     Maximum="0.60"
                     TickFrequency="0.01"
                     SmallChange="0.01"
                     LargeChange="0.10"
                     IsSnapToTickEnabled="True"
-                    Value="{Binding LightOverlay, Mode=TwoWay}"
+                    Value="{Binding EffectiveLightOverlay, Mode=TwoWay}"
                     IsEnabled="{Binding IsEditingEnabled}"
                     AutomationProperties.Name="{localization:Loc Label_LightOverlay, Fallback='Light theme overlay'}" />
           </StackPanel>
+          <Popup x:Name="TintFlyout" AllowsTransparency="True" StaysOpen="False" Placement="Top" VerticalOffset="-4">
+            <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Width="242"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1"
+                    CornerRadius="10" Padding="14" PreviewKeyDown="Color_KeyDown">
+              <StackPanel>
+                <TextBlock x:Name="TintTitle" Style="{DynamicResource WorkbenchBodyTextStyle}" FontWeight="SemiBold" />
+                <UniformGrid x:Name="TintColors" Columns="6" Margin="-3,8,-3,8" />
+                <DockPanel>
+                  <Border x:Name="ColorSample" Width="32" Height="32" CornerRadius="6" Margin="0,0,8,0"
+                          BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                  <TextBox x:Name="TintInput" MaxLength="7" VerticalContentAlignment="Center" TextChanged="TintInput_Changed"
+                           AutomationProperties.Name="{localization:Loc Glass_Hex, Fallback='Hex color'}" />
+                </DockPanel>
+                <UniformGrid Columns="2" Margin="0,12,0,0">
+                  <ui:Button Content="{localization:Loc Glass_Default, Fallback=Default}" Click="DefaultTint_Click"
+                             Margin="0,0,4,0" HorizontalAlignment="Stretch" />
+                  <ui:Button x:Name="ConfirmTint" Appearance="Primary" Margin="4,0,0,0" Click="ConfirmTint_Click"
+                             Content="{localization:Loc Glass_Done, Fallback=Done}" HorizontalAlignment="Stretch" />
+                </UniformGrid>
+              </StackPanel>
+            </Border>
+          </Popup>
           <ItemsControl x:Name="PresetGallery" Visibility="Collapsed" Margin="-4,12,-4,0"
                         MaxWidth="332" VerticalAlignment="Top"
                         KeyboardNavigation.DirectionalNavigation="Contained"
                         AutomationProperties.Name="{localization:Loc Preset_Choose, Fallback='Readability presets'}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
-                <UniformGrid Columns="2" Rows="2" />
+                <UniformGrid Columns="2" Rows="3" />
               </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>

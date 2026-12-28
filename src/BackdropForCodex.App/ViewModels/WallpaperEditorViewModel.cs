@@ -11,7 +11,7 @@ namespace BackdropForCodex.App.ViewModels;
 /// Owns the editable wallpaper draft and its projection onto persisted settings.
 /// Runtime, persistence, and operation state remain the responsibility of the parent view model.
 /// </summary>
-public sealed class WallpaperEditorViewModel : ObservableObject
+public sealed partial class WallpaperEditorViewModel : ObservableObject
 {
     public const double MaximumOverlay = 0.60;
 
@@ -69,6 +69,8 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             BlurPx = preset.BlurPx;
             DarkOverlay = preset.DarkOverlay;
             LightOverlay = preset.LightOverlay;
+            Appearance = preset.Appearance;
+            AutomaticReadability = false;
         });
     }
 
@@ -192,7 +194,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
         }
     }
 
-    public string FocusLabel => $"{FocusX:P0}·{FocusY:P0}";
+    public string FocusLabel => $"{FocusX:P0} · {FocusY:P0}";
 
     public double PanelOpacity
     {
@@ -368,6 +370,8 @@ public sealed class WallpaperEditorViewModel : ObservableObject
                 BlurPx = profile.BlurPx;
                 DarkOverlay = profile.DarkOverlay;
                 LightOverlay = profile.LightOverlay;
+                Appearance = profile.Appearance;
+                AutomaticReadability = snapshot.AutomaticReadability;
                 AcceptedCdpRisk = snapshot.AcceptedCdpRisk;
                 IsMediaMissing =
                     media is not null &&
@@ -437,8 +441,10 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             BlurPx = BlurPx,
             DarkOverlay = DarkOverlay,
             LightOverlay = LightOverlay,
+            Appearance = Appearance,
         };
         if (updatedProfile == selectedProfile && ReferenceEquals(mediaCatalog, snapshot.MediaCatalog) &&
+            snapshot.AutomaticReadability == AutomaticReadability &&
             snapshot.AcceptedCdpRisk == AcceptedCdpRisk)
         {
             return snapshot;
@@ -451,6 +457,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             Profiles = profiles,
             MediaCatalog = mediaCatalog,
             AcceptedCdpRisk = AcceptedCdpRisk,
+            AutomaticReadability = AutomaticReadability,
         };
     }
 
@@ -518,6 +525,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             return;
         }
 
+        _recommendation = null;
         _selectedMediaReference = snapshot;
         _selectedMediaDisplayName = normalizedDisplayName;
         OnPropertyChanged(nameof(SelectedMediaReference));
@@ -600,6 +608,7 @@ public sealed class WallpaperEditorViewModel : ObservableObject
             if (readabilityChanged)
             {
                 UpdateCurrentPreset();
+                RefreshGlass();
             }
 
             DraftChanged?.Invoke(this, EventArgs.Empty);

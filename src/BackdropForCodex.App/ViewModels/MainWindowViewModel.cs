@@ -112,6 +112,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _showingRegionStatus;
     private WallpaperRuntimeSurface? _lastRegionSurface;
     private long _statusAnnouncementVersion;
+    private long? _liveProfileRevision;
 
     public MainWindowViewModel(
         IWallpaperApplicationService wallpaper,
@@ -274,6 +275,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(CanSubmitApply));
                 OnPropertyChanged(nameof(CanClearSelectedMedia));
                 OnPropertyChanged(nameof(CanOpenSettings));
+                OnPropertyChanged(nameof(CanReset));
                 OnPropertyChanged(nameof(CanRestoreVersion1Backup));
                 Editor.SetEditingEnabled(CanEdit);
                 NotifyCommandStateChanged();
@@ -335,6 +337,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     public bool CanOpenSettings =>
         OperationProgress.Stage != WallpaperOperationStage.Resetting;
+
+    public bool CanReset => !IsBusy;
 
     public bool HasProtectedSettings => Settings.HasProtectedSettings;
 
@@ -492,7 +496,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 return _text.GetStringOrFallback("Workspace_DraftUnsaved", "Unsaved changes");
             }
 
-            if (IsSavedButInactive)
+            if (_liveProfileRevision == workspace.LatestRevision &&
+                workspace.ActiveSnapshot is { } live && workspace.RuntimeSurface.MediaId.HasValue &&
+                workspace.RuntimeSurface.Region is not { Applied: not SemanticRegion.Global })
+            {
+                var name = live.ResolveProfile(SemanticRegion.Global).Name;
+                return $"{_text.GetStringOrFallback("SmartTray_Playing", "Playing")} · {name}";
+            }
+
+            if (IsSavedButInactive && !(_liveProfileRevision == workspace.LatestRevision &&
+                    workspace.RuntimeSurface.Region is not null))
             {
                 if (workspace.ActiveSnapshot is null &&
                     workspace.SavedDesired.ResolveProfile(SemanticRegion.Global).MediaId is null &&
@@ -1242,9 +1255,44 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             .ConfigureAwait(true);
     }
 
+    internal Action? ResetUpdatePreferences { get; set; }
+    internal Action? ResetSwitchingPreferences { get; set; }
+
+    internal Action? ResetGalleryPreferences { get; set; }
+
+    internal Func<Task>? ResetWorkbenchAsync { get; set; }
+
+    internal void HandleProfileSwitch(long revision, bool succeeded)
+    {
+        if (_isDisposed || revision != _wallpaper.Workspace.LatestRevision)
+        {
+            return;
+        }
+
+        if (succeeded)
+        {
+            _liveProfileRevision = revision;
+            if (IsStatusOpen && string.Equals(StatusTitle,
+                _text.GetStringOrFallback("SmartTray_Failed", "Could not switch wallpaper"), StringComparison.Ordinal))
+            {
+                IsStatusOpen = false;
+            }
+
+            OnPropertyChanged(nameof(WorkspaceStatusText));
+            OnPropertyChanged(nameof(FooterStatusText));
+        }
+        else if (!IsBusy && (!IsStatusOpen || StatusTone != UiStatusTone.Error))
+        {
+            ShowStatus(
+                _text.GetStringOrFallback("SmartTray_Failed", "Could not switch wallpaper"),
+                _text.GetStringOrFallback("SmartTray_Check", "Check the media files and apply your profiles again."),
+                UiStatusTone.Warning);
+        }
+    }
+
     public async Task ResetEverythingAsync(CancellationToken cancellationToken = default)
     {
-        if (IsBusy)
+        if (!CanReset)
         {
             return;
         }
@@ -1277,8 +1325,41 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             await TryStepAsync(
                 () => Settings.ResetPreferencesAsync(operation.Token),
                 failures).ConfigureAwait(true);
+            await TryStepAsync(
+                () =>
+                {
+                    ResetSwitchingPreferences?.Invoke();
+                    return Task.CompletedTask;
+                },
+                failures).ConfigureAwait(true);
+            await TryStepAsync(
+                () =>
+                {
+                    ResetGalleryPreferences?.Invoke();
+                    return Task.CompletedTask;
+                },
+                failures).ConfigureAwait(true);
+            await TryStepAsync(
+                () =>
+                {
+                    Transitions?.Reset();
+                    return Task.CompletedTask;
+                },
+                failures).ConfigureAwait(true);
+            await TryStepAsync(
+                () =>
+                {
+                    ResetUpdatePreferences?.Invoke();
+                    return Task.CompletedTask;
+                },
+                failures).ConfigureAwait(true);
 
             operation.Token.ThrowIfCancellationRequested();
+            if (ResetWorkbenchAsync is { } resetWorkbench)
+            {
+                await TryStepAsync(resetWorkbench, failures).ConfigureAwait(true);
+            }
+
             try
             {
                 _ = _wallpaper.DeleteOwnedShortcut();

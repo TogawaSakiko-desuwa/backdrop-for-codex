@@ -33,6 +33,14 @@ internal sealed class LocalGalleryViewModel(IAppTextProvider text) : ObservableO
 
     public IReadOnlyList<LocalMediaEntry> VisibleEntries => _visible;
 
+    public IReadOnlySet<string> Favorites { get; private set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    internal void UpdateFavorites(IEnumerable<string> paths)
+    {
+        Favorites = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        OnPropertyChanged(nameof(Favorites));
+    }
+
     public LocalMediaEntry? Current { get; private set; }
 
     public bool Busy

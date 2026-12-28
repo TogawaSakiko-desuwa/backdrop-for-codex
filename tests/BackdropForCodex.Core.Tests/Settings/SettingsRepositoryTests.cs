@@ -7,7 +7,7 @@ using Xunit;
 
 namespace BackdropForCodex.Core.Tests.Settings;
 
-public sealed class SettingsRepositoryTests
+public sealed partial class SettingsRepositoryTests
 {
     private static readonly JsonSerializerOptions Version1SerializerOptions =
         CreateVersion1SerializerOptions();
@@ -882,8 +882,10 @@ public sealed class SettingsRepositoryTests
         }
     }
 
-    [Fact]
-    public async Task RestoreVersion1BackupIsExplicitAndLeavesBackupUntouched()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestoreVersion1BackupIsExplicitAndLeavesBackupUntouched(bool replaceVersion3)
     {
         var directoryPath = CreateTemporaryDirectory();
         try
@@ -899,7 +901,10 @@ public sealed class SettingsRepositoryTests
                 AcceptedCdpRisk = true,
             },
                     "backup-profile"));
-            await File.WriteAllTextAsync(settingsPath, "{ corrupt }");
+            var originalBytes = replaceVersion3
+                ? new SettingsDocumentCodec(null).SerializeVersion3(SettingsV3.CreateDefault())
+                : Encoding.UTF8.GetBytes("{ corrupt }");
+            await File.WriteAllBytesAsync(settingsPath, originalBytes);
             await File.WriteAllBytesAsync(backupPath, backupBytes);
             File.SetAttributes(
                 backupPath,
@@ -917,6 +922,15 @@ public sealed class SettingsRepositoryTests
             Assert.Equal(backupBytes, await File.ReadAllBytesAsync(backupPath));
             Assert.True(File.GetAttributes(backupPath).HasFlag(FileAttributes.ReadOnly));
             Assert.IsType<SettingsLoadResult.Ready>(await repository.LoadAsync());
+            var rollbackPath = Path.Combine(directoryPath, SettingsRepository.Version161BackupFileName);
+            if (replaceVersion3)
+            {
+                Assert.Equal(originalBytes, await File.ReadAllBytesAsync(rollbackPath));
+            }
+            else
+            {
+                Assert.False(File.Exists(rollbackPath));
+            }
         }
         finally
         {
@@ -925,7 +939,7 @@ public sealed class SettingsRepositoryTests
     }
 
     [Fact]
-    public async Task ResetAsyncDeletesV3AndBothReadOnlyBackupsButDoesNotPersistDefaults()
+    public async Task ResetAsyncDeletesV3AndManagedBackupsButDoesNotPersistDefaults()
     {
         var directoryPath = CreateTemporaryDirectory();
         try
@@ -937,8 +951,11 @@ public sealed class SettingsRepositoryTests
             var version2BackupPath = Path.Combine(
                 directoryPath,
                 SettingsRepository.Version2BackupFileName);
+            var rollbackPath = Path.Combine(directoryPath, SettingsRepository.Version161BackupFileName);
             using var repository = new SettingsRepository(settingsPath);
-            await repository.SaveAsync(SettingsV3.CreateDefault());
+            var original = await repository.SaveAsync(SettingsV3.CreateDefault());
+            await repository.SaveAsync(original with { AutomaticReadability = true });
+            Assert.True(File.Exists(rollbackPath));
             await File.WriteAllTextAsync(backupPath, "backup");
             File.SetAttributes(
                 backupPath,
@@ -954,6 +971,7 @@ public sealed class SettingsRepositoryTests
             Assert.False(File.Exists(settingsPath));
             Assert.False(File.Exists(backupPath));
             Assert.False(File.Exists(version2BackupPath));
+            Assert.False(File.Exists(rollbackPath));
             Assert.Equal(
                 7,
                 Assert.Single(defaults.Profiles).ProfileId.Version);
@@ -1176,18 +1194,23 @@ public sealed class SettingsRepositoryTests
         }
     }
 
-    [Fact]
-    public async Task SaveAsyncRefusesDocumentChangedAfterValidation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SaveAsyncRefusesDocumentChangedAfterValidation(bool otherRepository)
     {
         var directoryPath = CreateTemporaryDirectory();
         try
         {
             var settingsPath = Path.Combine(directoryPath, "settings.json");
+            var initial = SettingsV3.CreateDefault();
             using (var initialRepository = new SettingsRepository(settingsPath))
             {
-                await initialRepository.SaveAsync(SettingsV3.CreateDefault());
+                await initialRepository.SaveAsync(initial);
             }
 
+            var originalBytes = await File.ReadAllBytesAsync(settingsPath);
+            var rollbackPath = Path.Combine(directoryPath, SettingsRepository.Version161BackupFileName);
             using var converter = new BlockingSettingsV3Converter();
             var serializerOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
             serializerOptions.Converters.Add(converter);
@@ -1196,20 +1219,37 @@ public sealed class SettingsRepositoryTests
                 () => repository.SaveAsync(
                     SettingsV3.CreateDefault() with { AcceptedCdpRisk = true }));
             Assert.True(converter.WriteEntered.Wait(TimeSpan.FromSeconds(5)));
-            var futureBytes = Encoding.UTF8.GetBytes(
-                """
+            byte[] competingBytes;
+            try
+            {
+                if (otherRepository)
                 {
-                  "schemaVersion": 99,
-                  "futureShape": true
+                    using var competitor = new SettingsRepository(settingsPath);
+                    await competitor.SaveAsync(initial with { AutomaticReadability = true });
+                    competingBytes = await File.ReadAllBytesAsync(settingsPath);
+                    Assert.Equal(originalBytes, await File.ReadAllBytesAsync(rollbackPath));
                 }
-                """);
-            await File.WriteAllBytesAsync(settingsPath, futureBytes);
-
-            converter.AllowWrite.Set();
+                else
+                {
+                    competingBytes = Encoding.UTF8.GetBytes(
+                        """
+                        {
+                          "schemaVersion": 99,
+                          "futureShape": true
+                        }
+                        """);
+                    await File.WriteAllBytesAsync(settingsPath, competingBytes);
+                }
+            }
+            finally
+            {
+                converter.AllowWrite.Set();
+            }
 
             await Assert.ThrowsAsync<SettingsRepositoryException>(
                 () => saveTask.WaitAsync(TimeSpan.FromSeconds(5)));
-            Assert.Equal(futureBytes, await File.ReadAllBytesAsync(settingsPath));
+            Assert.Equal(competingBytes, await File.ReadAllBytesAsync(settingsPath));
+            Assert.Equal(otherRepository, File.Exists(rollbackPath));
         }
         finally
         {

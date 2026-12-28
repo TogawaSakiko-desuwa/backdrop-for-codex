@@ -53,8 +53,11 @@ internal static class EncodedStreamInjectionScriptModule
               const cfg = {{payload}};
               const globalObject = globalThis;
               const active = globalObject[cfg.stateProperty];
+              // Only a deliberately retired player can be replaced within its generation.
+              const heldToken = active?.generation === cfg.generation &&
+                active.holdToken && active.ownsSurface?.() ? active.holdToken : null;
               if (active && Number.isSafeInteger(active.generation) &&
-                  active.generation >= cfg.generation) {
+                  active.generation >= cfg.generation && !heldToken) {
                 return {
                   prepared: false,
                   reason: active.generation === cfg.generation
@@ -150,6 +153,8 @@ internal static class EncodedStreamInjectionScriptModule
                 motionQuery: globalObject.matchMedia?.("(prefers-reduced-motion: reduce)") || null,
                 onPlaybackPolicyChanged: null,
                 onMediaError: null,
+                holdToken: null,
+                frame: null,
                 cleanupReason: null,
                 resumeAtLiveEdge: false,
                 catchUpAfterSuspension() {
@@ -220,18 +225,26 @@ internal static class EncodedStreamInjectionScriptModule
                   }, 850);
                   state.updatePlayback();
                 },
-                cleanup(reason) {
-                  if (state.cleaned) return false;
-                  state.cleaned = true;
-                  state.stopModuleIndex?.();
-                  state.stopWorkspace?.();
+                ownsSurface() {
+                  const owned = node => node?.isConnected && node.ownerDocument === document &&
+                    node.dataset.codexWallpaperOwner === cfg.owner &&
+                    node.dataset.codexWallpaperGeneration === generationText;
+                  return globalObject[cfg.stateProperty] === state && state.published && !state.cleaned &&
+                    state.root === root && state.style === style && state.overlay === overlay &&
+                    document.getElementById(cfg.rootId) === root && owned(root) &&
+                    document.getElementById(cfg.styleId) === style && owned(style) &&
+                    owned(overlay) && overlay.parentElement === root &&
+                    (!state.frame || (state.frame instanceof HTMLCanvasElement && owned(state.frame) &&
+                      state.frame.parentElement === root && state.frame.width && state.frame.height)) &&
+                    (state.holdToken
+                      ? !!state.frame && !state.mediaReady && !media.isConnected && !state.blobUrl
+                      : state.mediaReady && state.media === media && owned(media) &&
+                        media.parentElement === root && state.blobUrl === blobUrl && media.src === blobUrl);
+                },
+                releaseMedia() {
+                  if (!state.blobUrl) return;
                   state.mediaReady = false;
-                  state.cleanupReason = reason || "requested";
                   state.cancelPreroll();
-                  if (state.watchdog) {
-                    clearInterval(state.watchdog);
-                    state.watchdog = 0;
-                  }
                   if (state.onPlaybackPolicyChanged) {
                     document.removeEventListener("visibilitychange", state.onPlaybackPolicyChanged);
                     state.motionQuery?.removeEventListener?.(
@@ -242,6 +255,10 @@ internal static class EncodedStreamInjectionScriptModule
                   if (state.onMediaError) {
                     media.removeEventListener("error", state.onMediaError);
                     state.onMediaError = null;
+                  }
+                  if (state.onReadabilityFrame) {
+                    media.removeEventListener("loadeddata", state.onReadabilityFrame);
+                    state.onReadabilityFrame = null;
                   }
                   try {
                     if (state.sourceBuffer?.updating) state.sourceBuffer.abort();
@@ -254,7 +271,36 @@ internal static class EncodedStreamInjectionScriptModule
                   media.pause();
                   media.removeAttribute("src");
                   media.load();
-                  URL.revokeObjectURL(state.blobUrl);
+                  URL.revokeObjectURL(blobUrl);
+                  state.blobUrl = state.mediaSource = state.sourceBuffer = null;
+                },
+                discardFrame() {
+                  if (!state.frame) return;
+                  media.removeEventListener("loadeddata", state.revealVideo);
+                  state.frame.remove();
+                  state.frame.width = state.frame.height = 0;
+                  state.frame = null;
+                  media.style.removeProperty("visibility");
+                },
+                revealVideo() {
+                  if (!state.holdToken && state.ownsSurface() && !media.error &&
+                      media.currentSrc === blobUrl && media.readyState >= media.HAVE_CURRENT_DATA &&
+                      media.videoWidth > 0 && media.videoHeight > 0) {
+                    state.discardFrame();
+                  }
+                },
+                cleanup(reason) {
+                  if (state.cleaned) return false;
+                  state.cleaned = true;
+                  state.stopModuleIndex?.();
+                  state.stopWorkspace?.();
+                  state.cleanupReason = reason || "requested";
+                  if (state.watchdog) {
+                    clearInterval(state.watchdog);
+                    state.watchdog = 0;
+                  }
+                  state.discardFrame();
+                  state.releaseMedia();
                   if (root.isConnected) root.remove();
                   if (style.isConnected) style.remove();
                   if (globalObject[cfg.pendingStateProperty] === state) {
@@ -271,10 +317,21 @@ internal static class EncodedStreamInjectionScriptModule
                     return false;
                   }
                   const current = globalObject[cfg.stateProperty];
-                  if (current && Number.isSafeInteger(current.generation) &&
-                      current.generation > cfg.generation) {
+                  if (heldToken
+                      ? current?.holdToken !== heldToken || current.generation !== cfg.generation ||
+                        !current.ownsSurface?.()
+                      : current && Number.isSafeInteger(current.generation) &&
+                        current.generation >= cfg.generation) {
                     state.cleanup("stale-before-publish");
                     return false;
+                  }
+                  if (heldToken) {
+                    // Move the single canvas before retiring the old graph. A key-frame
+                    // append acknowledges the bytes, not necessarily a decoded image.
+                    state.frame = current.frame;
+                    current.frame = null;
+                    root.insertBefore(state.frame, overlay);
+                    media.style.visibility = "hidden";
                   }
                   current?.cleanup?.("superseded");
 
@@ -302,6 +359,10 @@ internal static class EncodedStreamInjectionScriptModule
                   globalObject[cfg.stateProperty] = state;
                   if (globalObject[cfg.pendingStateProperty] === state) {
                     delete globalObject[cfg.pendingStateProperty];
+                  }
+                  if (state.frame) {
+                    media.addEventListener("loadeddata", state.revealVideo);
+                    state.revealVideo();
                   }
                   {{InjectionStyleScriptModule.StartSurfaceTracking}}
                   state.startRuntime();
@@ -393,13 +454,13 @@ internal static class EncodedStreamInjectionScriptModule
               const pending = globalThis[cfg.pendingStateProperty];
               const active = globalThis[cfg.stateProperty];
               const state = pending?.generation === cfg.generation ? pending : active;
-              if (!state || state.cleaned || state.generation !== cfg.generation) return null;
+              if (!state || state.cleaned || state.holdToken || state.generation !== cfg.generation) return null;
               const node = new Text(".");
               const bytes = new Uint8Array(cfg.size);
               let offset = 0;
               const check = () => {
                 if (node.isConnected || node.parentNode || node.ownerDocument !== document ||
-                    state.cleaned || (state !== globalThis[cfg.pendingStateProperty] &&
+                    state.cleaned || state.holdToken || (state !== globalThis[cfg.pendingStateProperty] &&
                                       state !== globalThis[cfg.stateProperty])) {
                   throw new Error("Encoded transfer lost its owner");
                 }
@@ -449,7 +510,7 @@ internal static class EncodedStreamInjectionScriptModule
             : active?.generation === cfg.generation
               ? active
               : null;
-          if (!state || state.cleaned) {
+          if (!state || state.cleaned || state.holdToken) {
             return {
               appended: false,
               published: false,
@@ -631,7 +692,59 @@ internal static class EncodedStreamInjectionScriptModule
             """;
     }
 
-    internal static string BuildCleanup(long generation)
+    internal static string BuildHoldFrame(long generation, Guid token)
+    {
+        var heartbeat = InjectionLifecycleScriptModule.BuildHeartbeat(generation);
+        return $$"""
+            (() => {
+              "use strict";
+              const state = globalThis[{{JsonSerializer.Serialize(InjectionOwnershipContract.StateProperty)}}];
+              const pending = globalThis[{{JsonSerializer.Serialize(InjectionOwnershipContract.PendingStreamStateProperty)}}];
+              const media = state?.media;
+              if (state?.generation !== {{generation}} || pending || state.frame || state.holdToken ||
+                  document.hidden || state.hostPaused || !state.published || !state.ownsSurface?.() ||
+                  !state.sourceBuffer || state.sourceBuffer.updating ||
+                  !(media instanceof HTMLVideoElement) || !media.muted || media.seeking ||
+                  !state.blobUrl?.startsWith("blob:") || media.readyState < media.HAVE_CURRENT_DATA ||
+                  !({{heartbeat}})) return false;
+
+              // Keep only an in-page copy of the owned video. The last verified
+              // heartbeat bounds the hold even if the host exits during recovery.
+              const frame = document.createElement("canvas");
+              try {
+                const scale = Math.min(1, 1920 / media.videoWidth, 1080 / media.videoHeight);
+                frame.width = Math.max(1, Math.round(media.videoWidth * scale));
+                frame.height = Math.max(1, Math.round(media.videoHeight * scale));
+                const ctx = frame.getContext("2d");
+                if (!ctx) return false;
+                ctx.drawImage(media, 0, 0, frame.width, frame.height);
+                const css = getComputedStyle(media);
+                Object.assign(frame.style, {
+                  position: "absolute", inset: "0", width: "100%", height: "100%",
+                  pointerEvents: "none", objectFit: css.objectFit,
+                  objectPosition: css.objectPosition, opacity: css.opacity
+                });
+                frame.dataset.codexWallpaperOwner = media.dataset.codexWallpaperOwner;
+                frame.dataset.codexWallpaperGeneration = media.dataset.codexWallpaperGeneration;
+                state.root.insertBefore(frame, state.overlay);
+              } catch {
+                return false;
+              }
+              state.frame = frame;
+              state.holdToken = {{JsonSerializer.Serialize(token)}};
+              state.releaseMedia();
+              media.remove();
+              return state.ownsSurface();
+            })()
+            """;
+    }
+
+    internal static string BuildReleaseFrame(long generation, Guid token) =>
+        BuildCleanup(generation, token);
+
+    internal static string BuildCleanup(long generation) => BuildCleanup(generation, null);
+
+    private static string BuildCleanup(long generation, Guid? holdToken)
     {
         InjectionLifecycleScriptModule.EnsureGeneration(generation);
         var stateKey = JsonSerializer.Serialize(InjectionOwnershipContract.StateProperty);
@@ -646,11 +759,17 @@ internal static class EncodedStreamInjectionScriptModule
               const owner = {{owner}};
               const pending = globalThis[{{pendingKey}}];
               const active = globalThis[{{stateKey}}];
-              if (pending?.generation === generation &&
+              // A retired lease can release its own hold, never a replacement.
+              const token = {{JsonSerializer.Serialize(holdToken)}};
+              const sameGeneration = token && active?.generation === generation;
+              if (sameGeneration && (!active.ownsSurface?.() ||
+                  (active.holdToken && active.holdToken !== token))) return false;
+              const replacement = sameGeneration && !active.holdToken ? active : null;
+              if (!token && pending?.generation === generation &&
                   typeof pending.cleanup === "function") {
                 pending.cleanup("host-cleanup");
               }
-              if (active?.generation === generation &&
+              if (!replacement && active?.generation === generation &&
                   typeof active.cleanup === "function") {
                 active.cleanup("host-cleanup");
               }
@@ -660,15 +779,18 @@ internal static class EncodedStreamInjectionScriptModule
               const states = [remainingPending, remainingActive]
                 .filter(state => state !== null && state !== undefined);
               if (states.some(state => !Number.isSafeInteger(state.generation)) ||
-                  states.some(state => state.generation <= generation)) {
+                  states.some(state => state !== replacement && state.generation <= generation)) {
                 return false;
               }
 
+              const retained = replacement
+                ? [replacement.root, replacement.style, replacement.overlay, replacement.media, replacement.frame]
+                : [];
               const exactOwnedDomRemains = Array.from(document.querySelectorAll(
                 "[data-codex-wallpaper-owner][data-codex-wallpaper-generation]"))
                 .some(node =>
                   node.dataset.codexWallpaperOwner === owner &&
-                  node.dataset.codexWallpaperGeneration === generationText);
+                  node.dataset.codexWallpaperGeneration === generationText && !retained.includes(node));
               if (exactOwnedDomRemains) {
                 return false;
               }
@@ -687,7 +809,7 @@ internal static class EncodedStreamInjectionScriptModule
             (() => {
               "use strict";
               const state = globalThis[{{stateKey}}];
-              if (!state || state.cleaned || !state.published ||
+              if (!state || state.cleaned || state.holdToken || !state.published ||
                   state.generation !== {{generation}} ||
                   typeof state.updatePlayback !== "function") {
                 return false;

@@ -2776,6 +2776,20 @@ public sealed partial class WallpaperCoordinatorTests
 
         public int SurfaceClears { get; private set; }
 
+        public bool CanTransition { get; set; }
+
+        public int FrozenSurfaces { get; private set; }
+
+        public Task<SemanticRegion> FreezeSurfaceAsync(
+            long generation,
+            SemanticRegion expected,
+            CancellationToken cancellationToken)
+        {
+            Assert.True(CanTransition);
+            FrozenSurfaces++;
+            return ClearSurfaceAsync(generation, expected, cancellationToken);
+        }
+
         public bool RequiresSurfaceRefresh { get; set; }
 
         public Task<SemanticRegion> StartObservingAsync(

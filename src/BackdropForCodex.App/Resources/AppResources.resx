@@ -13,6 +13,14 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="App_Title" xml:space="preserve"><value>Backdrop for Codex</value></data>
+  <data name="SmartTray_Profiles" xml:space="preserve"><value>Switch global wallpaper</value></data>
+  <data name="SmartTray_Playing" xml:space="preserve"><value>Playing</value></data>
+  <data name="SmartTray_Next" xml:space="preserve"><value>Next in playlist</value></data>
+  <data name="SmartTray_Inactive" xml:space="preserve"><value>Apply or resume an image or video first</value></data>
+  <data name="SmartTray_Pause" xml:space="preserve"><value>Pause automatic switching</value></data>
+  <data name="SmartTray_Resume" xml:space="preserve"><value>Resume automatic switching</value></data>
+  <data name="SmartTray_Failed" xml:space="preserve"><value>Could not switch wallpaper</value></data>
+  <data name="SmartTray_Check" xml:space="preserve"><value>Check the media files and apply your profiles again.</value></data>
   <data name="App_Description" xml:space="preserve"><value>A private, local wallpaper layer for Codex.</value></data>
   <data name="Action_SelectMedia" xml:space="preserve"><value>Choose media</value></data>
   <data name="Dialog_SelectWallpaperMediaTitle" xml:space="preserve"><value>Choose wallpaper media</value></data>
@@ -258,7 +266,7 @@
   <data name="Settings_Licenses" xml:space="preserve"><value>Open-source licenses</value></data>
   <data name="Settings_ThirdPartyNotices" xml:space="preserve"><value>Full notices are included in THIRD_PARTY_NOTICES.md.</value></data>
   <data name="Settings_ResetTitle" xml:space="preserve"><value>Reset Backdrop for Codex?</value></data>
-  <data name="Settings_ResetDescription" xml:space="preserve"><value>Restore the official background and delete this version’s settings, recent items, migration backups and shortcut.</value></data>
+  <data name="Settings_ResetDescription" xml:space="preserve"><value>Restore the official background and permanently delete settings, recent items, the studio draft, migration and rollback backups and the shortcut. Saved studio projects and wallpapers will be kept.</value></data>
   <data name="Settings_ResetSummary" xml:space="preserve"><value>Restore the official background and permanently delete all app settings, recent media, acknowledgements, preferences, shortcuts, and protected backups.</value></data>
   <data name="Exit_DirtyTitle" xml:space="preserve"><value>Discard draft and exit?</value></data>
   <data name="Exit_DirtyMessage" xml:space="preserve"><value>The current profile draft has unsaved changes. Exit will discard them without applying.</value></data>
@@ -299,6 +307,10 @@
   <data name="Error_WallpaperSettingsUnsupportedFeatures_Message" xml:space="preserve"><value>This profile uses wallpaper source information that this app version cannot edit. Wallpaper editing is read-only and the settings file was not changed.</value></data>
   <data name="Error_WallpaperSettingsUnsupportedFeatures_Recovery" xml:space="preserve"><value>Use a release that supports this media source, or preserve the settings file before explicitly resetting the app.</value></data>
   <data name="Error_WallpaperSettingsWriteFailed_Message" xml:space="preserve"><value>Wallpaper settings could not be saved.</value></data>
+  <data name="Error_WallpaperSettingsBackupUnavailable_Message" xml:space="preserve"><value>Couldn’t back up your 1.6.1 settings. Your original settings are unchanged.</value></data>
+  <data name="Error_WallpaperSettingsBackupUnavailable_Recovery" xml:space="preserve"><value>Check folder permissions and free space. If settings.v1.6.1.backup.json conflicts, move it to a safe place and retry.</value></data>
+  <data name="Error_WallpaperSettingsWriteLocked_Message" xml:space="preserve"><value>Wallpaper settings are in use.</value></data>
+  <data name="Error_WallpaperSettingsWriteLocked_Recovery" xml:space="preserve"><value>Close other copies of Backdrop, check the settings folder’s write permissions and retry.</value></data>
   <data name="Error_WallpaperSettingsWriteFailed_Recovery" xml:space="preserve"><value>Check access to your local app-data folder, then retry.</value></data>
   <data name="Error_WallpaperConfigurationInvalid_Message" xml:space="preserve"><value>One or more wallpaper settings are outside the supported range.</value></data>
   <data name="Error_WallpaperConfigurationInvalid_Recovery" xml:space="preserve"><value>Review the wallpaper controls and retry.</value></data>
@@ -362,12 +374,18 @@
   <data name="Region_ActiveMessage" xml:space="preserve"><value>Other pages use the global profile. Restore the official background to stop switching.</value></data>
   <data name="Region_ShortcutFailed" xml:space="preserve"><value>The desktop shortcut could not be updated. You can retry it.</value></data>
   <data name="Studio_Title" xml:space="preserve"><value>Wallpaper studio</value></data>
+  <data name="Highlights_Title" xml:space="preserve"><value>What’s new in 1.7</value></data>
+  <data name="Highlights_Open" xml:space="preserve"><value>What’s new</value></data>
   <data name="Studio_Pattern" xml:space="preserve"><value>Design</value></data>
   <data name="Studio_Palette" xml:space="preserve"><value>Palette</value></data>
   <data name="Studio_Pattern_Ridges" xml:space="preserve"><value>Dawn</value></data>
   <data name="Studio_Pattern_Silk" xml:space="preserve"><value>Silk</value></data>
   <data name="Studio_Pattern_Aurora" xml:space="preserve"><value>Aurora</value></data>
   <data name="Studio_Pattern_Orbit" xml:space="preserve"><value>Orbit</value></data>
+  <data name="Studio_Pattern_Lake" xml:space="preserve"><value>Moonlake</value></data>
+  <data name="Studio_Pattern_Washi" xml:space="preserve"><value>Paper tides</value></data>
+  <data name="Studio_Pattern_Bloom" xml:space="preserve"><value>Bloom</value></data>
+  <data name="Studio_Pattern_Prism" xml:space="preserve"><value>Prism</value></data>
   <data name="Studio_Palette_Dusk" xml:space="preserve"><value>Dusk</value></data>
   <data name="Studio_Palette_Ocean" xml:space="preserve"><value>Ocean</value></data>
   <data name="Studio_Palette_Iris" xml:space="preserve"><value>Iris</value></data>
@@ -376,14 +394,97 @@
   <data name="Studio_Palette_Forest" xml:space="preserve"><value>Forest</value></data>
   <data name="Studio_Palette_Clay" xml:space="preserve"><value>Clay</value></data>
   <data name="Studio_Palette_Moon" xml:space="preserve"><value>Moonlit</value></data>
+  <data name="Studio_Palette_Starlight" xml:space="preserve"><value>Starlight</value></data>
+  <data name="Studio_Palette_Vermilion" xml:space="preserve"><value>Vermilion</value></data>
+  <data name="Studio_Palette_Sorbet" xml:space="preserve"><value>Sorbet</value></data>
+  <data name="Studio_Palette_Glacier" xml:space="preserve"><value>Glacier</value></data>
   <data name="Studio_Hue" xml:space="preserve"><value>Hue</value></data>
   <data name="Studio_Brightness" xml:space="preserve"><value>Brightness</value></data>
   <data name="Studio_Back" xml:space="preserve"><value>Back to preview</value></data>
+  <data name="Studio_Undo" xml:space="preserve"><value>Undo (Ctrl+Z)</value></data>
+  <data name="Studio_Redo" xml:space="preserve"><value>Redo (Ctrl+Y)</value></data>
+  <data name="Studio_Compare" xml:space="preserve"><value>Hold to compare</value></data>
+  <data name="Studio_Original" xml:space="preserve"><value>Original</value></data>
+  <data name="Studio_Expand" xml:space="preserve"><value>Enlarge preview (F)</value></data>
+  <data name="Studio_Collapse" xml:space="preserve"><value>Exit preview (Esc)</value></data>
   <data name="Studio_Reset" xml:space="preserve"><value>Reset design</value></data>
+  <data name="Studio_ResetEdits" xml:space="preserve"><value>Reset edits</value></data>
   <data name="Studio_Vary" xml:space="preserve"><value>New variation</value></data>
   <data name="Studio_Resolution" xml:space="preserve"><value>Resolution</value></data>
-  <data name="Studio_Render" xml:space="preserve"><value>Save and use</value></data>
+  <data name="Studio_Render" xml:space="preserve"><value>Use in profile</value></data>
+  <data name="Studio_Edit" xml:space="preserve"><value>Edit</value></data>
+  <data name="Studio_Import" xml:space="preserve"><value>Import</value></data>
+  <data name="Studio_Design" xml:space="preserve"><value>Patterns</value></data>
+  <data name="Studio_Photo" xml:space="preserve"><value>Local</value></data>
+  <data name="Studio_KeepOriginal" xml:space="preserve"><value>Choose another name to keep the original file.</value></data>
+  <data name="Studio_OpenFailed" xml:space="preserve"><value>Couldn’t open this image. Choose a local PNG, JPEG or WebP.</value></data>
+  <data name="Studio_UseFailed" xml:space="preserve"><value>Couldn’t update the current profile. You can still export a copy.</value></data>
+  <data name="Studio_Images" xml:space="preserve"><value>Wallpapers|*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm|Video|*.mp4;*.webm|Images|*.png;*.jpg;*.jpeg;*.webp</value></data>
+  <data name="Studio_SaveAs" xml:space="preserve"><value>Export…</value></data>
+  <data name="Studio_Edited" xml:space="preserve"><value>Edited</value></data>
+  <data name="Studio_Fresh" xml:space="preserve"><value>Fresh</value></data>
+  <data name="Studio_Soft" xml:space="preserve"><value>Soft</value></data>
+  <data name="Studio_Vivid" xml:space="preserve"><value>Vivid</value></data>
+  <data name="Studio_Quiet" xml:space="preserve"><value>Muted</value></data>
+  <data name="Studio_Ink" xml:space="preserve"><value>Mono</value></data>
+  <data name="Studio_Diffuse" xml:space="preserve"><value>Haze</value></data>
+  <data name="Studio_Wallpaper" xml:space="preserve"><value>Wallpaper</value></data>
+  <data name="Studio_FitImage" xml:space="preserve"><value>Crop</value></data>
+  <data name="Studio_Adjust" xml:space="preserve"><value>Adjust</value></data>
+  <data name="Studio_Rotate" xml:space="preserve"><value>Rotate right</value></data>
+  <data name="Studio_Mirror" xml:space="preserve"><value>Flip horizontal</value></data>
+  <data name="Studio_Zoom" xml:space="preserve"><value>Zoom</value></data>
+  <data name="Studio_Contrast" xml:space="preserve"><value>Contrast</value></data>
+  <data name="Studio_Saturation" xml:space="preserve"><value>Saturation</value></data>
+  <data name="Studio_Blur" xml:space="preserve"><value>Blur</value></data>
+  <data name="Studio_PanX" xml:space="preserve"><value>Horizontal</value></data>
+  <data name="Studio_PanY" xml:space="preserve"><value>Vertical</value></data>
+  <data name="Studio_Looks" xml:space="preserve"><value>Filters</value></data>
+  <data name="Studio_ViewTheme" xml:space="preserve"><value>Switch theme</value></data>
+  <data name="Studio_Drop" xml:space="preserve"><value>Drop wallpaper to edit</value></data>
+  <data name="Studio_Target" xml:space="preserve"><value>Profile</value></data>
+  <data name="Studio_Load" xml:space="preserve"><value>Opening…</value></data>
+  <data name="Studio_OpenVideoFailed" xml:space="preserve"><value>Windows couldn’t open this local video. Try a supported MP4 or WebM file.</value></data>
+  <data name="Studio_VideoLength" xml:space="preserve"><value>Adjust trim or speed for a length of 1 frame to 20 minutes.</value></data>
+  <data name="Studio_Focus" xml:space="preserve"><value>Focus</value></data>
+  <data name="Studio_Fixed" xml:space="preserve"><value>Fixed</value></data>
+  <data name="Studio_Pan" xml:space="preserve"><value>Pan</value></data>
+  <data name="Studio_Start" xml:space="preserve"><value>Start</value></data>
+  <data name="Studio_Turn" xml:space="preserve"><value>Turn</value></data>
+  <data name="Studio_Recenter" xml:space="preserve"><value>Center</value></data>
+  <data name="Studio_Frame" xml:space="preserve"><value>Frame</value></data>
+  <data name="Studio_Color" xml:space="preserve"><value>Color</value></data>
+  <data name="Studio_Animation" xml:space="preserve"><value>Motion</value></data>
+  <data name="Studio_FocusTrack" xml:space="preserve"><value>Focus path</value></data>
+  <data name="Studio_Keys" xml:space="preserve"><value>Keys</value></data>
+  <data name="Studio_Ease" xml:space="preserve"><value>Easing</value></data>
+  <data name="Studio_EaseSmooth" xml:space="preserve"><value>Smooth</value></data>
+  <data name="Studio_EaseLinear" xml:space="preserve"><value>Linear</value></data>
+  <data name="Studio_EaseIn" xml:space="preserve"><value>Ease in</value></data>
+  <data name="Studio_EaseOut" xml:space="preserve"><value>Ease out</value></data>
+  <data name="Studio_Hold" xml:space="preserve"><value>Hold</value></data>
+  <data name="Studio_PrevKey" xml:space="preserve"><value>Previous keyframe</value></data>
+  <data name="Studio_NextKey" xml:space="preserve"><value>Next keyframe</value></data>
+  <data name="Studio_Loop" xml:space="preserve"><value>Loop</value></data>
+  <data name="Studio_Normal" xml:space="preserve"><value>Repeat</value></data>
+  <data name="Studio_Dissolve" xml:space="preserve"><value>Blend</value></data>
+  <data name="Studio_PingPong" xml:space="preserve"><value>Bounce</value></data>
+  <data name="Studio_Push" xml:space="preserve"><value>Push in</value></data>
+  <data name="Studio_Glide" xml:space="preserve"><value>Pan</value></data>
+  <data name="Studio_Breathe" xml:space="preserve"><value>Breathe</value></data>
+  <data name="Studio_Fullscreen" xml:space="preserve"><value>Fullscreen (F11)</value></data>
+  <data name="Studio_PhotoEffect" xml:space="preserve"><value>Animation</value></data>
+  <data name="Studio_ChooseFocus" xml:space="preserve"><value>Position on canvas</value></data>
+  <data name="Studio_KeyNumber" xml:space="preserve"><value>Keyframe</value></data>
   <data name="Studio_Png" xml:space="preserve"><value>PNG image|*.png</value></data>
+  <data name="Studio_Still" xml:space="preserve"><value>Still</value></data>
+  <data name="Studio_Movie" xml:space="preserve"><value>Video</value></data>
+  <data name="Studio_Motion" xml:space="preserve"><value>Motion</value></data>
+  <data name="Studio_Speed" xml:space="preserve"><value>Speed</value></data>
+  <data name="Studio_Strength" xml:space="preserve"><value>Intensity</value></data>
+  <data name="Studio_Encoding" xml:space="preserve"><value>Rendering MP4</value></data>
+  <data name="Studio_Mp4" xml:space="preserve"><value>MP4 video|*.mp4</value></data>
+  <data name="Studio_MovieFailed" xml:space="preserve"><value>Couldn't export MP4. Check the folder or try a lower resolution.</value></data>
   <data name="Studio_PreviewFailed" xml:space="preserve"><value>Preview unavailable</value></data>
   <data name="Studio_WriteFailed" xml:space="preserve"><value>Try another folder or file name.</value></data>
   <data name="Studio_Exporting" xml:space="preserve"><value>Saving…</value></data>
@@ -403,7 +504,20 @@
   <data name="Preview_Restore" xml:space="preserve"><value>Back to editor (Esc)</value></data>
   <data name="Preset_Clear" xml:space="preserve"><value>Clear</value></data>
   <data name="Preset_Balanced" xml:space="preserve"><value>Balanced</value></data>
-  <data name="Preset_Frost" xml:space="preserve"><value>Frost</value></data>
+  <data name="Preset_Frost" xml:space="preserve"><value>Frosted</value></data>
+  <data name="Preset_Immersive" xml:space="preserve"><value>Immersive</value></data>
+  <data name="Preset_Minimal" xml:space="preserve"><value>Minimal</value></data>
+  <data name="Glass_Auto" xml:space="preserve"><value>Auto adjust</value></data>
+  <data name="Glass_All" xml:space="preserve"><value>All</value></data>
+  <data name="Glass_Sidebar" xml:space="preserve"><value>Sidebar</value></data>
+  <data name="Glass_Chat" xml:space="preserve"><value>Chat</value></data>
+  <data name="Glass_Composer" xml:space="preserve"><value>Input</value></data>
+  <data name="Glass_Link" xml:space="preserve"><value>Use global settings</value></data>
+  <data name="Glass_Region" xml:space="preserve"><value>Panel</value></data>
+  <data name="Glass_Color" xml:space="preserve"><value>Overlay color</value></data>
+  <data name="Glass_Default" xml:space="preserve"><value>Default</value></data>
+  <data name="Glass_Done" xml:space="preserve"><value>Done</value></data>
+  <data name="Glass_Hex" xml:space="preserve"><value>Hex color</value></data>
   <data name="Preset_Focus" xml:space="preserve"><value>Focus</value></data>
   <data name="Preset_Custom" xml:space="preserve"><value>Custom</value></data>
   <data name="Preset_Choose" xml:space="preserve"><value>Readability presets</value></data>
@@ -473,4 +587,167 @@
   <data name="ProfileBackup_ImportConfirm" xml:space="preserve"><value>Replace the draft with {0} profiles from the stable release?</value></data>
   <data name="ProfileBackup_ImportConfirmOne" xml:space="preserve"><value>Replace the draft with 1 profile from the stable release?</value></data>
   <data name="ProfileBackup_ImportFailed" xml:space="preserve"><value>Couldn’t read the stable profiles</value></data>
+  <data name="Updates_Title" xml:space="preserve"><value>Software updates</value></data>
+  <data name="Updates_Setup" xml:space="preserve"><value>Choose update mode</value></data>
+  <data name="Updates_Available" xml:space="preserve"><value>Update available</value></data>
+  <data name="Updates_Ready" xml:space="preserve"><value>Update ready</value></data>
+  <data name="Updates_Cancel" xml:space="preserve"><value>Cancel this update</value></data>
+  <data name="Updates_CancelDownload" xml:space="preserve"><value>Cancel download</value></data>
+  <data name="Updates_InstallFailed" xml:space="preserve"><value>Installation failed</value></data>
+  <data name="Updates_InstallFailedHint" xml:space="preserve"><value>The new version is running but could not replace the app file. The previous version will start next time. Download the update manually from GitHub Releases.</value></data>
+  <data name="Updates_Reverted" xml:space="preserve"><value>Update rolled back</value></data>
+  <data name="Updates_Notes" xml:space="preserve"><value>Release notes</value></data>
+  <data name="Updates_OpenGitHub" xml:space="preserve"><value>Open GitHub Releases in your browser</value></data>
+  <data name="Updates_Mode" xml:space="preserve"><value>Stable releases from GitHub</value></data>
+  <data name="Updates_Automatic" xml:space="preserve"><value>Check daily, download and install on next launch</value></data>
+  <data name="Updates_Notify" xml:space="preserve"><value>Check daily and notify me of updates</value></data>
+  <data name="Updates_Manual" xml:space="preserve"><value>Check manually (default)</value></data>
+  <data name="Updates_Approval" xml:space="preserve"><value>Major upgrades require your approval before downloading.</value></data>
+  <data name="Updates_BrowserError" xml:space="preserve"><value>Could not open GitHub. Check the default browser in Windows settings.</value></data>
+  <data name="Updates_Versions" xml:space="preserve"><value>Installed v{0} · Latest v{1}</value></data>
+  <data name="Updates_Installed" xml:space="preserve"><value>Installed v{0}</value></data>
+  <data name="Updates_LastCheck" xml:space="preserve"><value>Last checked {0:g}</value></data>
+  <data name="Updates_Download" xml:space="preserve"><value>Download update</value></data>
+  <data name="Updates_Check" xml:space="preserve"><value>Check for updates</value></data>
+  <data name="Updates_Checking" xml:space="preserve"><value>Checking GitHub…</value></data>
+  <data name="Updates_Current" xml:space="preserve"><value>You’re up to date.</value></data>
+  <data name="Updates_Downloading" xml:space="preserve"><value>Downloading and verifying…</value></data>
+  <data name="Updates_ReadyHint" xml:space="preserve"><value>Update verified. Exit Backdrop from the tray. The update will install on next launch.</value></data>
+  <data name="Updates_ModeNotSaved" xml:space="preserve"><value>Couldn’t save the update mode. Your downloaded update is still ready to install.</value></data>
+  <data name="Updates_Failed" xml:space="preserve"><value>Update failed. Try again later or visit GitHub Releases.</value></data>
+  <data name="Updates_ReadOnly" xml:space="preserve"><value>Cannot write update files. Use a writable folder or download the release manually.</value></data>
+  <data name="Updates_RollbackHint" xml:space="preserve"><value>The new version failed to start. The previous version has been restored.</value></data>
+  <data name="Updates_Idle" xml:space="preserve"><value>No checks yet</value></data>
+  <data name="SmartEditor_Title" xml:space="preserve"><value>Auto switch</value></data>
+  <data name="SmartEditor_Disabled" xml:space="preserve"><value>Auto switch is off</value></data>
+  <data name="SmartEditor_Pending" xml:space="preserve"><value>Apply to start</value></data>
+  <data name="SmartEditor_Enabled" xml:space="preserve"><value>On</value></data>
+  <data name="SmartEditor_Off" xml:space="preserve"><value>Turn off</value></data>
+  <data name="SmartEditor_Playlist" xml:space="preserve"><value>Slideshow</value></data>
+  <data name="SmartEditor_Schedule" xml:space="preserve"><value>Schedule</value></data>
+  <data name="SmartEditor_Theme" xml:space="preserve"><value>Theme</value></data>
+  <data name="SmartEditor_Choose" xml:space="preserve"><value>Select wallpapers</value></data>
+  <data name="SmartEditor_AddAnother" xml:space="preserve"><value>Add another wallpaper</value></data>
+  <data name="SmartEditor_AddFiles" xml:space="preserve"><value>Add files</value></data>
+  <data name="SmartEditor_ChooseTwo" xml:space="preserve"><value>Select at least 2</value></data>
+  <data name="SmartEditor_SelectAll" xml:space="preserve"><value>Select all wallpapers</value></data>
+  <data name="SmartEditor_ChooseOne" xml:space="preserve"><value>Select one more</value></data>
+  <data name="SmartEditor_Selected" xml:space="preserve"><value>{0} selected</value></data>
+  <data name="SmartEditor_Order" xml:space="preserve"><value>Reorder</value></data>
+  <data name="SmartEditor_Done" xml:space="preserve"><value>Done</value></data>
+  <data name="SmartEditor_Daily" xml:space="preserve"><value>Every day</value></data>
+  <data name="SmartEditor_Codex" xml:space="preserve"><value>Codex theme</value></data>
+  <data name="SmartEditor_Interval" xml:space="preserve"><value>Change every</value></data>
+  <data name="SmartEditor_Minutes" xml:space="preserve"><value>minutes</value></data>
+  <data name="SmartEditor_Shuffle" xml:space="preserve"><value>Shuffle</value></data>
+  <data name="SmartEditor_Picker" xml:space="preserve"><value>Wallpaper</value></data>
+  <data name="SmartEditor_Minimum" xml:space="preserve"><value>Select at least two wallpapers.</value></data>
+  <data name="SmartEditor_Up" xml:space="preserve"><value>Move up</value></data>
+  <data name="SmartEditor_Down" xml:space="preserve"><value>Move down</value></data>
+  <data name="SmartEditor_AddTime" xml:space="preserve"><value>Add time</value></data>
+  <data name="SmartEditor_Start" xml:space="preserve"><value>Start time</value></data>
+  <data name="SmartEditor_RemoveTime" xml:space="preserve"><value>Remove time</value></data>
+  <data name="SmartEditor_Light" xml:space="preserve"><value>Light</value></data>
+  <data name="SmartEditor_Dark" xml:space="preserve"><value>Dark</value></data>
+  <data name="SmartEditor_EmptyPlaylist" xml:space="preserve"><value>Choose two or more wallpapers</value></data>
+  <data name="SmartEditor_EmptySchedule" xml:space="preserve"><value>Pick your daily wallpapers</value></data>
+  <data name="SmartEditor_EmptyTheme" xml:space="preserve"><value>Choose wallpapers for light and dark</value></data>
+  <data name="SmartEditor_SavePlaylist" xml:space="preserve"><value>Save slideshow</value></data>
+  <data name="SmartEditor_SaveSchedule" xml:space="preserve"><value>Save schedule</value></data>
+  <data name="SmartEditor_SaveTheme" xml:space="preserve"><value>Save theme pair</value></data>
+  <data name="SmartEditor_SaveDraft" xml:space="preserve"><value>Save draft &amp; rules</value></data>
+  <data name="SmartEditor_SaveGlobal" xml:space="preserve"><value>Set global &amp; save</value></data>
+  <data name="SmartEditor_SaveGlobalDraft" xml:space="preserve"><value>Set global &amp; save draft</value></data>
+  <data name="SmartEditor_SaveFiles" xml:space="preserve"><value>Save files &amp; rules</value></data>
+  <data name="SmartEditor_Working" xml:space="preserve"><value>Working…</value></data>
+  <data name="SmartEditor_ImportFailed" xml:space="preserve"><value>Couldn’t add these files. Choose local images or videos.</value></data>
+  <data name="SmartEditor_Reset" xml:space="preserve"><value>Reset rules</value></data>
+  <data name="SmartEditor_Recovery" xml:space="preserve"><value>Reset unreadable rules? Your wallpapers will be kept.</value></data>
+  <data name="SmartEditor_BadInterval" xml:space="preserve"><value>Enter 1 to 1440 minutes.</value></data>
+  <data name="SmartEditor_BadTime" xml:space="preserve"><value>Select a wallpaper and a unique time from 00:00 to 23:59 for each row.</value></data>
+  <data name="SmartEditor_Both" xml:space="preserve"><value>Choose a wallpaper for each theme.</value></data>
+  <data name="SmartEditor_SaveFailed" xml:space="preserve"><value>Couldn’t save. Check your profiles and try again.</value></data>
+  <data name="Albums_All" xml:space="preserve"><value>All wallpapers</value></data>
+  <data name="Albums_Source" xml:space="preserve"><value>Collection</value></data>
+  <data name="Albums_Favorites" xml:space="preserve"><value>Favorites</value></data>
+  <data name="Albums_Studio" xml:space="preserve"><value>Studio creations</value></data>
+  <data name="Albums_Edit" xml:space="preserve"><value>Edit</value></data>
+  <data name="Timeline_Title" xml:space="preserve"><value>Video timeline</value></data>
+  <data name="Timeline_Play" xml:space="preserve"><value>Play</value></data>
+  <data name="Timeline_Pause" xml:space="preserve"><value>Pause</value></data>
+  <data name="Timeline_Range" xml:space="preserve"><value>Selection</value></data>
+  <data name="Timeline_Output" xml:space="preserve"><value>Output</value></data>
+  <data name="Timeline_Reset" xml:space="preserve"><value>Reset trim</value></data>
+  <data name="Timeline_Start" xml:space="preserve"><value>In point</value></data>
+  <data name="Timeline_End" xml:space="preserve"><value>Out point</value></data>
+  <data name="Timeline_Position" xml:space="preserve"><value>Playhead</value></data>
+  <data name="Timeline_CreatePath" xml:space="preserve"><value>Create path</value></data>
+  <data name="Timeline_RestorePath" xml:space="preserve"><value>Restore path</value></data>
+  <data name="Timeline_AddKey" xml:space="preserve"><value>Add keyframe</value></data>
+  <data name="Timeline_RemoveKey" xml:space="preserve"><value>Remove keyframe</value></data>
+  <data name="Timeline_PreviousKey" xml:space="preserve"><value>Previous keyframe</value></data>
+  <data name="Timeline_NextKey" xml:space="preserve"><value>Next keyframe</value></data>
+  <data name="Timeline_ZoomIn" xml:space="preserve"><value>Zoom in</value></data>
+  <data name="Timeline_ZoomOut" xml:space="preserve"><value>Zoom out</value></data>
+  <data name="Timeline_Fit" xml:space="preserve"><value>Fit timeline</value></data>
+  <data name="Timeline_Pan" xml:space="preserve"><value>Pan timeline</value></data>
+  <data name="Albums_Favorite" xml:space="preserve"><value>Favorite</value></data>
+  <data name="Albums_Unfavorite" xml:space="preserve"><value>Unfavorite</value></data>
+  <data name="Albums_Group" xml:space="preserve"><value>Add to group</value></data>
+  <data name="Albums_Sync" xml:space="preserve"><value>Sync folder</value></data>
+  <data name="Albums_Missing" xml:space="preserve"><value>Missing</value></data>
+  <data name="Albums_Manage" xml:space="preserve"><value>Manage collections</value></data>
+  <data name="Albums_Play" xml:space="preserve"><value>Slideshow</value></data>
+  <data name="Albums_Update" xml:space="preserve"><value>Update slideshow</value></data>
+  <data name="Albums_Import" xml:space="preserve"><value>Sync +{0}</value></data>
+  <data name="Albums_CreateWithSelection" xml:space="preserve"><value>New group from selection</value></data>
+  <data name="Albums_RemoveFromGroup" xml:space="preserve"><value>Remove from this group</value></data>
+  <data name="Albums_Reset" xml:space="preserve"><value>Reset collections</value></data>
+  <data name="Albums_New" xml:space="preserve"><value>New group</value></data>
+  <data name="Albums_MissingProfiles" xml:space="preserve"><value>Missing profiles</value></data>
+  <data name="Albums_Rename" xml:space="preserve"><value>Rename</value></data>
+  <data name="Albums_Remove" xml:space="preserve"><value>Delete group</value></data>
+  <data name="Albums_Stop" xml:space="preserve"><value>Stop syncing</value></data>
+  <data name="Albums_Failed" xml:space="preserve"><value>Couldn’t save changes to this collection.</value></data>
+  <data name="Albums_NoFolder" xml:space="preserve"><value>Choose an available local folder.</value></data>
+  <data name="Albums_Unreadable" xml:space="preserve"><value>Can’t read the saved collections.</value></data>
+  <data name="Albums_NameRequired" xml:space="preserve"><value>Choose a unique group name</value></data>
+  <data name="Albums_Relink" xml:space="preserve"><value>Locate</value></data>
+  <data name="Albums_RemoveRecord" xml:space="preserve"><value>Forget entry</value></data>
+  <data name="Albums_SwitchingError" xml:space="preserve"><value>Open Auto switch to reset the rules.</value></data>
+  <data name="Transition_Title" xml:space="preserve"><value>Wallpaper transitions</value></data>
+  <data name="Transition_Off" xml:space="preserve"><value>Off</value></data>
+  <data name="Transition_Fade" xml:space="preserve"><value>Fade</value></data>
+  <data name="Transition_Crossfade" xml:space="preserve"><value>Crossfade</value></data>
+  <data name="Transition_Duration" xml:space="preserve"><value>Duration</value></data>
+  <data name="Transition_Seconds" xml:space="preserve"><value>{0:0.##} s</value></data>
+  <data name="Transition_Replay" xml:space="preserve"><value>Preview transition</value></data>
+  <data name="Transition_Reset" xml:space="preserve"><value>Reset transitions</value></data>
+  <data name="Transition_SaveFailed" xml:space="preserve"><value>Couldn’t save transitions.</value></data>
+  <data name="Transition_LoadFailed" xml:space="preserve"><value>Couldn’t load transitions.</value></data>
+  <data name="Project_SaveFailed" xml:space="preserve"><value>Couldn’t save the project. Check the source and disk space, or export a copy.</value></data>
+  <data name="Project_OpenedRender" xml:space="preserve"><value>Source or project unavailable. Opened the rendered copy.</value></data>
+  <data name="Project_KeepOutput" xml:space="preserve"><value>This file belongs to a studio project. Choose a different name.</value></data>
+  <data name="Project_KeepTitle" xml:space="preserve"><value>Keep your studio edits?</value></data>
+  <data name="Project_KeepBothTitle" xml:space="preserve"><value>Keep your pattern and local edits?</value></data>
+  <data name="Project_KeepLocalTitle" xml:space="preserve"><value>Keep your edits to the local file?</value></data>
+  <data name="Project_KeepDesignTitle" xml:space="preserve"><value>Keep your pattern edits?</value></data>
+  <data name="Project_KeepDraft" xml:space="preserve"><value>Keep draft</value></data>
+  <data name="Project_Discard" xml:space="preserve"><value>Discard</value></data>
+  <data name="Project_ReplaceTitle" xml:space="preserve"><value>Discard edits to this item?</value></data>
+  <data name="Project_StopExport" xml:space="preserve"><value>Leaving the studio will cancel the export.</value></data>
+  <data name="Project_StopExportTitle" xml:space="preserve"><value>Cancel the export and leave?</value></data>
+  <data name="Project_Stop" xml:space="preserve"><value>Cancel export</value></data>
+  <data name="Project_DraftFailed" xml:space="preserve"><value>Couldn’t update the draft. Check disk space and permissions.</value></data>
+  <data name="Project_RecoverTitle" xml:space="preserve"><value>Resume your studio draft?</value></data>
+  <data name="Project_SetAside" xml:space="preserve"><value>Keep and start new</value></data>
+  <data name="Project_ChooseDraft" xml:space="preserve"><value>Choose a draft</value></data>
+  <data name="Project_Recover" xml:space="preserve"><value>Resume</value></data>
+  <data name="Project_Unreadable" xml:space="preserve"><value>Discard the unreadable studio draft?</value></data>
+  <data name="Project_FindTitle" xml:space="preserve"><value>Find the original for this draft?</value></data>
+  <data name="Project_Locate" xml:space="preserve"><value>Find original…</value></data>
+  <data name="Project_SourceMismatch" xml:space="preserve"><value>This file doesn’t match the original. The rendered copy is still open.</value></data>
+  <data name="Project_RelinkFailed" xml:space="preserve"><value>Couldn’t update the project. The rendered copy is still open.</value></data>
+  <data name="Project_DraftRemains" xml:space="preserve"><value>The old studio draft couldn’t be deleted. Continue anyway?</value></data>
+  <data name="Project_Continue" xml:space="preserve"><value>Continue</value></data>
 </root>

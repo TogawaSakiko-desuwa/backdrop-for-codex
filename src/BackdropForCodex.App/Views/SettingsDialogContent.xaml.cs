@@ -22,7 +22,14 @@ public partial class SettingsDialogContent : UserControl
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _text = text ?? throw new ArgumentNullException(nameof(text));
         InitializeComponent();
+        if (viewModel.Transitions is { } preferences)
+        {
+            TransitionHost.Content = new TransitionPicker(preferences, text);
+            TransitionHost.Visibility = Visibility.Visible;
+        }
+
         ProfileBackupBar.DataContext = viewModel;
+        ResetButton.DataContext = viewModel;
         ImportProfilesButton.Visibility = offerStableImport ? Visibility.Visible : Visibility.Collapsed;
         RefreshPreferencesProtectionState();
         VersionText.Text = $"v{AppStoragePaths.ProductVersion}";

@@ -91,6 +91,44 @@ public sealed partial class WallpaperCoordinator
         await EnsureEndpointAsync(attempt).ConfigureAwait(false);
         var endpoint = _endpoint ?? throw new WallpaperInjectionException("No verified region target.");
 
+        // A change of Global must not restart a decoder or clear an independent
+        // page. Only the fallback in the observer's active snapshot changes.
+        if (attempt.RequiredEndpoint is not null && _regionRun is not null &&
+            Surface.Region is { MediaUnavailable: false, Applied: SemanticRegion.Home or SemanticRegion.Conversation } &&
+            !session.RequiresSurfaceRefresh)
+        {
+            attempt.CallerCancellation.ThrowIfCancellationRequested();
+            _injectionMonitor.ResumeActiveObservation();
+            if (TryPromoteRegionSnapshot(request, Surface) is { } promoted)
+            {
+                return promoted;
+            }
+
+            _injectionMonitor.BeginAttempt();
+        }
+
+        // A playlist switch within a live observation can transfer the old frame
+        // on the same verified page. A fresh activation still starts from scratch.
+        if (session.CanTransition && attempt.RequiredEndpoint is not null &&
+            _regionRun is { TargetLost: false } active && Surface.Generation == active.Generation &&
+            _injectionMonitor.IsActiveGeneration(active.Generation) && !session.RequiresSurfaceRefresh &&
+            Surface.Region is { Applied: SemanticRegion.Global, MediaUnavailable: false } previous)
+        {
+            _injectionMonitor.ResumeActiveObservation();
+            attempt.SetGeneration(active.Generation);
+            attempt.MarkRuntimeMutationStarted();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(attempt.CallerCancellation);
+            timeout.CancelAfter(RegionChangeTimeout);
+            var next = await SelectRegionSurfaceAsync(attempt, session, previous.Observed, timeout.Token)
+                .ConfigureAwait(false);
+            active.Request = request;
+            Volatile.Write(ref _activeSnapshot, request.SettingsSnapshot);
+            PublishRegionSurface(next, request.Revision);
+            return next.Kind == WallpaperRuntimeSurfaceKind.MediaActive
+                ? RuntimeActivationResult.MediaActive(request.Revision, request.SettingsSnapshot, next)
+                : RuntimeActivationResult.Official(request.Revision, request.SettingsSnapshot, next);
+        }
+
         var generation = checked(++_generation);
         attempt.SetGeneration(generation);
         attempt.MarkRuntimeMutationStarted();
@@ -237,7 +275,8 @@ public sealed partial class WallpaperCoordinator
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var selection = RegionWallpaperPlan.Resolve(settings, unavailable ? SemanticRegion.Global : observed);
+            var selection = RegionWallpaperPlan.Resolve(settings, unavailable ? SemanticRegion.Global : observed,
+                observing: true);
             var state = new RegionPlaybackState(observed, selection.Applied, unavailable);
 
             // Sharing one pinned file across profiles retains the decoder when the
@@ -248,7 +287,7 @@ public sealed partial class WallpaperCoordinator
                 _activePlaybackOwnership is { } ownership)
             {
                 var current = await TryApplyRegionMediaAsync(session, observed,
-                    CreateInjectionOptions(generation, active.MediaLease, selection.Profile), cancellationToken)
+                    CreateInjectionOptions(generation, active.MediaLease, selection.Profile, settings.AutomaticReadability), cancellationToken)
                     .ConfigureAwait(false);
                 if (current == observed)
                 {
@@ -267,7 +306,9 @@ public sealed partial class WallpaperCoordinator
 
             if (_activePlaybackOwnership is not null || selection.Media is null)
             {
-                var current = await session.ClearSurfaceAsync(generation, observed, cancellationToken).ConfigureAwait(false);
+                var current = selection.Media is not null && session.CanTransition && !failedRefresh
+                    ? await session.FreezeSurfaceAsync(generation, observed, cancellationToken).ConfigureAwait(false)
+                    : await session.ClearSurfaceAsync(generation, observed, cancellationToken).ConfigureAwait(false);
                 if (current != observed)
                 {
                     observed = current;
@@ -292,7 +333,7 @@ public sealed partial class WallpaperCoordinator
             if (!failedRefresh &&
                 await TryAcquireRegionMediaAsync(attempt, selection.Media, cancellationToken).ConfigureAwait(false))
             {
-                var options = CreateInjectionOptions(generation, attempt.RequirePendingLease(), selection.Profile);
+                var options = CreateInjectionOptions(generation, attempt.RequirePendingLease(), selection.Profile, settings.AutomaticReadability);
                 var current = await TryApplyRegionMediaAsync(session, observed, options, cancellationToken)
                     .ConfigureAwait(false);
 
@@ -362,6 +403,11 @@ public sealed partial class WallpaperCoordinator
         try
         {
             var resolution = await ResolveActivationSourceAsync(attempt, media, cancellationToken).ConfigureAwait(false);
+            if (attempt.RequiredEndpoint is not null && !IsSameDirectSource(media, resolution))
+            {
+                throw new WallpaperSourceCapabilityException("The selected regional media changed after Apply.");
+            }
+
             if (attempt.PendingLease is not null)
             {
                 return true;

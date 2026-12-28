@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using BackdropForCodex.Core.Media;
 
 namespace BackdropForCodex.Core.Settings;
@@ -50,6 +51,9 @@ public sealed record WallpaperProfile
     public double DarkOverlay { get; init; } = 0.30;
 
     public double LightOverlay { get; init; } = 0.18;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WallpaperAppearance? Appearance { get; init; }
 
     public bool SoundEnabled { get; init; }
 
@@ -112,6 +116,10 @@ public sealed record WallpaperProfile
         SettingsContractValidation.ValidateRange(DarkOverlay, 0, 1, nameof(DarkOverlay), errors);
         SettingsContractValidation.ValidateRange(LightOverlay, 0, 1, nameof(LightOverlay), errors);
         SettingsContractValidation.ValidateRange(Volume, 0, 1, nameof(Volume), errors);
+        if (Appearance is { IsValid: false })
+        {
+            errors.Add("A panel or overlay color is out of range.");
+        }
 
         return new ReadOnlyCollection<string>(errors);
     }

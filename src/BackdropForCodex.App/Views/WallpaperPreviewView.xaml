@@ -44,7 +44,7 @@
       <Setter Property="Background" Value="{DynamicResource ApplicationBackgroundBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="Opacity" Value="{Binding PanelOpacity}" />
+      <Setter Property="Opacity" Value="{Binding SharedGlass.Opacity}" />
     </Style>
 
     <!-- Placeholder text lines inside the Codex mock. -->
@@ -131,8 +131,13 @@
                     <Setter Property="Visibility"
                             Value="Visible" />
                   </DataTrigger>
-                  <DataTrigger Binding="{Binding BlurPx}"
-                               Value="0">
+                  <DataTrigger Value="0">
+                    <DataTrigger.Binding>
+                      <PriorityBinding>
+                        <Binding Path="MaxBlur" />
+                        <Binding Path="BlurPx" />
+                      </PriorityBinding>
+                    </DataTrigger.Binding>
                     <Setter Property="Visibility"
                             Value="Collapsed" />
                   </DataTrigger>
@@ -145,8 +150,14 @@
                              Stretch="Fill" />
               </Rectangle.Fill>
               <Rectangle.Effect>
-                <BlurEffect Radius="{Binding BlurPx}"
-                            RenderingBias="Performance" />
+                <BlurEffect RenderingBias="Performance">
+                  <BlurEffect.Radius>
+                    <PriorityBinding>
+                      <Binding Path="SharedGlass.BlurPx" />
+                      <Binding Path="BlurPx" />
+                    </PriorityBinding>
+                  </BlurEffect.Radius>
+                </BlurEffect>
               </Rectangle.Effect>
             </Rectangle>
           </Grid>
@@ -162,6 +173,7 @@
 
             <Grid x:Name="PreviewRail" Grid.Column="0">
               <Border x:Name="LeftGlassSurface"
+                      Opacity="{Binding SidebarGlass.Opacity}"
                       CornerRadius="10"
                       Style="{StaticResource GlassSurfaceStyle}" />
               <Grid Margin="14">
@@ -270,6 +282,7 @@
                       Height="44"
                       HorizontalAlignment="Right">
                   <Border x:Name="MessageGlassSurface"
+                          Opacity="{Binding ConversationGlass.Opacity}"
                           CornerRadius="12"
                           Style="{StaticResource GlassSurfaceStyle}" />
                   <StackPanel Margin="14,0" VerticalAlignment="Center">
@@ -285,6 +298,7 @@
               </Grid>
 
               <Border x:Name="ComposerGlassSurface"
+                      Opacity="{Binding ComposerGlass.Opacity}"
                       Grid.Row="2"
                       Margin="40,0,40,0"
                       CornerRadius="14"

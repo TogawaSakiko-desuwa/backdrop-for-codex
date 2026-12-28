@@ -12,12 +12,12 @@ using BackdropForCodex.App.Services.Appearance;
 using BackdropForCodex.App.Services.Diagnostics;
 using BackdropForCodex.App.Services.Localization;
 using BackdropForCodex.App.Services.Media;
-using BackdropForCodex.App.Services.Studio;
 using BackdropForCodex.App.ViewModels;
 using BackdropForCodex.App.Views;
 using BackdropForCodex.Core.Media;
 using BackdropForCodex.Core.Runtime;
 using BackdropForCodex.Core.Settings;
+using BackdropForCodex.App.Services.Studio;
 using Microsoft.Win32;
 using Wpf.Ui.Controls;
 using TextBlock = System.Windows.Controls.TextBlock;
@@ -112,6 +112,7 @@ public partial class MainWindow : FluentWindow
             diagnosticReports ?? throw new ArgumentNullException(nameof(diagnosticReports));
         InitializeComponent();
         DataContext = _viewModel;
+        _viewModel.ResetWorkbenchAsync = ResetWorkbenchAsync;
         ConnectPreviewTools();
         InspectorPane.Preview = PreviewView;
         InspectorPane.AddHandler(
@@ -234,6 +235,18 @@ public partial class MainWindow : FluentWindow
     internal async Task RequestShutdownAsync(Func<Task> shutdown)
     {
         ArgumentNullException.ThrowIfNull(shutdown);
+        if (_updateDialogClosed is { } closed &&
+            DialogHost.Content is ContentDialog { Content: UpdateDialogContent } updates)
+        {
+            updates.Hide(ContentDialogResult.None);
+            await closed;
+        }
+
+        if (DialogHost.Content is not null || _leavingStudio || _allowClose)
+        {
+            return;
+        }
+
         // A pending import must not turn a clean draft dirty during shutdown.
         _localRequest++;
         _galleryAction?.Cancel();
@@ -252,7 +265,10 @@ public partial class MainWindow : FluentWindow
             }
         }
 
-        await shutdown();
+        if (await LeaveStudioAsync(shutdown: true))
+        {
+            await shutdown();
+        }
     }
 
     private async Task InitializeCoreAsync()
@@ -264,6 +280,10 @@ public partial class MainWindow : FluentWindow
         await _viewModel.InitializeAsync();
         ApplyTheme();
         UpdateResponsiveLayout(ActualWidth);
+        if (Highlights is { IsUpgrade: false } firstInstall)
+        {
+            firstInstall.TryMarkSeen();
+        }
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -271,6 +291,7 @@ public partial class MainWindow : FluentWindow
         try
         {
             await InitializeAsync();
+            await ShowStartupHighlightsAsync();
         }
         catch (Exception exception)
         {
@@ -280,12 +301,17 @@ public partial class MainWindow : FluentWindow
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
+        DetachUpdates();
+        _openingPhoto?.Cancel();
+        _studioDraftTimer?.Stop();
+        _studioDraftWriter?.Cancel();
         PreviewView.StudioRequested -= OpenStudio;
-        CloseGallery(restoreFocus: false);
         CloseStudio(restoreFocus: false);
+        CloseGallery(restoreFocus: false);
         _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
         SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
         _viewModel.RestoreProfileFocus = null;
+        _viewModel.ResetWorkbenchAsync = null;
         _viewModel.WebWallpaperPrivacyPromptAsync = null;
         _viewModel.Dispose();
         _themeController.Dispose();
@@ -391,7 +417,7 @@ public partial class MainWindow : FluentWindow
         CloseLibraryDrawer();
         WorkbenchSurface.Visibility = Visibility.Collapsed;
         FooterCommandBar.Visibility = Visibility.Collapsed;
-        SettingsButton.Visibility = Visibility.Collapsed;
+        SettingsActions.Visibility = Visibility.Collapsed;
     }
 
     private void RestoreWorkbench(bool restoreFocus)
@@ -402,7 +428,7 @@ public partial class MainWindow : FluentWindow
         {
             WorkbenchSurface.Visibility = Visibility.Visible;
             FooterCommandBar.Visibility = Visibility.Visible;
-            SettingsButton.Visibility = Visibility.Visible;
+            SettingsActions.Visibility = Visibility.Visible;
             if (restoreFocus)
             {
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
@@ -433,18 +459,7 @@ public partial class MainWindow : FluentWindow
 
         try
         {
-            var dialog = new OpenFileDialog
-            {
-                Title = _text.GetStringOrFallback(
-                    "Dialog_SelectWallpaperMediaTitle",
-                    "Choose wallpaper media"),
-                Filter =
-                    _text.GetStringOrFallback(
-                        "Dialog_WallpaperMediaFilter",
-                        "Supported media|*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm|Images|*.png;*.jpg;*.jpeg;*.webp|Videos|*.mp4;*.webm"),
-                CheckFileExists = true,
-                Multiselect = true,
-            };
+            var dialog = CreateWallpaperPicker();
             if (dialog.ShowDialog(this) == true)
             {
                 if (dialog.FileNames.Length == 1)
@@ -786,11 +801,27 @@ public partial class MainWindow : FluentWindow
     private async Task ShowSettingsDialogAsync()
     {
         var content = new SettingsDialogContent(_viewModel, _text, System.IO.File.Exists(StableImportPath));
+        var updatesRequested = false;
+        var highlightsRequested = false;
         var resetRequested = false;
         var diagnosticExportRequested = false;
         var restoreBackupRequested = false;
         Func<Task>? profileAction = null;
         ContentDialog? dialog = null;
+        content.WhatsNewButton.Click += (_, _) =>
+        {
+            highlightsRequested = true;
+            dialog?.Hide(ContentDialogResult.Secondary);
+        };
+        if (_updates is not null)
+        {
+            content.UpdateSettingsButton.Visibility = Visibility.Visible;
+            content.UpdateSettingsButton.Click += (_, _) =>
+            {
+                updatesRequested = true;
+                dialog?.Hide(ContentDialogResult.Secondary);
+            };
+        }
 
         content.RiskRevokeRequested += async (_, _) =>
         {
@@ -806,6 +837,11 @@ public partial class MainWindow : FluentWindow
         };
         content.ResetRequested += (_, _) =>
         {
+            if (!_viewModel.CanReset)
+            {
+                return;
+            }
+
             resetRequested = true;
             dialog?.Hide(ContentDialogResult.Secondary);
         };
@@ -846,7 +882,15 @@ public partial class MainWindow : FluentWindow
         AutomationProperties.SetName(dialog, _text.GetStringOrFallback("Action_Settings", "Settings"));
         _ = await dialog.ShowAsync(CancellationToken.None);
 
-        if (restoreBackupRequested)
+        if (updatesRequested)
+        {
+            await ShowUpdatesAsync();
+        }
+        else if (highlightsRequested)
+        {
+            await ShowHighlightsAsync();
+        }
+        else if (restoreBackupRequested)
         {
             if (!_viewModel.IsDraftDirty ||
                 await ConfirmDiscardDraftAsync(
@@ -956,7 +1000,7 @@ public partial class MainWindow : FluentWindow
             {
                 Text = _text.GetStringOrFallback(
                 "Settings_ResetDescription",
-                "Restore the official background and delete this version’s settings, recent items, migration backups and shortcut."),
+                "Restore the official background and permanently delete settings, recent items, the studio draft, migration and rollback backups and the shortcut. Saved studio projects and wallpapers will be kept."),
                 MaxWidth = 520,
                 TextWrapping = TextWrapping.Wrap,
             },
@@ -970,21 +1014,21 @@ public partial class MainWindow : FluentWindow
         if (await dialog.ShowAsync(CancellationToken.None) == ContentDialogResult.Primary)
         {
             await _viewModel.ResetEverythingAsync();
-            ForgetWorkbenchSession();
-            ApplyTheme();
         }
     }
 
-    private void ForgetWorkbenchSession()
+    private async Task ResetWorkbenchAsync()
     {
         _localRequest++;
         _lastGallerySources = [];
-        _lastDocument = null;
-        _lastArtwork = ArtworkRecipe.For(ArtworkPattern.Ridges);
+        _lastArtwork = DefaultStudioArtwork;
         _lastSize = ArtworkSize.Sizes[1];
+        _lastMotion = ArtworkMotion.Still;
         CloseExpandedPreview();
         PreviewTools.Reset();
         AppWallpaperSources.ClearPreviews();
+        ApplyTheme();
+        await ClearStudioRecoveryAsync();
     }
 
     private async Task<bool> ConfirmDiscardDraftAsync(
@@ -1201,17 +1245,27 @@ public partial class MainWindow : FluentWindow
 
     private void Window_DragLeave(object sender, DragEventArgs e)
     {
+        (StudioHost.Content as WallpaperStudioView)?.ShowDrop(false);
         PreviewView.SetDropTargetVisible(false);
         e.Handled = true;
     }
 
     private async void Window_Drop(object sender, DragEventArgs e)
     {
+        (StudioHost.Content as WallpaperStudioView)?.ShowDrop(false);
         PreviewView.SetDropTargetVisible(false);
         e.Handled = true;
         try
         {
-            if (!CanOpenLocalMedia || !TryGetDroppedPaths(e.Data, out var paths))
+            if (TryGetDroppedPaths(e.Data, out var paths) && _studio is { CanEdit: true } &&
+                paths is [var photo] && LocalMediaCatalog.InferKind(photo) is MediaKind.Image or MediaKind.Video)
+            {
+                e.Effects = DragDropEffects.Copy;
+                await ImportStudioPhotoAsync(photo);
+                return;
+            }
+
+            if (!CanOpenLocalMedia || paths.Length == 0)
             {
                 e.Effects = DragDropEffects.None;
                 return;
@@ -1229,8 +1283,12 @@ public partial class MainWindow : FluentWindow
 
     private void UpdateDragState(DragEventArgs e)
     {
-        var valid = CanOpenLocalMedia && TryGetDroppedPaths(e.Data, out _);
-        e.Effects = valid ? DragDropEffects.Copy : DragDropEffects.None;
+        var files = TryGetDroppedPaths(e.Data, out var paths);
+        var valid = CanOpenLocalMedia && files;
+        var edit = _studio is { CanEdit: true } && paths is [var photo] &&
+            LocalMediaCatalog.InferKind(photo) is MediaKind.Image or MediaKind.Video;
+        (StudioHost.Content as WallpaperStudioView)?.ShowDrop(edit);
+        e.Effects = valid || edit ? DragDropEffects.Copy : DragDropEffects.None;
         PreviewView.SetDropTargetVisible(valid);
         e.Handled = true;
     }
@@ -1281,7 +1339,7 @@ public partial class MainWindow : FluentWindow
         }
 
         e.Cancel = true;
-        if (_closeTipInProgress)
+        if (_closeTipInProgress || DialogHost.Content is not null || _leavingStudio)
         {
             return;
         }
@@ -1318,6 +1376,10 @@ public partial class MainWindow : FluentWindow
             }
 
             Hide();
+            if (_studio is not null)
+            {
+                _ = await FlushStudioDraftAsync();
+            }
         }
         catch (Exception exception)
         {
@@ -1329,13 +1391,32 @@ public partial class MainWindow : FluentWindow
         }
     }
 
-    private void Window_SizeChanged(object sender, SizeChangedEventArgs e) =>
+    private void SettingsActions_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // TitleBar can retain the old slot if a notice appears in the same layout
+        // pass as a resize. Keep the settings button clear of the caption buttons.
+        if (e.WidthChanged && VisualTreeHelper.GetParent(SettingsActions) is ContentPresenter presenter &&
+            Math.Abs(presenter.ActualWidth - e.NewSize.Width) > 1)
+        {
+            presenter.InvalidateMeasure();
+        }
+    }
+
+    private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
         UpdateResponsiveLayout(e.NewSize.Width);
+        if (e.HeightChanged && DialogHost.Content is ContentDialog { Content: ReleaseHighlightsView page } dialog)
+        {
+            page.FitToWindow(e.NewSize.Height);
+            dialog.DialogMaxHeight = Math.Max(420, e.NewSize.Height - 48);
+        }
+    }
 
     internal void UpdateResponsiveLayout(double width)
     {
         var isMobile = UsesStackedLayout(width);
         var useCompactRail = UsesCompactRail(width);
+        SwitchingLabel.Visibility = isMobile ? Visibility.Collapsed : Visibility.Visible;
         UpdateWallpaperEngineLibraryLayout(width);
         if (PreviewTools.EnlargeButton.IsChecked == true)
         {
@@ -1497,10 +1578,11 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        if ((GalleryHost.Content is LocalGalleryView gallery && gallery.CloseLargePreview()) ||
+        if ((StudioHost.Content is WallpaperStudioView studio && studio.CloseLargePreview()) ||
+            RequestStudioBack() ||
+            (GalleryHost.Content is LocalGalleryView gallery && gallery.CloseLargePreview()) ||
             (GalleryHost.Content is ProfileLibraryView profiles && profiles.CloseLookStrip()) ||
             CloseGallery(restoreFocus: true) ||
-            CloseStudio(restoreFocus: true) ||
             CloseWallpaperEngineLibrary(restoreFocus: true) ||
             CloseLibraryDrawer(restoreFocus: true) ||
             CloseExpandedPreview() ||

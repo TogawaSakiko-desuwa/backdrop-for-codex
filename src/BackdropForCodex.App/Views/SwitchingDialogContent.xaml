@@ -1,0 +1,257 @@
+<UserControl x:Class="BackdropForCodex.App.Views.SwitchingDialogContent"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:views="clr-namespace:BackdropForCodex.App.Views"
+             Width="476" HorizontalContentAlignment="Stretch"
+             Style="{DynamicResource WorkbenchRootStyle}">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/BackdropForCodex;component/Views/GalleryStyles.xaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <Style x:Key="ModeButton" TargetType="RadioButton" BasedOn="{StaticResource GalleryFilter}">
+        <Setter Property="MinHeight" Value="38" />
+        <Setter Property="FontSize" Value="14" />
+      </Style>
+      <Style x:Key="SwitchTile" TargetType="ListBoxItem" BasedOn="{StaticResource GalleryTile}">
+        <Setter Property="ToolTip" Value="{Binding Name}" />
+      </Style>
+    <DataTemplate x:Key="ProfileTemplate">
+      <DockPanel ToolTip="{Binding Name}">
+        <Grid Width="54" Height="30" Margin="0,0,10,0">
+          <views:MediaThumbnail x:Name="Thumbnail" Reference="{Binding Media}" LocalPath="{Binding Path}"
+                                CornerRadius="4" Fill="{DynamicResource ControlFillColorSecondaryBrush}"
+                                Stroke="{DynamicResource ControlStrokeColorDefaultBrush}" />
+          <ui:SymbolIcon x:Name="Placeholder" Symbol="Image20" FontSize="14"
+                         Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Grid>
+        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                   VerticalAlignment="Center" />
+      </DockPanel>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding HasImage, ElementName=Thumbnail}" Value="True">
+          <Setter TargetName="Placeholder" Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+    <Style x:Key="Picker" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+      <Setter Property="ItemTemplate" Value="{StaticResource ProfileTemplate}" />
+      <Setter Property="SelectedValuePath" Value="ProfileId" />
+      <Setter Property="TextSearch.TextPath" Value="Name" />
+      <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+      <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+      <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+      <Setter Property="ItemsPanel">
+        <Setter.Value>
+          <ItemsPanelTemplate>
+            <VirtualizingStackPanel />
+          </ItemsPanelTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="MaxDropDownHeight" Value="256" />
+    </Style>
+    <DataTemplate x:Key="Artwork">
+      <Grid>
+        <views:MediaThumbnail x:Name="Art" Reference="{Binding Media}" LocalPath="{Binding Path}"
+                              CornerRadius="7" Fill="{DynamicResource ControlFillColorSecondaryBrush}"
+                              Stroke="{DynamicResource ControlStrokeColorDefaultBrush}" />
+        <ui:SymbolIcon x:Name="Missing" Symbol="Image24" FontSize="24"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+      </Grid>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding HasImage, ElementName=Art}" Value="True">
+          <Setter TargetName="Missing" Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
+    </ResourceDictionary>
+  </UserControl.Resources>
+
+  <StackPanel Margin="2,0">
+    <TextBlock x:Name="RecoveryHint" Visibility="Collapsed" Style="{DynamicResource WorkbenchBodyTextStyle}"
+               Text="{localization:Loc SmartEditor_Recovery, Fallback='Reset unreadable rules? Your wallpapers will be kept.'}" />
+    <StackPanel x:Name="Editor">
+      <Border CornerRadius="8" Padding="3" Background="{DynamicResource ControlFillColorDefaultBrush}">
+        <UniformGrid Columns="3" Rows="1">
+          <RadioButton x:Name="PlaylistMode" Style="{StaticResource ModeButton}" Checked="Mode_Checked"
+                       AutomationProperties.Name="{localization:Loc SmartEditor_Playlist, Fallback=Slideshow}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="ImageMultiple24" FontSize="17" Margin="0,0,7,0" />
+              <TextBlock Text="{localization:Loc SmartEditor_Playlist, Fallback=Slideshow}" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="ScheduleMode" Style="{StaticResource ModeButton}" Checked="Mode_Checked"
+                       AutomationProperties.Name="{localization:Loc SmartEditor_Schedule, Fallback=Schedule}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="CalendarClock24" FontSize="17" Margin="0,0,7,0" />
+              <TextBlock Text="{localization:Loc SmartEditor_Schedule, Fallback=Schedule}" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="ThemeMode" Style="{StaticResource ModeButton}" Checked="Mode_Checked"
+                       AutomationProperties.Name="{localization:Loc SmartEditor_Theme, Fallback=Theme}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="WeatherMoon20" FontSize="17" Margin="0,0,7,0" />
+              <TextBlock Text="{localization:Loc SmartEditor_Theme, Fallback=Theme}" />
+            </StackPanel>
+          </RadioButton>
+        </UniformGrid>
+      </Border>
+
+      <StackPanel x:Name="EmptyPanel" Margin="0,30,0,26" Visibility="Collapsed">
+        <ui:SymbolIcon Symbol="ImageMultiple24" FontSize="40" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <TextBlock x:Name="EmptyTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+      </StackPanel>
+
+      <DockPanel x:Name="Actions" Margin="0,8,0,3">
+        <ui:Button x:Name="SyncAlbum" DockPanel.Dock="Right" Visibility="Collapsed"
+                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}" />
+        <ui:Button x:Name="AddFiles" DockPanel.Dock="Right" Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                   Click="AddFiles_Click" AutomationProperties.Name="{localization:Loc SmartEditor_AddFiles, Fallback='Add wallpapers'}">
+          <StackPanel Orientation="Horizontal">
+            <ui:SymbolIcon Symbol="Add20" Margin="0,0,6,0" FontSize="16"/>
+            <TextBlock Text="{localization:Loc SmartEditor_AddFiles, Fallback='Add wallpapers'}"/>
+          </StackPanel>
+        </ui:Button>
+        <ui:Button x:Name="Reorder" DockPanel.Dock="Right" Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                   Click="Reorder_Click" Visibility="Collapsed" />
+        <TextBlock x:Name="SelectionLabel" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="14"
+                   AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+
+      <StackPanel x:Name="PlaylistPanel" Visibility="Collapsed">
+        <ListBox x:Name="Queue" SelectionMode="Multiple" Background="Transparent" BorderThickness="0"
+                 Padding="0" Margin="-3,0,-3,0" TextSearch.TextPath="Name" ItemTemplate="{StaticResource Artwork}"
+                 ItemContainerStyle="{StaticResource SwitchTile}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True"
+                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                 SelectionChanged="Queue_SelectionChanged" AutomationProperties.LabeledBy="{Binding ElementName=SelectionLabel}">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <views:VirtualizingWrapPanel ItemWidth="151" ItemHeight="117" />
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+        </ListBox>
+        <Grid x:Name="OrderPanel" Visibility="Collapsed">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <ListBox x:Name="Ordered" ItemTemplate="{StaticResource ProfileTemplate}" TextSearch.TextPath="Name"
+                   HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="Order_SelectionChanged"
+                   AutomationProperties.Name="{localization:Loc SmartEditor_Order, Fallback='Play order'}">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                <Setter Property="MinHeight" Value="44" />
+                <Setter Property="Padding" Value="8,4" />
+                <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+              </Style>
+            </ListBox.ItemContainerStyle>
+          </ListBox>
+          <StackPanel Grid.Column="1" Margin="8,0,0,0">
+            <ui:Button x:Name="MoveUp" Width="36" Height="34" Style="{DynamicResource WorkbenchIconButtonStyle}"
+                       ToolTip="{localization:Loc SmartEditor_Up, Fallback='Move up'}"
+                       AutomationProperties.Name="{localization:Loc SmartEditor_Up, Fallback='Move up'}"
+                       Click="MoveProfile_Click">
+              <ui:SymbolIcon Symbol="ArrowUp20" />
+            </ui:Button>
+            <ui:Button x:Name="MoveDown" Width="36" Height="34" Style="{DynamicResource WorkbenchIconButtonStyle}"
+                       ToolTip="{localization:Loc SmartEditor_Down, Fallback='Move down'}"
+                       AutomationProperties.Name="{localization:Loc SmartEditor_Down, Fallback='Move down'}"
+                       Click="MoveProfile_Click">
+              <ui:SymbolIcon Symbol="ArrowDown20" />
+            </ui:Button>
+          </StackPanel>
+        </Grid>
+        <DockPanel LastChildFill="False" Margin="0,6,0,0">
+          <CheckBox x:Name="Shuffle" MinHeight="36" DockPanel.Dock="Right"
+                    Checked="Shuffle_Changed" Unchecked="Shuffle_Changed"
+                    Content="{localization:Loc SmartEditor_Shuffle, Fallback=Shuffle}" />
+          <TextBlock x:Name="IntervalLabel" VerticalAlignment="Center" FontSize="14"
+                     Text="{localization:Loc SmartEditor_Interval, Fallback='Change every'}" />
+          <TextBox x:Name="Interval" Width="78" MinHeight="36" MaxLength="4" Margin="8,0"
+                   AutomationProperties.LabeledBy="{Binding ElementName=IntervalLabel}"
+                   VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
+          <TextBlock VerticalAlignment="Center" FontSize="14" Text="{localization:Loc SmartEditor_Minutes, Fallback=minutes}" />
+        </DockPanel>
+      </StackPanel>
+      <StackPanel x:Name="SchedulePanel" Visibility="Collapsed">
+        <ScrollViewer x:Name="TimeScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl x:Name="TimeRows">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="0,4,0,2">
+                  <TextBox Width="88" MinHeight="36" MaxLength="5" Margin="0,0,8,0"
+                           VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                           Text="{Binding Start, UpdateSourceTrigger=PropertyChanged}"
+                           AutomationProperties.Name="{localization:Loc SmartEditor_Start, Fallback='Start time'}" />
+                  <ui:Button DockPanel.Dock="Right" Width="36" Height="36" Margin="8,0,0,0"
+                             Style="{DynamicResource WorkbenchIconButtonStyle}" Click="RemoveTime_Click"
+                             ToolTip="{localization:Loc SmartEditor_RemoveTime, Fallback='Remove time'}"
+                             AutomationProperties.Name="{localization:Loc SmartEditor_RemoveTime, Fallback='Remove time'}">
+                    <ui:SymbolIcon Symbol="Dismiss20" />
+                  </ui:Button>
+                  <ComboBox Style="{StaticResource Picker}" ItemsSource="{Binding Profiles}"
+                            SelectedValue="{Binding ProfileId, Mode=TwoWay}"
+                            AutomationProperties.Name="{localization:Loc SmartEditor_Picker, Fallback='Saved profile'}" />
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <ui:Button x:Name="AddTime" Margin="0,8,0,0" HorizontalAlignment="Stretch"
+                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}" Click="AddTime_Click"
+                   Content="{localization:Loc SmartEditor_AddTime, Fallback='Add time'}" />
+      </StackPanel>
+
+      <StackPanel x:Name="ThemePanel" Visibility="Collapsed" Margin="0,4,0,0">
+        <UniformGrid Columns="2" Rows="1">
+          <StackPanel Margin="0,0,8,0">
+            <StackPanel Orientation="Horizontal" Margin="0,2,0,8">
+              <ui:SymbolIcon Symbol="WeatherSunny20" FontSize="17" />
+              <TextBlock x:Name="LightLabel" Margin="7,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc SmartEditor_Light, Fallback=Light}" FontSize="14" />
+            </StackPanel>
+            <Button x:Name="LightArtwork" Height="102" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    Cursor="Hand" BorderThickness="0" Padding="0" Margin="0,0,0,8" Click="ThemeArtwork_Click"
+                    AutomationProperties.LabeledBy="{Binding ElementName=LightLabel}"
+                    Content="{Binding SelectedItem, ElementName=LightProfile}" ContentTemplate="{StaticResource Artwork}">
+              <Button.Template>
+                <ControlTemplate TargetType="Button">
+                  <ContentPresenter />
+                </ControlTemplate>
+              </Button.Template>
+            </Button>
+            <ComboBox x:Name="LightProfile" Style="{StaticResource Picker}"
+                      AutomationProperties.LabeledBy="{Binding ElementName=LightLabel}" />
+          </StackPanel>
+          <StackPanel Margin="8,0,0,0">
+            <StackPanel Orientation="Horizontal" Margin="0,2,0,8">
+              <ui:SymbolIcon Symbol="WeatherMoon20" FontSize="17" />
+              <TextBlock x:Name="DarkLabel" Margin="7,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc SmartEditor_Dark, Fallback=Dark}" FontSize="14" />
+            </StackPanel>
+            <Button x:Name="DarkArtwork" Height="102" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    Cursor="Hand" BorderThickness="0" Padding="0" Margin="0,0,0,8" Click="ThemeArtwork_Click"
+                    AutomationProperties.LabeledBy="{Binding ElementName=DarkLabel}"
+                    Content="{Binding SelectedItem, ElementName=DarkProfile}" ContentTemplate="{StaticResource Artwork}">
+              <Button.Template>
+                <ControlTemplate TargetType="Button">
+                  <ContentPresenter />
+                </ControlTemplate>
+              </Button.Template>
+            </Button>
+            <ComboBox x:Name="DarkProfile" Style="{StaticResource Picker}"
+                      AutomationProperties.LabeledBy="{Binding ElementName=DarkLabel}" />
+          </StackPanel>
+        </UniformGrid>
+      </StackPanel>
+    </StackPanel>
+
+    <TextBlock x:Name="ErrorText" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"
+               Style="{DynamicResource WorkbenchBodyTextStyle}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+  </StackPanel>
+</UserControl>

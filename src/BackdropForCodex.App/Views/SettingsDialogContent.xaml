@@ -1,6 +1,7 @@
 <UserControl x:Class="BackdropForCodex.App.Views.SettingsDialogContent"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:appearance="clr-namespace:BackdropForCodex.App.Services.Appearance"
              xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              Width="476"
@@ -8,13 +9,20 @@
              Style="{DynamicResource WorkbenchRootStyle}">
   <StackPanel Margin="2,0,2,2">
     <DockPanel Margin="0,0,0,14" LastChildFill="True">
-      <Image Width="34" Height="34" Source="{StaticResource AppIconImage}" />
-      <TextBlock x:Name="VersionText" DockPanel.Dock="Right" Margin="12,0,0,0" MaxWidth="223"
-                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                 Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+      <Image Width="34" Height="34" Source="{x:Static appearance:AppIcon.Large}"
+             RenderOptions.BitmapScalingMode="HighQuality" />
       <TextBlock Margin="10,0,0,0" VerticalAlignment="Center"
                  FontWeight="SemiBold" FontSize="20"
                  Text="{localization:Loc Action_Settings, Fallback=Settings}" />
+      <ui:Button x:Name="UpdateSettingsButton" DockPanel.Dock="Right" Margin="6,0,0,0" Visibility="Collapsed"
+                 Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                 Content="{localization:Loc Updates_Title, Fallback='Software updates'}" />
+      <ui:Button x:Name="WhatsNewButton" DockPanel.Dock="Right" Margin="6,0,0,0"
+                 Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                 Content="{localization:Loc Highlights_Open, Fallback='What’s new'}" />
+      <TextBlock x:Name="VersionText" Margin="10,0,0,0"
+                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                 Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
     </DockPanel>
 
     <Border CornerRadius="4" Background="{DynamicResource ControlFillColorDefaultBrush}" Margin="0,0,0,6">
@@ -63,6 +71,7 @@
       </DockPanel>
     </Border>
 
+    <ContentControl x:Name="TransitionHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" />
     <Expander x:Name="PrivacyExpander" HorizontalContentAlignment="Stretch" Margin="0,0,0,6"
               Header="{localization:Loc Section_Privacy, Fallback=Privacy}">
       <TextBlock Margin="12,8,12,14" LineHeight="22" Style="{DynamicResource WorkbenchBodyTextStyle}"
@@ -100,6 +109,7 @@
                  Content="{localization:Loc Diagnostics_Export, Fallback='Export diagnostic report'}"
                  Click="DiagnosticExportButton_Click" />
       <ui:Button x:Name="ResetButton" DockPanel.Dock="Right" Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                 IsEnabled="{Binding CanReset}"
                  Foreground="{DynamicResource SystemFillColorCriticalBrush}"
                  Content="{localization:Loc Action_ResetApp, Fallback='Reset app'}"
                  Click="ResetButton_Click" />

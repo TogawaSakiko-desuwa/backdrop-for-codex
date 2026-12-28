@@ -159,6 +159,7 @@ public sealed partial class WallpaperCoordinatorTests
         finally
         {
             File.Delete(path);
+            File.Delete(Path.Combine(directory.FullName, SettingsRepository.WriteLockFileName));
             directory.Delete();
         }
     }
@@ -203,6 +204,7 @@ public sealed partial class WallpaperCoordinatorTests
         finally
         {
             File.Delete(path);
+            File.Delete(Path.Combine(directory.FullName, SettingsRepository.WriteLockFileName));
             directory.Delete();
         }
     }

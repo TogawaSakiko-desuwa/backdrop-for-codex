@@ -75,6 +75,7 @@ public static class LocalMediaProfileImport
                 MediaId = media.MediaId,
                 Fit = template.Fit,
                 PanelOpacity = template.PanelOpacity,
+                Appearance = template.Appearance,
                 BlurPx = template.BlurPx,
                 DarkOverlay = template.DarkOverlay,
                 LightOverlay = template.LightOverlay,

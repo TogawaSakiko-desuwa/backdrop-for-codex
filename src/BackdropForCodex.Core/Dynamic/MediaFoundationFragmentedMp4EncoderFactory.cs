@@ -46,6 +46,51 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             : new DynamicWallpaperUnavailableException(reason, cause);
     }
 
+    internal DynamicWallpaperUnavailableException RepeatedGroupTimeout(
+        MediaFoundationEncodingMode mode,
+        H264StreamFormat format,
+        bool deliveredLiveGroup) =>
+        // Once the hardware has produced a valid cut without finalization, two
+        // missed deadlines signal sustained overload.
+        // Descend one tier without blacklisting that codec for the session.
+        format.RequiresHardware && deliveredLiveGroup
+            ? new(DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure)
+            : RejectMode(mode, level: format.Level);
+
+    private static bool IsCodecConfigurationFailure(Exception exception) =>
+        exception is SharpGenException or COMException or NotSupportedException;
+
+    internal T CreateUnpreparedWriter<T>(
+        H264StreamFormat format,
+        MediaFoundationEncodingMode mode,
+        bool failedPrefetch,
+        Func<bool, T> create)
+    {
+        // Hardware tiers use the same one-second cadence throughout. Avoid a
+        // second hardware activation that can outlast the startup fragment.
+        if (format.RequiresHardware || failedPrefetch)
+        {
+            try
+            {
+                return create(true);
+            }
+            catch (Exception exception) when (IsCodecConfigurationFailure(exception))
+            {
+                if (failedPrefetch)
+                {
+                    // The startup writer worked, but the live configuration
+                    // failed both during prefetch and again with the device free.
+                    throw RejectMode(mode, exception, format.Level);
+                }
+
+                // A transient device error can also fail initial activation.
+                // Retry with the plain startup writer before changing modes.
+            }
+        }
+
+        return create(false);
+    }
+
     public ValueTask<DynamicWallpaperCapability> ProbeAsync(
         CancellationToken cancellationToken = default)
     {
@@ -272,8 +317,8 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
         // MFByteStream(Stream) creates a managed COM proxy. Keeping it encoder-scoped
         // prevents one proxy from being destroyed while native fragment work retires.
         private MediaFoundationChunkOutput? _chunkOutput;
-        // Prepare the steady-state writer while publishing the startup fragment. Its output
-        // is reusable across groups, so the GPU session stays open during normal playback.
+        // A short or compatibility startup fragment gets its own output
+        // while the steady-state writer is prepared.
         private MediaFoundationChunkOutput? _spareChunkOutput;
         private readonly MediaFoundationFragmentWriterPrefetch<MediaFoundationChunkWriter>
             _nextChunk = new();
@@ -301,7 +346,6 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             _format = format;
             _lifetime = MediaFoundationLifetime.Acquire();
             _chunkOutput = new MediaFoundationChunkOutput(MaximumFinalizedChunkBytes);
-            _spareChunkOutput = new MediaFoundationChunkOutput(MaximumFinalizedChunkBytes);
             _segmenter = new MediaFoundationFragmentedMp4Segmenter(descriptor.Generation, format.Level);
             _frameOrder = new GenerationScopedWallpaperFrameOrder(descriptor.Generation);
             var isPrimary = format.RequiresHardware;
@@ -572,9 +616,6 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             }
         }
 
-        private static bool IsCodecConfigurationFailure(Exception exception) =>
-            exception is SharpGenException or COMException or NotSupportedException;
-
         private async ValueTask<MediaFoundationChunkWriter> TakeOrCreateChunkWriterAsync(
             ComObject device)
         {
@@ -583,21 +624,9 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
             if (prepared is null)
             {
                 var output = _chunkOutput ?? throw new ObjectDisposedException(GetType().Name);
-                if (!hadPreparation)
-                {
-                    return CreateChunkWriter(device, output, groupFrames: 0);
-                }
-
-                // A device may only allow one hardware session. Retry after the startup
-                // writer has retired before deciding that the codec options are unsupported.
-                try
-                {
-                    return CreateChunkWriter(device, output, _steadyGroupFrames);
-                }
-                catch (Exception exception) when (IsCodecConfigurationFailure(exception))
-                {
-                    throw _factory.RejectMode(_mode, exception, _format.Level);
-                }
+                return _factory.CreateUnpreparedWriter(
+                    _format, _mode, hadPreparation,
+                    continuous => CreateChunkWriter(device, output, continuous ? _steadyGroupFrames : 0));
             }
 
             // The prepared writer owns the spare output. The finished fragment's bytes were
@@ -608,7 +637,7 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
 
         private void PrepareNextChunkWriter(ComObject device)
         {
-            var output = _spareChunkOutput ?? throw new ObjectDisposedException(GetType().Name);
+            var output = _spareChunkOutput ??= new MediaFoundationChunkOutput(MaximumFinalizedChunkBytes);
             // The surface frame releases its device reference when this encode returns. The
             // background build keeps its own until the writer's DXGI manager holds the device.
             Marshal.AddRef(device.NativePointer);
@@ -678,7 +707,8 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactory :
                 // opening a native encoder per group, leaking handles on some drivers.
                 if (_previousGroupTimedOut)
                 {
-                    throw _factory.RejectMode(_mode, level: _format.Level);
+                    throw _factory.RepeatedGroupTimeout(
+                        _mode, _format, _fragmentBoundary.HasPublishedLiveGroup);
                 }
 
                 _previousGroupTimedOut = true;
@@ -1499,6 +1529,8 @@ internal sealed class MediaFoundationFragmentBoundaryState
 
     internal int PendingFrameCount { get; private set; }
 
+    internal bool HasPublishedLiveGroup { get; private set; }
+
     internal int RequiredFrameCount => _requiredFrameCount;
 
     internal bool RecordFrame()
@@ -1509,12 +1541,14 @@ internal sealed class MediaFoundationFragmentBoundaryState
 
     internal void MarkLiveGroupPublished()
     {
-        if (!_hasPublishedFragment || PendingFrameCount < _requiredFrameCount)
+        if (_requiredFrameCount != _steadyStateFrameCount || PendingFrameCount < _requiredFrameCount)
         {
             throw new InvalidOperationException("No complete live group is pending publication.");
         }
 
         PendingFrameCount -= _requiredFrameCount;
+        HasPublishedLiveGroup = true;
+        _hasPublishedFragment = true;
     }
 
     internal void ValidateFragmentForPublication(bool startsWithKeyFrame)
@@ -1547,7 +1581,9 @@ internal sealed class MediaFoundationFragmentBoundaryState
             return;
         }
 
-        if (!_hasPublishedFragment)
+        // Finalization can deliver the first complete group before the
+        // asynchronous encoder has emitted a live cut.
+        if (!_hasPublishedFragment && PendingFrameCount < _requiredFrameCount)
         {
             throw new DynamicWallpaperUnavailableException(
                 DynamicWallpaperCapabilityReasonCode.EncodingFailed);
@@ -1559,6 +1595,7 @@ internal sealed class MediaFoundationFragmentBoundaryState
     internal void ResetForCapturePause()
     {
         PendingFrameCount = 0;
+        HasPublishedLiveGroup = false;
         _requiredFrameCount = _initialFrameCount;
     }
 }

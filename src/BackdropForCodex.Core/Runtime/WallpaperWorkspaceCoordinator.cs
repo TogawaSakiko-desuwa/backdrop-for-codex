@@ -15,7 +15,7 @@ public sealed class WallpaperWorkspaceStateChangedEventArgs(
 /// The single external owner of settings publication and wallpaper runtime mutations.
 /// Apply requests are latest-wins; all other commands remain ordered barriers in the same actor.
 /// </summary>
-public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
+public sealed partial class WallpaperWorkspaceCoordinator : IAsyncDisposable
 {
     private readonly ISettingsRepository _settingsRepository;
     private readonly IWallpaperRuntime _runtime;
@@ -31,7 +31,8 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
     private LinkedListNode<ActorCommand>? _pendingApplyNode;
     private ApplyCommand? _runningApply;
     private CancellationTokenSource? _runningApplyCancellation;
-    private CancellationTokenSource? _sessionRecovery;
+    private CancellationTokenSource? _updateRecovery;
+    private CancellationTokenSource? _profileSwitch;
     private long _nextRevision;
     private bool _initialized;
     private bool _acceptingCommands = true;
@@ -214,7 +215,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         CancellationTokenSource? runningCancellation;
         lock (_mailboxLock)
         {
-            _ = _sessionRecovery?.CancelAsync();
+            CancelBackgroundOperation();
             pending = _pendingApplyNode?.Value as ApplyCommand;
             if (pending is not null)
             {
@@ -277,7 +278,8 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
                 PublishState();
                 return saved;
             },
-            cancellationToken);
+            cancellationToken,
+            interruptProfileSwitch: false);
     }
 
     public Task<SettingsV3> SetRiskAcceptanceAsync(
@@ -330,13 +332,25 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         EnsureInitialized();
+        var original = State.RuntimeSurface.PlaybackOwnership;
         return EnqueueControlAsync(
             async token =>
             {
+                var current = State;
+                // A tray click can overlap the first frame of the next wallpaper.
+                // Pause the new video, but never leave a still image stuck on pause.
+                if (original != current.RuntimeSurface.PlaybackOwnership &&
+                    (current.RuntimeSurface.MediaId is not { } id ||
+                     current.ActiveSnapshot?.FindMedia(id)?.LastKnownKind == MediaKind.Image))
+                {
+                    return false;
+                }
+
                 await _runtime.SetPausedAsync(paused, token).ConfigureAwait(false);
                 return true;
             },
-            cancellationToken);
+            cancellationToken,
+            interruptProfileSwitch: false);
     }
 
     public Task<RuntimeActivationResult> RestoreOfficialAsync(
@@ -592,7 +606,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         lock (_mailboxLock)
         {
             ThrowIfNotAccepting();
-            _ = _sessionRecovery?.CancelAsync();
+            CancelBackgroundOperation();
             var replacedPending = _pendingApplyNode is not null;
             if (_pendingApplyNode is not null)
             {
@@ -627,15 +641,27 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         runningCancellation?.Cancel();
     }
 
+    // Caller holds _mailboxLock. Saves and recent-list edits may preempt optional
+    // update recovery, but must not tear down an upload already replacing the player.
+    private void CancelBackgroundOperation(bool interruptProfileSwitch = true)
+    {
+        _ = _updateRecovery?.CancelAsync();
+        if (interruptProfileSwitch)
+        {
+            _ = _profileSwitch?.CancelAsync();
+        }
+    }
+
     private Task<T> EnqueueControlAsync<T>(
         Func<CancellationToken, Task<T>> action,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool interruptProfileSwitch = true)
     {
         var command = new ControlCommand<T>(action, cancellationToken);
         lock (_mailboxLock)
         {
             ThrowIfNotAccepting();
-            _ = _sessionRecovery?.CancelAsync();
+            CancelBackgroundOperation(interruptProfileSwitch);
             _mailbox.AddLast(command);
             _mailboxSignal.Release();
         }
@@ -739,7 +765,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
             _runtime is not IWallpaperSessionRecovery recovery ||
             observation.Revision != before.LatestRevision ||
             before.ActiveSnapshot is not { AcceptedCdpRisk: true } active ||
-            !SettingsV3Comparer.DurableEquals(active, before.SavedDesired))
+            !CanRecoverActiveSnapshot(active, before.SavedDesired))
         {
             return;
         }
@@ -755,7 +781,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
                 return;
             }
 
-            _sessionRecovery = cancellation;
+            _updateRecovery = cancellation;
         }
 
         try
@@ -764,7 +790,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
                 .ConfigureAwait(false);
             if (result is not null)
             {
-                CommitRuntimeResult(result);
+                ReconcileRuntimeTruth(result.Revision, WallpaperWorkspacePhase.Idle, ToWorkspaceError(result.Error));
             }
         }
         catch (OperationCanceledException)
@@ -779,7 +805,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         {
             lock (_mailboxLock)
             {
-                _sessionRecovery = null;
+                _updateRecovery = null;
             }
         }
     }
@@ -963,6 +989,7 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
         {
             case RuntimeActivationOutcome.MediaActive:
             case RuntimeActivationOutcome.Official:
+                _appliedGlobalBeforeSwitch = null;
                 _ = _workspace.CommitActive(
                     result.ActiveSnapshot ??
                         throw new InvalidOperationException(
@@ -1178,7 +1205,8 @@ public sealed class WallpaperWorkspaceCoordinator : IAsyncDisposable
                 PublishState();
                 return saved;
             },
-            cancellationToken);
+            cancellationToken,
+            interruptProfileSwitch: false);
 
     private static WallpaperWorkspaceError? ToWorkspaceError(
         WallpaperRuntimeError? error,

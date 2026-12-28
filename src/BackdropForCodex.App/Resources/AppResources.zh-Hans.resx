@@ -13,6 +13,14 @@
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
   <data name="App_Title" xml:space="preserve"><value>Backdrop for Codex</value></data>
+  <data name="SmartTray_Profiles" xml:space="preserve"><value>切换全局壁纸</value></data>
+  <data name="SmartTray_Playing" xml:space="preserve"><value>正在播放</value></data>
+  <data name="SmartTray_Next" xml:space="preserve"><value>播放列表下一张</value></data>
+  <data name="SmartTray_Inactive" xml:space="preserve"><value>请先应用或继续播放图片或视频</value></data>
+  <data name="SmartTray_Pause" xml:space="preserve"><value>暂停自动切换</value></data>
+  <data name="SmartTray_Resume" xml:space="preserve"><value>继续自动切换</value></data>
+  <data name="SmartTray_Failed" xml:space="preserve"><value>未能切换壁纸</value></data>
+  <data name="SmartTray_Check" xml:space="preserve"><value>请检查媒体文件并重新应用方案。</value></data>
   <data name="App_Description" xml:space="preserve"><value>为 Codex 添加仅在本机运行的私密背景层。</value></data>
   <data name="Action_SelectMedia" xml:space="preserve"><value>选择媒体</value></data>
   <data name="Dialog_SelectWallpaperMediaTitle" xml:space="preserve"><value>选择壁纸媒体</value></data>
@@ -258,7 +266,7 @@
   <data name="Settings_Licenses" xml:space="preserve"><value>开源许可证</value></data>
   <data name="Settings_ThirdPartyNotices" xml:space="preserve"><value>完整声明见 THIRD_PARTY_NOTICES.md。</value></data>
   <data name="Settings_ResetTitle" xml:space="preserve"><value>重置 Backdrop for Codex？</value></data>
-  <data name="Settings_ResetDescription" xml:space="preserve"><value>恢复官方背景，并永久清除本版设置、最近记录、迁移备份和快捷方式。</value></data>
+  <data name="Settings_ResetDescription" xml:space="preserve"><value>将恢复官方背景，并永久清除本版设置、最近记录、工坊草稿、迁移与回退备份和快捷方式。已保存的工坊作品和工程会保留。</value></data>
   <data name="Settings_ResetSummary" xml:space="preserve"><value>恢复官方背景，并永久删除全部应用设置、最近媒体、确认、偏好、快捷方式和受保护备份。</value></data>
   <data name="Exit_DirtyTitle" xml:space="preserve"><value>丢弃草稿并退出？</value></data>
   <data name="Exit_DirtyMessage" xml:space="preserve"><value>当前方案草稿有未保存的更改。退出将丢弃这些更改，且不会应用。</value></data>
@@ -299,6 +307,10 @@
   <data name="Error_WallpaperSettingsUnsupportedFeatures_Message" xml:space="preserve"><value>此方案使用了当前应用版本无法编辑的壁纸来源信息。壁纸编辑已进入只读状态，设置文件未被更改。</value></data>
   <data name="Error_WallpaperSettingsUnsupportedFeatures_Recovery" xml:space="preserve"><value>请使用支持该媒体来源的版本，或先保留设置文件，再显式重置应用。</value></data>
   <data name="Error_WallpaperSettingsWriteFailed_Message" xml:space="preserve"><value>无法保存壁纸设置。</value></data>
+  <data name="Error_WallpaperSettingsBackupUnavailable_Message" xml:space="preserve"><value>无法备份 1.6.1 设置，原设置已保留。</value></data>
+  <data name="Error_WallpaperSettingsBackupUnavailable_Recovery" xml:space="preserve"><value>请检查写入权限和剩余空间。若 settings.v1.6.1.backup.json 冲突，请先将它移到安全位置，再重试。</value></data>
+  <data name="Error_WallpaperSettingsWriteLocked_Message" xml:space="preserve"><value>壁纸设置正被占用。</value></data>
+  <data name="Error_WallpaperSettingsWriteLocked_Recovery" xml:space="preserve"><value>请退出其他正在运行的 Backdrop，检查设置文件夹的写入权限后重试。</value></data>
   <data name="Error_WallpaperSettingsWriteFailed_Recovery" xml:space="preserve"><value>请检查本地应用数据文件夹的访问权限后重试。</value></data>
   <data name="Error_WallpaperConfigurationInvalid_Message" xml:space="preserve"><value>一个或多个壁纸设置超出了支持范围。</value></data>
   <data name="Error_WallpaperConfigurationInvalid_Recovery" xml:space="preserve"><value>请检查壁纸控件后重试。</value></data>
@@ -362,12 +374,18 @@
   <data name="Region_ActiveMessage" xml:space="preserve"><value>其他页面使用全局方案。点击“恢复官方背景”可停止本次切换。</value></data>
   <data name="Region_ShortcutFailed" xml:space="preserve"><value>桌面快捷方式更新失败，可以重试。</value></data>
   <data name="Studio_Title" xml:space="preserve"><value>壁纸工坊</value></data>
+  <data name="Highlights_Title" xml:space="preserve"><value>1.7 新功能</value></data>
+  <data name="Highlights_Open" xml:space="preserve"><value>新功能</value></data>
   <data name="Studio_Pattern" xml:space="preserve"><value>构图</value></data>
   <data name="Studio_Palette" xml:space="preserve"><value>配色</value></data>
   <data name="Studio_Pattern_Ridges" xml:space="preserve"><value>山岚</value></data>
   <data name="Studio_Pattern_Silk" xml:space="preserve"><value>流绸</value></data>
   <data name="Studio_Pattern_Aurora" xml:space="preserve"><value>极光</value></data>
   <data name="Studio_Pattern_Orbit" xml:space="preserve"><value>星环</value></data>
+  <data name="Studio_Pattern_Lake" xml:space="preserve"><value>月汐</value></data>
+  <data name="Studio_Pattern_Washi" xml:space="preserve"><value>纸海</value></data>
+  <data name="Studio_Pattern_Bloom" xml:space="preserve"><value>雾染</value></data>
+  <data name="Studio_Pattern_Prism" xml:space="preserve"><value>棱光</value></data>
   <data name="Studio_Palette_Dusk" xml:space="preserve"><value>晚霞</value></data>
   <data name="Studio_Palette_Ocean" xml:space="preserve"><value>深海</value></data>
   <data name="Studio_Palette_Iris" xml:space="preserve"><value>鸢尾</value></data>
@@ -376,14 +394,97 @@
   <data name="Studio_Palette_Forest" xml:space="preserve"><value>松林</value></data>
   <data name="Studio_Palette_Clay" xml:space="preserve"><value>赤陶</value></data>
   <data name="Studio_Palette_Moon" xml:space="preserve"><value>银月</value></data>
+  <data name="Studio_Palette_Starlight" xml:space="preserve"><value>星夜</value></data>
+  <data name="Studio_Palette_Vermilion" xml:space="preserve"><value>朱砂</value></data>
+  <data name="Studio_Palette_Sorbet" xml:space="preserve"><value>蜜桃</value></data>
+  <data name="Studio_Palette_Glacier" xml:space="preserve"><value>冰川</value></data>
   <data name="Studio_Hue" xml:space="preserve"><value>色相</value></data>
   <data name="Studio_Brightness" xml:space="preserve"><value>明暗</value></data>
   <data name="Studio_Back" xml:space="preserve"><value>返回预览</value></data>
+  <data name="Studio_Undo" xml:space="preserve"><value>撤销 (Ctrl+Z)</value></data>
+  <data name="Studio_Redo" xml:space="preserve"><value>重做 (Ctrl+Y)</value></data>
+  <data name="Studio_Compare" xml:space="preserve"><value>按住对比</value></data>
+  <data name="Studio_Original" xml:space="preserve"><value>原图</value></data>
+  <data name="Studio_Expand" xml:space="preserve"><value>放大预览 (F)</value></data>
+  <data name="Studio_Collapse" xml:space="preserve"><value>退出预览 (Esc)</value></data>
   <data name="Studio_Reset" xml:space="preserve"><value>重置构图</value></data>
+  <data name="Studio_ResetEdits" xml:space="preserve"><value>重置全部编辑</value></data>
   <data name="Studio_Vary" xml:space="preserve"><value>换一版</value></data>
   <data name="Studio_Resolution" xml:space="preserve"><value>分辨率</value></data>
-  <data name="Studio_Render" xml:space="preserve"><value>保存并使用</value></data>
+  <data name="Studio_Render" xml:space="preserve"><value>用于当前方案</value></data>
+  <data name="Studio_Edit" xml:space="preserve"><value>编辑</value></data>
+  <data name="Studio_Import" xml:space="preserve"><value>导入壁纸</value></data>
+  <data name="Studio_Design" xml:space="preserve"><value>模板</value></data>
+  <data name="Studio_Photo" xml:space="preserve"><value>本地</value></data>
+  <data name="Studio_KeepOriginal" xml:space="preserve"><value>请换个文件名，保留原文件。</value></data>
+  <data name="Studio_OpenFailed" xml:space="preserve"><value>无法打开图片，请选择本地 PNG、JPEG 或 WebP。</value></data>
+  <data name="Studio_UseFailed" xml:space="preserve"><value>无法更新当前方案，可以先导出副本。</value></data>
+  <data name="Studio_Images" xml:space="preserve"><value>壁纸|*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm|视频|*.mp4;*.webm|图片|*.png;*.jpg;*.jpeg;*.webp</value></data>
+  <data name="Studio_SaveAs" xml:space="preserve"><value>导出…</value></data>
+  <data name="Studio_Edited" xml:space="preserve"><value>已编辑</value></data>
+  <data name="Studio_Fresh" xml:space="preserve"><value>清新</value></data>
+  <data name="Studio_Soft" xml:space="preserve"><value>柔光</value></data>
+  <data name="Studio_Vivid" xml:space="preserve"><value>鲜明</value></data>
+  <data name="Studio_Quiet" xml:space="preserve"><value>静谧</value></data>
+  <data name="Studio_Ink" xml:space="preserve"><value>黑白</value></data>
+  <data name="Studio_Diffuse" xml:space="preserve"><value>弥散</value></data>
+  <data name="Studio_Wallpaper" xml:space="preserve"><value>壁纸</value></data>
+  <data name="Studio_FitImage" xml:space="preserve"><value>裁剪</value></data>
+  <data name="Studio_Adjust" xml:space="preserve"><value>调整</value></data>
+  <data name="Studio_Rotate" xml:space="preserve"><value>向右旋转</value></data>
+  <data name="Studio_Mirror" xml:space="preserve"><value>水平翻转</value></data>
+  <data name="Studio_Zoom" xml:space="preserve"><value>缩放</value></data>
+  <data name="Studio_Contrast" xml:space="preserve"><value>对比度</value></data>
+  <data name="Studio_Saturation" xml:space="preserve"><value>饱和度</value></data>
+  <data name="Studio_Blur" xml:space="preserve"><value>模糊</value></data>
+  <data name="Studio_PanX" xml:space="preserve"><value>水平位置</value></data>
+  <data name="Studio_PanY" xml:space="preserve"><value>垂直位置</value></data>
+  <data name="Studio_Looks" xml:space="preserve"><value>滤镜</value></data>
+  <data name="Studio_ViewTheme" xml:space="preserve"><value>切换主题</value></data>
+  <data name="Studio_Drop" xml:space="preserve"><value>松开编辑壁纸</value></data>
+  <data name="Studio_Target" xml:space="preserve"><value>方案</value></data>
+  <data name="Studio_Load" xml:space="preserve"><value>正在载入…</value></data>
+  <data name="Studio_OpenVideoFailed" xml:space="preserve"><value>无法打开视频，请选择 Windows 能解码的本地 MP4 或 WebM。</value></data>
+  <data name="Studio_VideoLength" xml:space="preserve"><value>请调整片段或速度，让成片时长在 1 帧到 20 分钟之间。</value></data>
+  <data name="Studio_Focus" xml:space="preserve"><value>焦点</value></data>
+  <data name="Studio_Fixed" xml:space="preserve"><value>固定</value></data>
+  <data name="Studio_Pan" xml:space="preserve"><value>往返</value></data>
+  <data name="Studio_Start" xml:space="preserve"><value>起点</value></data>
+  <data name="Studio_Turn" xml:space="preserve"><value>折返点</value></data>
+  <data name="Studio_Recenter" xml:space="preserve"><value>居中</value></data>
+  <data name="Studio_Frame" xml:space="preserve"><value>画面</value></data>
+  <data name="Studio_Color" xml:space="preserve"><value>调色</value></data>
+  <data name="Studio_Animation" xml:space="preserve"><value>动态</value></data>
+  <data name="Studio_FocusTrack" xml:space="preserve"><value>焦点轨迹</value></data>
+  <data name="Studio_Keys" xml:space="preserve"><value>关键帧</value></data>
+  <data name="Studio_Ease" xml:space="preserve"><value>缓动</value></data>
+  <data name="Studio_EaseSmooth" xml:space="preserve"><value>平滑</value></data>
+  <data name="Studio_EaseLinear" xml:space="preserve"><value>线性</value></data>
+  <data name="Studio_EaseIn" xml:space="preserve"><value>缓入</value></data>
+  <data name="Studio_EaseOut" xml:space="preserve"><value>缓出</value></data>
+  <data name="Studio_Hold" xml:space="preserve"><value>停留</value></data>
+  <data name="Studio_PrevKey" xml:space="preserve"><value>上一关键帧</value></data>
+  <data name="Studio_NextKey" xml:space="preserve"><value>下一关键帧</value></data>
+  <data name="Studio_Loop" xml:space="preserve"><value>循环方式</value></data>
+  <data name="Studio_Normal" xml:space="preserve"><value>重复</value></data>
+  <data name="Studio_Dissolve" xml:space="preserve"><value>淡化</value></data>
+  <data name="Studio_PingPong" xml:space="preserve"><value>正反</value></data>
+  <data name="Studio_Push" xml:space="preserve"><value>推进</value></data>
+  <data name="Studio_Glide" xml:space="preserve"><value>平移</value></data>
+  <data name="Studio_Breathe" xml:space="preserve"><value>呼吸</value></data>
+  <data name="Studio_Fullscreen" xml:space="preserve"><value>全屏预览 (F11)</value></data>
+  <data name="Studio_PhotoEffect" xml:space="preserve"><value>照片动效</value></data>
+  <data name="Studio_ChooseFocus" xml:space="preserve"><value>在画面上定位</value></data>
+  <data name="Studio_KeyNumber" xml:space="preserve"><value>关键帧</value></data>
   <data name="Studio_Png" xml:space="preserve"><value>PNG 图片|*.png</value></data>
+  <data name="Studio_Still" xml:space="preserve"><value>静态</value></data>
+  <data name="Studio_Movie" xml:space="preserve"><value>动态</value></data>
+  <data name="Studio_Motion" xml:space="preserve"><value>动态效果</value></data>
+  <data name="Studio_Speed" xml:space="preserve"><value>速度</value></data>
+  <data name="Studio_Strength" xml:space="preserve"><value>幅度</value></data>
+  <data name="Studio_Encoding" xml:space="preserve"><value>正在生成视频</value></data>
+  <data name="Studio_Mp4" xml:space="preserve"><value>MP4 视频|*.mp4</value></data>
+  <data name="Studio_MovieFailed" xml:space="preserve"><value>视频导出失败，请检查保存位置或降低分辨率。</value></data>
   <data name="Studio_PreviewFailed" xml:space="preserve"><value>预览不可用</value></data>
   <data name="Studio_WriteFailed" xml:space="preserve"><value>请换个位置或文件名。</value></data>
   <data name="Studio_Exporting" xml:space="preserve"><value>正在保存…</value></data>
@@ -403,7 +504,20 @@
   <data name="Preview_Restore" xml:space="preserve"><value>返回编辑 (Esc)</value></data>
   <data name="Preset_Clear" xml:space="preserve"><value>清透</value></data>
   <data name="Preset_Balanced" xml:space="preserve"><value>均衡</value></data>
-  <data name="Preset_Frost" xml:space="preserve"><value>柔雾</value></data>
+  <data name="Preset_Frost" xml:space="preserve"><value>磨砂玻璃</value></data>
+  <data name="Preset_Immersive" xml:space="preserve"><value>沉浸</value></data>
+  <data name="Preset_Minimal" xml:space="preserve"><value>极简透明</value></data>
+  <data name="Glass_Auto" xml:space="preserve"><value>智能适配</value></data>
+  <data name="Glass_All" xml:space="preserve"><value>全局</value></data>
+  <data name="Glass_Sidebar" xml:space="preserve"><value>侧栏</value></data>
+  <data name="Glass_Chat" xml:space="preserve"><value>对话</value></data>
+  <data name="Glass_Composer" xml:space="preserve"><value>输入框</value></data>
+  <data name="Glass_Link" xml:space="preserve"><value>恢复跟随全局</value></data>
+  <data name="Glass_Region" xml:space="preserve"><value>区域</value></data>
+  <data name="Glass_Color" xml:space="preserve"><value>遮罩颜色</value></data>
+  <data name="Glass_Default" xml:space="preserve"><value>默认</value></data>
+  <data name="Glass_Done" xml:space="preserve"><value>确定</value></data>
+  <data name="Glass_Hex" xml:space="preserve"><value>十六进制颜色</value></data>
   <data name="Preset_Focus" xml:space="preserve"><value>专注</value></data>
   <data name="Preset_Custom" xml:space="preserve"><value>自定义</value></data>
   <data name="Preset_Choose" xml:space="preserve"><value>可读性预设</value></data>
@@ -473,4 +587,167 @@
   <data name="ProfileBackup_ImportConfirm" xml:space="preserve"><value>用正式版的 {0} 个方案替换草稿？</value></data>
   <data name="ProfileBackup_ImportConfirmOne" xml:space="preserve"><value>用正式版的 1 个方案替换草稿？</value></data>
   <data name="ProfileBackup_ImportFailed" xml:space="preserve"><value>无法读取正式版方案</value></data>
+  <data name="Updates_Title" xml:space="preserve"><value>软件更新</value></data>
+  <data name="Updates_Setup" xml:space="preserve"><value>设置更新方式</value></data>
+  <data name="Updates_Available" xml:space="preserve"><value>有可用更新</value></data>
+  <data name="Updates_Ready" xml:space="preserve"><value>更新已就绪</value></data>
+  <data name="Updates_Cancel" xml:space="preserve"><value>取消本次更新</value></data>
+  <data name="Updates_CancelDownload" xml:space="preserve"><value>取消下载</value></data>
+  <data name="Updates_InstallFailed" xml:space="preserve"><value>安装失败</value></data>
+  <data name="Updates_InstallFailedHint" xml:space="preserve"><value>新版正在运行，但无法替换程序文件，下次启动将使用旧版。请从发布页手动升级。</value></data>
+  <data name="Updates_Reverted" xml:space="preserve"><value>已回退到上一版</value></data>
+  <data name="Updates_Notes" xml:space="preserve"><value>更新日志</value></data>
+  <data name="Updates_OpenGitHub" xml:space="preserve"><value>在浏览器中打开 GitHub 发布页</value></data>
+  <data name="Updates_Mode" xml:space="preserve"><value>GitHub 正式版更新</value></data>
+  <data name="Updates_Automatic" xml:space="preserve"><value>每天检查并自动下载，下次启动时安装</value></data>
+  <data name="Updates_Notify" xml:space="preserve"><value>每天检查，有新版本时提醒我</value></data>
+  <data name="Updates_Manual" xml:space="preserve"><value>仅手动检查（默认）</value></data>
+  <data name="Updates_Approval" xml:space="preserve"><value>升级到新主版本需要你确认下载。</value></data>
+  <data name="Updates_BrowserError" xml:space="preserve"><value>无法打开 GitHub。请检查 Windows 默认浏览器设置。</value></data>
+  <data name="Updates_Versions" xml:space="preserve"><value>当前 v{0} · 最新 v{1}</value></data>
+  <data name="Updates_Installed" xml:space="preserve"><value>当前版本 v{0}</value></data>
+  <data name="Updates_LastCheck" xml:space="preserve"><value>上次检查 {0:g}</value></data>
+  <data name="Updates_Download" xml:space="preserve"><value>下载更新</value></data>
+  <data name="Updates_Check" xml:space="preserve"><value>检查更新</value></data>
+  <data name="Updates_Checking" xml:space="preserve"><value>正在检查 GitHub 上的正式版…</value></data>
+  <data name="Updates_Current" xml:space="preserve"><value>已是最新版本。</value></data>
+  <data name="Updates_Downloading" xml:space="preserve"><value>正在下载并验证更新…</value></data>
+  <data name="Updates_ReadyHint" xml:space="preserve"><value>更新已通过验证。请从托盘退出 Backdrop，下次启动时自动安装。</value></data>
+  <data name="Updates_ModeNotSaved" xml:space="preserve"><value>更新方式保存失败。已下载的版本仍将在下次启动时安装。</value></data>
+  <data name="Updates_Failed" xml:space="preserve"><value>更新失败。请稍后重试，或点击“更新日志”查看发布页。</value></data>
+  <data name="Updates_ReadOnly" xml:space="preserve"><value>无法写入更新文件。请使用可写目录，或在发布页手动下载。</value></data>
+  <data name="Updates_RollbackHint" xml:space="preserve"><value>新版未能正常启动，已恢复上一版本。</value></data>
+  <data name="Updates_Idle" xml:space="preserve"><value>尚未检查更新</value></data>
+  <data name="SmartEditor_Title" xml:space="preserve"><value>自动切换</value></data>
+  <data name="SmartEditor_Disabled" xml:space="preserve"><value>已停用自动切换</value></data>
+  <data name="SmartEditor_Pending" xml:space="preserve"><value>待应用</value></data>
+  <data name="SmartEditor_Enabled" xml:space="preserve"><value>已启用</value></data>
+  <data name="SmartEditor_Off" xml:space="preserve"><value>停用自动切换</value></data>
+  <data name="SmartEditor_Playlist" xml:space="preserve"><value>轮播</value></data>
+  <data name="SmartEditor_Schedule" xml:space="preserve"><value>定时</value></data>
+  <data name="SmartEditor_Theme" xml:space="preserve"><value>跟随主题</value></data>
+  <data name="SmartEditor_Choose" xml:space="preserve"><value>选择壁纸</value></data>
+  <data name="SmartEditor_AddAnother" xml:space="preserve"><value>再添加一张壁纸</value></data>
+  <data name="SmartEditor_AddFiles" xml:space="preserve"><value>添加壁纸</value></data>
+  <data name="SmartEditor_ChooseTwo" xml:space="preserve"><value>至少选两张壁纸</value></data>
+  <data name="SmartEditor_SelectAll" xml:space="preserve"><value>全选壁纸</value></data>
+  <data name="SmartEditor_ChooseOne" xml:space="preserve"><value>再选一张壁纸</value></data>
+  <data name="SmartEditor_Selected" xml:space="preserve"><value>已选 {0} 张</value></data>
+  <data name="SmartEditor_Order" xml:space="preserve"><value>调整顺序</value></data>
+  <data name="SmartEditor_Done" xml:space="preserve"><value>完成排序</value></data>
+  <data name="SmartEditor_Daily" xml:space="preserve"><value>每日开始时间</value></data>
+  <data name="SmartEditor_Codex" xml:space="preserve"><value>Codex 外观</value></data>
+  <data name="SmartEditor_Interval" xml:space="preserve"><value>每</value></data>
+  <data name="SmartEditor_Minutes" xml:space="preserve"><value>分钟换一张</value></data>
+  <data name="SmartEditor_Shuffle" xml:space="preserve"><value>随机播放</value></data>
+  <data name="SmartEditor_Picker" xml:space="preserve"><value>壁纸</value></data>
+  <data name="SmartEditor_Minimum" xml:space="preserve"><value>请至少选两张壁纸。</value></data>
+  <data name="SmartEditor_Up" xml:space="preserve"><value>上移</value></data>
+  <data name="SmartEditor_Down" xml:space="preserve"><value>下移</value></data>
+  <data name="SmartEditor_AddTime" xml:space="preserve"><value>添加时间</value></data>
+  <data name="SmartEditor_Start" xml:space="preserve"><value>开始时间</value></data>
+  <data name="SmartEditor_RemoveTime" xml:space="preserve"><value>删除时间</value></data>
+  <data name="SmartEditor_Light" xml:space="preserve"><value>浅色</value></data>
+  <data name="SmartEditor_Dark" xml:space="preserve"><value>深色</value></data>
+  <data name="SmartEditor_EmptyPlaylist" xml:space="preserve"><value>选两张或更多壁纸来轮播</value></data>
+  <data name="SmartEditor_EmptySchedule" xml:space="preserve"><value>选择定时切换的壁纸</value></data>
+  <data name="SmartEditor_EmptyTheme" xml:space="preserve"><value>选择浅色和深色壁纸</value></data>
+  <data name="SmartEditor_SavePlaylist" xml:space="preserve"><value>保存轮播</value></data>
+  <data name="SmartEditor_SaveSchedule" xml:space="preserve"><value>保存定时</value></data>
+  <data name="SmartEditor_SaveTheme" xml:space="preserve"><value>保存主题搭配</value></data>
+  <data name="SmartEditor_SaveDraft" xml:space="preserve"><value>保存草稿和规则</value></data>
+  <data name="SmartEditor_SaveGlobal" xml:space="preserve"><value>设为全局并保存</value></data>
+  <data name="SmartEditor_SaveGlobalDraft" xml:space="preserve"><value>设为全局并保存草稿</value></data>
+  <data name="SmartEditor_SaveFiles" xml:space="preserve"><value>保存壁纸和规则</value></data>
+  <data name="SmartEditor_Working" xml:space="preserve"><value>处理中…</value></data>
+  <data name="SmartEditor_ImportFailed" xml:space="preserve"><value>无法添加所选文件，请重新选择本地图片或视频。</value></data>
+  <data name="SmartEditor_Reset" xml:space="preserve"><value>重置规则</value></data>
+  <data name="SmartEditor_Recovery" xml:space="preserve"><value>无法读取切换规则。重置规则会保留你的壁纸。</value></data>
+  <data name="SmartEditor_BadInterval" xml:space="preserve"><value>请输入 1 到 1440 之间的整数分钟数。</value></data>
+  <data name="SmartEditor_BadTime" xml:space="preserve"><value>每行都要选择壁纸，时间需在 00:00 到 23:59 之间且不能重复。</value></data>
+  <data name="SmartEditor_Both" xml:space="preserve"><value>请分别选择浅色和深色壁纸。</value></data>
+  <data name="SmartEditor_SaveFailed" xml:space="preserve"><value>保存失败，请检查壁纸方案后重试。</value></data>
+  <data name="Albums_All" xml:space="preserve"><value>全部壁纸</value></data>
+  <data name="Albums_Source" xml:space="preserve"><value>收藏与分组</value></data>
+  <data name="Albums_Favorites" xml:space="preserve"><value>收藏夹</value></data>
+  <data name="Albums_Studio" xml:space="preserve"><value>工坊作品</value></data>
+  <data name="Albums_Edit" xml:space="preserve"><value>编辑</value></data>
+  <data name="Timeline_Title" xml:space="preserve"><value>视频时间轴</value></data>
+  <data name="Timeline_Play" xml:space="preserve"><value>播放</value></data>
+  <data name="Timeline_Pause" xml:space="preserve"><value>暂停</value></data>
+  <data name="Timeline_Range" xml:space="preserve"><value>截取</value></data>
+  <data name="Timeline_Output" xml:space="preserve"><value>成片</value></data>
+  <data name="Timeline_Reset" xml:space="preserve"><value>重置截取范围</value></data>
+  <data name="Timeline_Start" xml:space="preserve"><value>入点</value></data>
+  <data name="Timeline_End" xml:space="preserve"><value>出点</value></data>
+  <data name="Timeline_Position" xml:space="preserve"><value>播放头</value></data>
+  <data name="Timeline_CreatePath" xml:space="preserve"><value>创建轨迹</value></data>
+  <data name="Timeline_RestorePath" xml:space="preserve"><value>恢复轨迹</value></data>
+  <data name="Timeline_AddKey" xml:space="preserve"><value>添加关键帧</value></data>
+  <data name="Timeline_RemoveKey" xml:space="preserve"><value>删除关键帧</value></data>
+  <data name="Timeline_PreviousKey" xml:space="preserve"><value>上一个关键帧</value></data>
+  <data name="Timeline_NextKey" xml:space="preserve"><value>下一个关键帧</value></data>
+  <data name="Timeline_ZoomIn" xml:space="preserve"><value>放大时间轴</value></data>
+  <data name="Timeline_ZoomOut" xml:space="preserve"><value>缩小时间轴</value></data>
+  <data name="Timeline_Fit" xml:space="preserve"><value>显示完整时间轴</value></data>
+  <data name="Timeline_Pan" xml:space="preserve"><value>平移时间轴</value></data>
+  <data name="Albums_Favorite" xml:space="preserve"><value>收藏</value></data>
+  <data name="Albums_Unfavorite" xml:space="preserve"><value>取消收藏</value></data>
+  <data name="Albums_Group" xml:space="preserve"><value>加入分组</value></data>
+  <data name="Albums_Sync" xml:space="preserve"><value>同步文件夹</value></data>
+  <data name="Albums_Missing" xml:space="preserve"><value>失效文件</value></data>
+  <data name="Albums_Manage" xml:space="preserve"><value>管理分组和文件夹</value></data>
+  <data name="Albums_Play" xml:space="preserve"><value>轮播</value></data>
+  <data name="Albums_Update" xml:space="preserve"><value>更新轮播</value></data>
+  <data name="Albums_Import" xml:space="preserve"><value>同步 +{0}</value></data>
+  <data name="Albums_CreateWithSelection" xml:space="preserve"><value>用所选壁纸新建分组</value></data>
+  <data name="Albums_RemoveFromGroup" xml:space="preserve"><value>移出当前分组</value></data>
+  <data name="Albums_Reset" xml:space="preserve"><value>重置图库分组</value></data>
+  <data name="Albums_New" xml:space="preserve"><value>新建分组</value></data>
+  <data name="Albums_MissingProfiles" xml:space="preserve"><value>失效方案</value></data>
+  <data name="Albums_Rename" xml:space="preserve"><value>重命名</value></data>
+  <data name="Albums_Remove" xml:space="preserve"><value>删除分组</value></data>
+  <data name="Albums_Stop" xml:space="preserve"><value>停止同步</value></data>
+  <data name="Albums_Failed" xml:space="preserve"><value>无法保存图库更改。</value></data>
+  <data name="Albums_NoFolder" xml:space="preserve"><value>请选择可用的本地文件夹。</value></data>
+  <data name="Albums_Unreadable" xml:space="preserve"><value>无法读取图库分组。</value></data>
+  <data name="Albums_NameRequired" xml:space="preserve"><value>请输入不重复的分组名</value></data>
+  <data name="Albums_Relink" xml:space="preserve"><value>重新定位</value></data>
+  <data name="Albums_RemoveRecord" xml:space="preserve"><value>移除记录</value></data>
+  <data name="Albums_SwitchingError" xml:space="preserve"><value>请打开“自动切换”重置规则。</value></data>
+  <data name="Transition_Title" xml:space="preserve"><value>切换动效</value></data>
+  <data name="Transition_Off" xml:space="preserve"><value>关闭</value></data>
+  <data name="Transition_Fade" xml:space="preserve"><value>淡入淡出</value></data>
+  <data name="Transition_Crossfade" xml:space="preserve"><value>交叉渐变</value></data>
+  <data name="Transition_Duration" xml:space="preserve"><value>时长</value></data>
+  <data name="Transition_Seconds" xml:space="preserve"><value>{0:0.##} 秒</value></data>
+  <data name="Transition_Replay" xml:space="preserve"><value>预览动效</value></data>
+  <data name="Transition_Reset" xml:space="preserve"><value>重置动效</value></data>
+  <data name="Transition_SaveFailed" xml:space="preserve"><value>无法保存动效设置。</value></data>
+  <data name="Transition_LoadFailed" xml:space="preserve"><value>无法读取动效设置。</value></data>
+  <data name="Project_SaveFailed" xml:space="preserve"><value>工程保存失败，请检查原素材和磁盘空间，或先导出副本。</value></data>
+  <data name="Project_OpenedRender" xml:space="preserve"><value>原素材或工程不可用，已打开成片。</value></data>
+  <data name="Project_KeepOutput" xml:space="preserve"><value>这个文件已关联工坊工程，请换个文件名。</value></data>
+  <data name="Project_KeepTitle" xml:space="preserve"><value>要保留工坊里的编辑吗？</value></data>
+  <data name="Project_KeepBothTitle" xml:space="preserve"><value>要保留模板和本地素材的编辑吗？</value></data>
+  <data name="Project_KeepLocalTitle" xml:space="preserve"><value>要保留本地素材的编辑吗？</value></data>
+  <data name="Project_KeepDesignTitle" xml:space="preserve"><value>要保留模板的编辑吗？</value></data>
+  <data name="Project_KeepDraft" xml:space="preserve"><value>保留草稿</value></data>
+  <data name="Project_Discard" xml:space="preserve"><value>放弃</value></data>
+  <data name="Project_ReplaceTitle" xml:space="preserve"><value>要放弃这份编辑吗？</value></data>
+  <data name="Project_StopExport" xml:space="preserve"><value>离开工坊将取消正在进行的导出。</value></data>
+  <data name="Project_StopExportTitle" xml:space="preserve"><value>要取消导出并离开工坊吗？</value></data>
+  <data name="Project_Stop" xml:space="preserve"><value>取消导出</value></data>
+  <data name="Project_DraftFailed" xml:space="preserve"><value>未能更新草稿，请检查磁盘空间和写入权限。</value></data>
+  <data name="Project_RecoverTitle" xml:space="preserve"><value>继续编辑工坊草稿？</value></data>
+  <data name="Project_SetAside" xml:space="preserve"><value>保留并新建</value></data>
+  <data name="Project_ChooseDraft" xml:space="preserve"><value>选择草稿</value></data>
+  <data name="Project_Recover" xml:space="preserve"><value>继续编辑</value></data>
+  <data name="Project_Unreadable" xml:space="preserve"><value>工坊草稿无法读取，要放弃吗？</value></data>
+  <data name="Project_FindTitle" xml:space="preserve"><value>要为这份草稿查找原素材吗？</value></data>
+  <data name="Project_Locate" xml:space="preserve"><value>查找原素材…</value></data>
+  <data name="Project_SourceMismatch" xml:space="preserve"><value>所选文件与原素材不匹配，仍在编辑成片。</value></data>
+  <data name="Project_RelinkFailed" xml:space="preserve"><value>未能更新工程，仍在编辑成片。</value></data>
+  <data name="Project_DraftRemains" xml:space="preserve"><value>无法清除旧的工坊草稿，仍要继续吗？</value></data>
+  <data name="Project_Continue" xml:space="preserve"><value>继续</value></data>
 </root>

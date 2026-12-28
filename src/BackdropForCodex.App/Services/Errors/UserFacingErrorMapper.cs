@@ -36,6 +36,8 @@ public enum UserFacingErrorCode
     ShortcutRemoveFailed,
     UnsupportedPlatform,
     AccessDenied,
+    WallpaperSettingsBackupUnavailable,
+    WallpaperSettingsWriteLocked,
 }
 
 public enum UserFacingOperation
@@ -214,6 +216,16 @@ public sealed class UserFacingErrorMapper : IUserFacingErrorMapper
             return UserFacingErrorCode.WallpaperSettingsFutureVersion;
         }
 
+        if (exception is SettingsRepositoryException { Reason: SettingsRepositoryFailureReason.RollbackBackupUnavailable })
+        {
+            return UserFacingErrorCode.WallpaperSettingsBackupUnavailable;
+        }
+
+        if (exception is SettingsRepositoryException { Reason: SettingsRepositoryFailureReason.WriteLocked })
+        {
+            return UserFacingErrorCode.WallpaperSettingsWriteLocked;
+        }
+
         if (exception is MediaValidationException)
         {
             return UserFacingErrorCode.MediaInvalid;
@@ -285,6 +297,8 @@ public sealed class UserFacingErrorMapper : IUserFacingErrorMapper
         UserFacingErrorCode.WallpaperSettingsFutureVersion => false,
         UserFacingErrorCode.WallpaperSettingsUnsupportedFeatures => false,
         UserFacingErrorCode.WallpaperSettingsWriteFailed => true,
+        UserFacingErrorCode.WallpaperSettingsBackupUnavailable => true,
+        UserFacingErrorCode.WallpaperSettingsWriteLocked => true,
         UserFacingErrorCode.WallpaperConfigurationInvalid => true,
         UserFacingErrorCode.MediaInvalid => true,
         UserFacingErrorCode.RiskAcknowledgementRequired => true,

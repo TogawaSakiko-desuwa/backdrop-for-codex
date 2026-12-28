@@ -14,6 +14,7 @@
       <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="/BackdropForCodex;component/Views/GalleryStyles.xaml" />
       </ResourceDictionary.MergedDictionaries>
+      <views:GalleryFavoriteConverter x:Key="GalleryFavorite" />
       <Style x:Key="FileTile" TargetType="ListBoxItem" BasedOn="{StaticResource GalleryTile}">
         <Setter Property="ToolTip" Value="{Binding Path}" />
       </Style>
@@ -25,6 +26,12 @@
                                 Stroke="{DynamicResource ControlStrokeColorDefaultBrush}" />
           <ui:SymbolIcon x:Name="MediaGlyph" Symbol="Image24" FontSize="28"
                          Visibility="Collapsed" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+          <Border x:Name="FavoriteBadge" Visibility="Collapsed" Width="26" Height="26"
+                  Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                  HorizontalAlignment="Left" VerticalAlignment="Top" Margin="9" CornerRadius="13">
+            <ui:SymbolIcon Symbol="Heart24" Filled="True" FontSize="15"
+                           Foreground="{DynamicResource AccentFillColorDefaultBrush}" />
+          </Border>
           <Border x:Name="PlayBadge" Visibility="Collapsed" Width="26" Height="26"
                   Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                   HorizontalAlignment="Left" VerticalAlignment="Bottom"
@@ -34,6 +41,15 @@
           </Border>
         </Grid>
         <DataTemplate.Triggers>
+          <DataTrigger Value="True">
+            <DataTrigger.Binding>
+              <MultiBinding Converter="{StaticResource GalleryFavorite}">
+                <Binding Path="Path" />
+                <Binding Path="DataContext.Favorites" RelativeSource="{RelativeSource AncestorType=ListBox}" />
+              </MultiBinding>
+            </DataTrigger.Binding>
+            <Setter TargetName="FavoriteBadge" Property="Visibility" Value="Visible" />
+          </DataTrigger>
           <Trigger SourceName="Art" Property="HasImage" Value="False">
             <Setter TargetName="MediaGlyph" Property="Visibility" Value="Visible" />
           </Trigger>
@@ -94,41 +110,128 @@
       </StackPanel>
     </Grid>
 
-    <Grid x:Name="GalleryFilters" Grid.Row="1" Margin="21,0,22,11" IsEnabled="{Binding CanEdit}">
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-        <RadioButton x:Name="AllFilter" Style="{StaticResource GalleryFilter}" Click="Filter_Click"
-                     Content="{localization:Loc Gallery_All, Fallback=All}" />
-        <RadioButton x:Name="ImageFilter" Style="{StaticResource GalleryFilter}" Click="Filter_Click"
-                     Content="{localization:Loc Gallery_Images, Fallback=Images}" />
-        <RadioButton x:Name="VideoFilter" Style="{StaticResource GalleryFilter}" Click="Filter_Click"
-                     Content="{localization:Loc Gallery_Videos, Fallback=Videos}" />
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-        <Grid Style="{StaticResource GallerySingleAction}">
-          <ui:Button x:Name="ShuffleButton" Width="36" Height="36" Padding="0" Margin="0,0,6,0"
-                     Click="Shuffle_Click" IsEnabled="{Binding CanUse}"
-                     Style="{DynamicResource WorkbenchIconButtonStyle}"
-                     ToolTip="{localization:Loc Gallery_Shuffle, Fallback='Pick at random'}"
-                     AutomationProperties.Name="{localization:Loc Gallery_Shuffle, Fallback='Pick at random'}">
-            <ui:SymbolIcon Symbol="ArrowShuffle24" FontSize="18" />
+    <StackPanel x:Name="GalleryFilters" Grid.Row="1" Margin="21,0,22,11" IsEnabled="{Binding CanEdit}">
+      <DockPanel x:Name="CollectionBar" Margin="0,0,0,10" Visibility="Collapsed" SizeChanged="CollectionBar_SizeChanged">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <ui:Button x:Name="FavoriteButton" Height="36" MinWidth="36" Margin="4,0,0,0" Padding="9,4"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     ToolTip="{localization:Loc Albums_Favorite, Fallback='Favorite'}"
+                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                     Click="Collection_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon x:Name="FavoriteIcon" Symbol="Heart24" FontSize="18" />
+              <TextBlock x:Name="FavoriteLabel" Margin="6,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc Albums_Favorite, Fallback='Favorite'}" />
+            </StackPanel>
           </ui:Button>
+          <ui:Button x:Name="GroupButton" Height="36" MinWidth="36" Margin="4,0,0,0" Padding="9,4"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     ToolTip="{localization:Loc Albums_Group, Fallback='Add to group'}"
+                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                     Click="Collection_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon x:Name="GroupIcon" Symbol="Library24" FontSize="18" />
+              <TextBlock x:Name="GroupLabel" Margin="6,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc Albums_Group, Fallback='Add to group'}" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="SyncButton" Height="36" MinWidth="36" Margin="4,0,0,0" Padding="9,4"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     ToolTip="{localization:Loc Albums_Sync, Fallback='Sync folder'}"
+                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                     Click="Collection_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon x:Name="SyncIcon" Symbol="ArrowSync24" FontSize="18" />
+              <TextBlock x:Name="SyncLabel" Margin="6,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc Albums_Sync, Fallback='Sync folder'}" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="MissingButton" Height="36" MinWidth="36" Margin="4,0,0,0" Padding="9,4"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     ToolTip="{localization:Loc Albums_Missing, Fallback='Missing'}"
+                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                     Click="Collection_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon x:Name="MissingIcon" Symbol="ErrorCircle24" FontSize="18" />
+              <TextBlock x:Name="MissingLabel" Margin="6,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc Albums_Missing, Fallback='Missing'}" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="ManageButton" Height="36" MinWidth="36" Margin="4,0,0,0" Padding="9,4"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     ToolTip="{localization:Loc Albums_Manage, Fallback='Manage collections'}"
+                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                     Click="Collection_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon x:Name="ManageIcon" Symbol="MoreHorizontal24" FontSize="18" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="RotationButton" Height="36" MinWidth="36" Margin="4,0,0,0" Padding="9,4"
+                     Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                     ToolTip="{localization:Loc Albums_Play, Fallback='Slideshow'}"
+                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                     Click="Collection_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon x:Name="RotationIcon" Symbol="Play24" FontSize="18" />
+              <TextBlock x:Name="RotationLabel" Margin="6,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc Albums_Play, Fallback='Slideshow'}" />
+            </StackPanel>
+          </ui:Button>
+        </StackPanel>
+        <Grid Margin="0,0,6,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition MaxWidth="248" />
+          </Grid.ColumnDefinitions>
+          <ComboBox x:Name="CollectionSource" MinHeight="36" SelectionChanged="Source_SelectionChanged"
+                    MaxDropDownHeight="306" HorizontalContentAlignment="Stretch"
+                    AutomationProperties.Name="{localization:Loc Albums_Source, Fallback='Collection'}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <DockPanel ToolTip="{Binding Label}">
+                  <ui:SymbolIcon Symbol="{Binding Symbol}" FontSize="16" Margin="0,0,8,0" />
+                  <TextBlock Text="{Binding Label}" MaxWidth="180" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
         </Grid>
-        <ComboBox x:Name="SortBox" MinWidth="102" Height="36"
-                  AutomationProperties.Name="{localization:Loc Gallery_Sort, Fallback='Sort by'}"
-                  SelectionChanged="SortBox_SelectionChanged">
-          <ComboBoxItem Content="{localization:Loc Gallery_Name, Fallback=Name}" />
-          <ComboBoxItem Content="{localization:Loc Gallery_Newest, Fallback=Newest}" />
-        </ComboBox>
-        <ui:Button x:Name="SelectButton" MinWidth="80" Margin="10,0,0,0"
-                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}" Click="Select_Click"
-                   AutomationProperties.Name="{Binding ModeLabel}">
-          <StackPanel Orientation="Horizontal">
-            <ui:SymbolIcon Symbol="MultiselectLtr24" FontSize="16" />
-            <TextBlock Text="{Binding ModeLabel}" Margin="6,0,0,0" />
-          </StackPanel>
-        </ui:Button>
-      </StackPanel>
-    </Grid>
+      </DockPanel>
+      <Grid>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+          <RadioButton x:Name="AllFilter" Style="{StaticResource GalleryFilter}" Click="Filter_Click"
+                       Content="{localization:Loc Gallery_All, Fallback=All}" />
+          <RadioButton x:Name="ImageFilter" Style="{StaticResource GalleryFilter}" Click="Filter_Click"
+                       Content="{localization:Loc Gallery_Images, Fallback=Images}" />
+          <RadioButton x:Name="VideoFilter" Style="{StaticResource GalleryFilter}" Click="Filter_Click"
+                       Content="{localization:Loc Gallery_Videos, Fallback=Videos}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <Grid Style="{StaticResource GallerySingleAction}">
+            <ui:Button x:Name="ShuffleButton" Width="36" Height="36" Padding="0" Margin="0,0,6,0"
+                       Click="Shuffle_Click" IsEnabled="{Binding CanUse}"
+                       Style="{DynamicResource WorkbenchIconButtonStyle}"
+                       ToolTip="{localization:Loc Gallery_Shuffle, Fallback='Pick at random'}"
+                       AutomationProperties.Name="{localization:Loc Gallery_Shuffle, Fallback='Pick at random'}">
+              <ui:SymbolIcon Symbol="ArrowShuffle24" FontSize="18" />
+            </ui:Button>
+          </Grid>
+          <ComboBox x:Name="SortBox" MinWidth="102" Height="36"
+                    AutomationProperties.Name="{localization:Loc Gallery_Sort, Fallback='Sort by'}"
+                    SelectionChanged="SortBox_SelectionChanged">
+            <ComboBoxItem Content="{localization:Loc Gallery_Name, Fallback=Name}" />
+            <ComboBoxItem Content="{localization:Loc Gallery_Newest, Fallback=Newest}" />
+          </ComboBox>
+          <ui:Button x:Name="SelectButton" MinWidth="80" Margin="10,0,0,0"
+                     Style="{DynamicResource WorkbenchSecondaryButtonStyle}" Click="Select_Click"
+                     AutomationProperties.Name="{Binding ModeLabel}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="MultiselectLtr24" FontSize="16" />
+              <TextBlock Text="{Binding ModeLabel}" Margin="6,0,0,0" />
+            </StackPanel>
+          </ui:Button>
+        </StackPanel>
+      </Grid>
+    </StackPanel>
 
     <Grid x:Name="GalleryResults" Grid.Row="2" Margin="14,0,10,8">
       <views:GalleryListBox x:Name="GalleryList" Style="{DynamicResource WorkbenchListBoxStyle}"
@@ -139,6 +242,14 @@
                AutomationProperties.Name="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
                SelectionChanged="GalleryList_SelectionChanged"
                PreviewKeyDown="GalleryList_PreviewKeyDown" MouseDoubleClick="GalleryList_MouseDoubleClick">
+        <ListBox.Template>
+          <ControlTemplate TargetType="ListBox">
+            <ScrollViewer Focusable="False" Background="Transparent" CanContentScroll="True"
+                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+              <ItemsPresenter />
+            </ScrollViewer>
+          </ControlTemplate>
+        </ListBox.Template>
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate>
             <views:VirtualizingWrapPanel ItemWidth="248" ItemHeight="178" SizeChanged="Tiles_SizeChanged" />
@@ -234,7 +345,7 @@
       </Grid>
     </Grid>
 
-    <Border Grid.Row="3" Style="{DynamicResource WorkbenchCommandBarStyle}">
+    <Border Grid.Row="3" Style="{DynamicResource WorkbenchCommandBarStyle}" SizeChanged="GalleryFooter_SizeChanged">
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
@@ -256,14 +367,16 @@
           <Grid DockPanel.Dock="Left" Style="{StaticResource GallerySingleAction}">
             <ui:Button x:Name="PreviewButton" IsEnabled="{Binding CanUse}" Margin="0,0,10,0" Click="Preview_Click"
                        Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                       ToolTip="{localization:Loc Gallery_Preview, Fallback=Preview}"
                        AutomationProperties.Name="{localization:Loc Gallery_Preview, Fallback=Preview}">
               <StackPanel Orientation="Horizontal">
                 <ui:SymbolIcon Symbol="FullScreenMaximize24" FontSize="16" />
-                <TextBlock Text="{localization:Loc Gallery_Preview, Fallback=Preview}" Margin="7,0,0,0" />
+                <TextBlock x:Name="PreviewLabel" Text="{localization:Loc Gallery_Preview, Fallback=Preview}" Margin="7,0,0,0" />
               </StackPanel>
             </ui:Button>
           </Grid>
           <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                     ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                      AutomationProperties.LiveSetting="Polite">
             <TextBlock.Style>
               <Style TargetType="TextBlock">
@@ -284,6 +397,17 @@
           <TextBlock VerticalAlignment="Center" MaxWidth="155" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"
                      Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="{Binding Notice}"
                      ToolTip="{Binding Notice}" />
+          <ui:Button x:Name="EditPhotoButton" Visibility="Collapsed" MinWidth="40" Height="40"
+                     IsEnabled="{Binding CanUse}" Margin="0,0,8,0" Padding="10,4" Click="EditPhoto_Click"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     AutomationProperties.Name="{localization:Loc Albums_Edit, Fallback=Edit}"
+                     ToolTip="{localization:Loc Albums_Edit, Fallback=Edit}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="Edit24" FontSize="18" />
+              <TextBlock x:Name="EditPhotoLabel" VerticalAlignment="Center" Margin="6,0,0,0"
+                         Text="{localization:Loc Albums_Edit, Fallback=Edit}" />
+            </StackPanel>
+          </ui:Button>
           <Grid Style="{StaticResource GallerySingleAction}">
             <ui:Button x:Name="CreateButton" MinHeight="40" IsEnabled="{Binding CanUse}"
                        Click="Create_Click" Margin="0,0,10,0" VerticalAlignment="Center"

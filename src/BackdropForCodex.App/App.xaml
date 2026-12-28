@@ -11,32 +11,6 @@
         <ResourceDictionary Source="/BackdropForCodex;component/Themes/WorkbenchTheme.xaml" />
       </ResourceDictionary.MergedDictionaries>
 
-      <!-- A layer sitting behind a window: the backdrop. Monochrome so it reads at 16 px. -->
-      <DrawingImage x:Key="AppIconImage">
-        <DrawingImage.Drawing>
-          <DrawingGroup>
-            <GeometryDrawing Brush="#1E2733">
-              <GeometryDrawing.Geometry>
-                <RectangleGeometry Rect="0,0,32,32" RadiusX="8" RadiusY="8" />
-              </GeometryDrawing.Geometry>
-            </GeometryDrawing>
-            <GeometryDrawing Brush="#4C8DFF">
-              <GeometryDrawing.Geometry>
-                <RectangleGeometry Rect="6,6,15,13" RadiusX="3.5" RadiusY="3.5" />
-              </GeometryDrawing.Geometry>
-            </GeometryDrawing>
-            <GeometryDrawing Brush="#331E2733">
-              <GeometryDrawing.Geometry>
-                <RectangleGeometry Rect="11,12,15,13" RadiusX="3.5" RadiusY="3.5" />
-              </GeometryDrawing.Geometry>
-              <GeometryDrawing.Pen>
-                <Pen Brush="#F4F7FB" Thickness="2" LineJoin="Round" />
-              </GeometryDrawing.Pen>
-            </GeometryDrawing>
-          </DrawingGroup>
-        </DrawingImage.Drawing>
-      </DrawingImage>
-
       <Style x:Key="SectionHeadingStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="16" />
         <Setter Property="FontWeight" Value="SemiBold" />

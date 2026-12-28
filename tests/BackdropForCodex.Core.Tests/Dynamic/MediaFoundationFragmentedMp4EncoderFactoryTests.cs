@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using BackdropForCodex.Core.Dynamic;
 using Xunit;
 
@@ -5,6 +6,45 @@ namespace BackdropForCodex.Core.Tests.Dynamic;
 
 public sealed class MediaFoundationFragmentedMp4EncoderFactoryTests
 {
+    [Fact]
+    public void TransientActivationErrorsDoNotPermanentlyDowngradeTheHardwareTier()
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        var format = H264StreamFormat.For(1920, 1080, 30);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var attempts = new List<bool>();
+            var busy = Marshal.GetExceptionForHR(unchecked((int)0x887A000A), -1); // DXGI_ERROR_WAS_STILL_DRAWING
+            Assert.IsType<COMException>(busy);
+            Assert.Throws<COMException>(() =>
+                factory.CreateUnpreparedWriter<bool>(format, factory.Mode, failedPrefetch: false, continuous =>
+                {
+                    attempts.Add(continuous);
+                    throw busy;
+                }));
+            Assert.Equal([true, false], attempts);
+        }
+
+        Assert.Equal(MediaFoundationEncodingMode.FixedGop, factory.Mode);
+        Assert.True(factory.CreateUnpreparedWriter(format, factory.Mode, false, continuous => continuous));
+    }
+
+    [Fact]
+    public void PlainStartupCanRecoverAndOnlyRepeatedConfigurationFailuresAdvanceTheMode()
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        var format = H264StreamFormat.For(1920, 1080, 30);
+        static bool Create(bool continuous) => continuous ? throw new NotSupportedException() : true;
+        Assert.True(factory.CreateUnpreparedWriter(format, factory.Mode, failedPrefetch: false, Create));
+        Assert.Equal(MediaFoundationEncodingMode.FixedGop, factory.Mode);
+        Assert.Throws<DynamicWallpaperUnavailableException>(() =>
+            factory.CreateUnpreparedWriter(format, factory.Mode, failedPrefetch: true, Create));
+        Assert.Equal(MediaFoundationEncodingMode.RequestKeyFrames, factory.Mode);
+
+        var fallback = H264StreamFormat.For(1280, 720, 15);
+        Assert.False(factory.CreateUnpreparedWriter(fallback, factory.Mode, false, continuous => continuous));
+    }
+
     [Fact]
     public void LateDriverFailuresCannotSkipTheSecondHardwareModeOrUndoAFallback()
     {
@@ -21,6 +61,47 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactoryTests
         Assert.Same(rejected, failure.InnerException);
         _ = factory.RejectMode(MediaFoundationEncodingMode.FixedGop);
         Assert.Equal(MediaFoundationEncodingMode.SystemEncoder, factory.Mode);
+    }
+
+    [Fact]
+    public void SlowLiveHardwareLowersTheTierWithoutBlacklistingTheCodec()
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        var format = H264StreamFormat.For(2560, 1440, 60);
+        var boundary = new MediaFoundationFragmentBoundaryState(60, isPrimary: true);
+        for (var i = 0; i < 90; i++)
+        {
+            boundary.RecordFrame();
+        }
+
+        boundary.MarkLiveGroupPublished();
+        Assert.Equal(30, boundary.PendingFrameCount);
+        boundary.MarkFragmentPublished();
+        var failure = factory.RepeatedGroupTimeout(
+            MediaFoundationEncodingMode.FixedGop, format, boundary.HasPublishedLiveGroup);
+        Assert.Equal(DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure, failure.ReasonCode);
+        Assert.Equal(MediaFoundationEncodingMode.FixedGop, factory.ModeFor(format.Level));
+
+        boundary.ResetForCapturePause();
+        Assert.False(boundary.HasPublishedLiveGroup);
+    }
+
+    [Fact]
+    public void FinalizedFragmentsAloneDoNotProveThatALiveCutWorks()
+    {
+        var factory = new MediaFoundationFragmentedMp4EncoderFactory();
+        var format = H264StreamFormat.For(2560, 1440, 60);
+        var boundary = new MediaFoundationFragmentBoundaryState(60, isPrimary: true);
+        for (var i = 0; i < 90; i++)
+        {
+            boundary.RecordFrame();
+        }
+
+        boundary.MarkFragmentPublished();
+        var failure = factory.RepeatedGroupTimeout(
+            MediaFoundationEncodingMode.FixedGop, format, boundary.HasPublishedLiveGroup);
+        Assert.Equal(DynamicWallpaperCapabilityReasonCode.EncodingFailed, failure.ReasonCode);
+        Assert.Equal(MediaFoundationEncodingMode.RequestKeyFrames, factory.ModeFor(format.Level));
     }
 
     [Fact]
@@ -165,6 +246,72 @@ public sealed class MediaFoundationFragmentedMp4EncoderFactoryTests
         Assert.Equal(0, boundary.PendingFrameCount);
         boundary.ResetForCapturePause();
         Assert.Equal(15, boundary.RequiredFrameCount);
+    }
+
+    [Fact]
+    public void PrimaryCanPublishItsFirstLiveGroupWithoutReopeningTheEncoder()
+    {
+        var boundary = new MediaFoundationFragmentBoundaryState(frameRate: 30, isPrimary: true);
+        for (var frame = 0; frame < 29; frame++)
+        {
+            Assert.False(boundary.RecordFrame());
+        }
+
+        Assert.Throws<InvalidOperationException>(boundary.MarkLiveGroupPublished);
+        Assert.Throws<DynamicWallpaperUnavailableException>(() =>
+            boundary.FlushPendingFragmentForCompletion(() => Assert.Fail("Incomplete first group.")));
+
+        for (var frame = 0; frame < 4; frame++)
+        {
+            Assert.True(boundary.RecordFrame());
+        }
+
+        boundary.ValidateFragmentForPublication(startsWithKeyFrame: true);
+        boundary.MarkLiveGroupPublished();
+        Assert.Equal(3, boundary.PendingFrameCount);
+        var tail = false;
+        boundary.FlushPendingFragmentForCompletion(() => tail = true);
+        Assert.True(tail);
+
+        boundary.ResetForCapturePause();
+        for (var frame = 0; frame < 30; frame++)
+        {
+            boundary.RecordFrame();
+        }
+
+        Assert.Throws<DynamicWallpaperUnavailableException>(() =>
+            boundary.ValidateFragmentForPublication(startsWithKeyFrame: false));
+        boundary.ValidateFragmentForPublication(startsWithKeyFrame: true);
+        boundary.MarkLiveGroupPublished();
+        Assert.Equal(0, boundary.PendingFrameCount);
+    }
+
+    [Fact]
+    public void CompletionCanFlushAFullFirstGroupBeforeItsLiveCutArrives()
+    {
+        var boundary = new MediaFoundationFragmentBoundaryState(frameRate: 60, isPrimary: true);
+        for (var frame = 0; frame < 60; frame++)
+        {
+            boundary.RecordFrame();
+        }
+
+        var calls = 0;
+        boundary.FlushPendingFragmentForCompletion(() => calls++);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void LowerTierRequiresItsShortInitialGroupBeforeLivePublication()
+    {
+        var boundary = new MediaFoundationFragmentBoundaryState(frameRate: 15, isPrimary: false);
+        for (var frame = 0; frame < 15; frame++)
+        {
+            boundary.RecordFrame();
+        }
+
+        Assert.Throws<InvalidOperationException>(boundary.MarkLiveGroupPublished);
+        boundary.MarkFragmentPublished();
+        Assert.Equal(30, boundary.RequiredFrameCount);
     }
 
     [Fact]

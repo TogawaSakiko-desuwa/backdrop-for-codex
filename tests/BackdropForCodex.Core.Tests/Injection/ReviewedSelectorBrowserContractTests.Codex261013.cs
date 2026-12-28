@@ -149,7 +149,8 @@ public sealed partial class ReviewedSelectorBrowserContractTests
             Assert.Equal("none", snapshots["module-fade-1013"].BackgroundImage);
             AssertClear(snapshots, "module-surface-1013");
             AssertClear(snapshots, "module-notice-1013");
-            AssertNative(snapshots, "module-composer-1013", "module-nested-surface-1013",
+            AssertGlass(snapshots, "module-composer-1013");
+            AssertNative(snapshots, "module-nested-surface-1013",
                 "module-wrong-prefix-1013", "module-outside-thread-1013");
             Assert.Equal(original["module-unreviewed-fade-1013"].BackgroundImage,
                 snapshots["module-unreviewed-fade-1013"].BackgroundImage);
@@ -162,7 +163,7 @@ public sealed partial class ReviewedSelectorBrowserContractTests
                 InjectionScriptBuilder.BuildCapabilityDowngrade(
                     Generation, CreateCapabilities(glassAvailable: false, advancedAvailable: false))));
             var downgraded = await ReadSnapshotsAsync(page);
-            AssertNative(downgraded, "module-surface-1013", "module-notice-1013");
+            AssertNative(downgraded, "module-composer-1013", "module-surface-1013", "module-notice-1013");
             Assert.Equal(original["module-fade-1013"].BackgroundImage,
                 downgraded["module-fade-1013"].BackgroundImage);
         });

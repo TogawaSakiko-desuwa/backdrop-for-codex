@@ -122,6 +122,9 @@ jobs:
       - name: Build
         run: dotnet build .\BackdropForCodex.slnx --configuration Release --no-restore
 
+      - name: Verify update signing with one-time test keys
+        run: pwsh -NoProfile -NonInteractive -File .\tools\Test-UpdateManifest.ps1
+
       - name: Run unit tests
         run: >-
           dotnet test .\BackdropForCodex.slnx

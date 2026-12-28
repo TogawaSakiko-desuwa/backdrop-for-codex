@@ -1,7 +1,6 @@
 using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using Wpf.Ui.Appearance;
 using Wpf.Ui.Markup;
@@ -132,7 +131,6 @@ internal static class StaTest
         {
             Source = new Uri("/BackdropForCodex;component/Themes/WorkbenchTheme.xaml", UriKind.Relative),
         });
-        resources["AppIconImage"] = CreateAppIconImage();
         resources["PageHeadingStyle"] = CreateTextStyle(
             fontSize: 28,
             fontWeight: FontWeights.SemiBold,
@@ -183,59 +181,5 @@ internal static class StaTest
         }
 
         return style;
-    }
-
-    private static DrawingImage CreateAppIconImage()
-    {
-        var drawing = new DrawingGroup();
-        drawing.Children.Add(
-            new GeometryDrawing(
-                Brush("#0F6CBD"),
-                pen: null,
-                new RectangleGeometry(
-                    new Rect(0, 0, 32, 32),
-                    radiusX: 7,
-                    radiusY: 7)));
-        drawing.Children.Add(
-            new GeometryDrawing(
-                Brush("#F7FAFF"),
-                pen: null,
-                new RectangleGeometry(
-                    new Rect(5, 6, 22, 18),
-                    radiusX: 3,
-                    radiusY: 3)));
-        drawing.Children.Add(
-            new GeometryDrawing(
-                Brush("#8AB4F8"),
-                pen: null,
-                Geometry.Parse(
-                    "M 5,19 L 12,12 L 17,17 L 21,13 L 27,19 " +
-                    "L 27,24 L 5,24 Z")));
-        drawing.Children.Add(
-            new GeometryDrawing(
-                Brush("#DCEAFF"),
-                pen: null,
-                new EllipseGeometry(
-                    new Point(22, 11),
-                    radiusX: 2.5,
-                    radiusY: 2.5)));
-        drawing.Children.Add(
-            new GeometryDrawing(
-                Brushes.White,
-                pen: null,
-                new RectangleGeometry(
-                    new Rect(10, 26, 12, 2),
-                    radiusX: 1,
-                    radiusY: 1)));
-        drawing.Freeze();
-        return new DrawingImage(drawing);
-    }
-
-    private static SolidColorBrush Brush(string color)
-    {
-        var brush = new SolidColorBrush(
-            (Color)ColorConverter.ConvertFromString(color));
-        brush.Freeze();
-        return brush;
     }
 }

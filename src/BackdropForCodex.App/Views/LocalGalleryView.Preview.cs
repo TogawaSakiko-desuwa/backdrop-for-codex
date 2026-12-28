@@ -82,6 +82,11 @@ public partial class LocalGalleryView
         {
             RequestSelectedMedia();
         }
+
+        if (e.PropertyName is nameof(LocalGalleryViewModel.CanUse) or nameof(LocalGalleryViewModel.Favorites))
+        {
+            UpdateCollectionActions();
+        }
     }
 
     private void RequestSelectedMedia()

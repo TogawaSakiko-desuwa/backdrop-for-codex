@@ -5,19 +5,25 @@ namespace BackdropForCodex.Core.Media;
 /// <summary>Publishes a completed local export without truncating an earlier file during encoding.</summary>
 public static class LocalFileExport
 {
-    private sealed record FileVersion(LocalFileIdentity Identity, long Length, DateTime ModifiedAt);
+    private sealed record FileVersion(LocalFileIdentity Identity, string ResolvedPath, long Length, DateTime ModifiedAt);
 
     public static void Write(
         string path,
         string extension,
         bool overwrite,
         Action<Stream> encode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        LocalFileIdentity? protectedFile = null)
     {
         ArgumentNullException.ThrowIfNull(encode);
         cancellationToken.ThrowIfCancellationRequested();
         var destination = ValidateLocation(path, extension, mustExist: false);
         var original = ReadVersion(destination);
+        if (protectedFile is not null && original?.Identity == protectedFile)
+        {
+            throw new InvalidDataException("Save the edited file separately from its source.");
+        }
+
         if (original is not null && !overwrite)
         {
             throw new IOException("The destination already exists.");
@@ -49,6 +55,31 @@ public static class LocalFileExport
             File.Delete(temporary);
             throw;
         }
+    }
+
+    /// <summary>Check each existing parent before accessing a private local export directory.</summary>
+    public static void ValidateDirectory(string directory)
+    {
+        if (!LocalMediaCatalog.IsLocalPath(directory))
+        {
+            throw new InvalidDataException("Select a local folder.");
+        }
+
+        var path = Path.GetFullPath(directory);
+        WindowsLocalFileIdentity.EnsureInputPathTargetsLocalVolume(path);
+        var attributes = WindowsLocalFileIdentity.ReadAttributesWithoutLinks(path);
+        const FileAttributes excluded = FileAttributes.Device | FileAttributes.Offline | (FileAttributes)0x440000;
+        if ((attributes & (excluded | FileAttributes.Directory)) != FileAttributes.Directory)
+        {
+            throw new InvalidDataException("Select an available local folder.");
+        }
+    }
+
+    /// <summary>Resolve an existing destination, including short DOS aliases, before checking for associated files.</summary>
+    public static string ResolveDestination(string path, string extension)
+    {
+        var destination = ValidateLocation(path, extension, mustExist: false);
+        return ReadVersion(destination)?.ResolvedPath ?? destination;
     }
 
     internal static string ValidateLocation(string path, string extension, bool mustExist)
@@ -85,7 +116,7 @@ public static class LocalFileExport
         {
             using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             var resolved = WindowsLocalFileIdentity.ResolveFinalPath(handle);
-            return new FileVersion(WindowsLocalFileIdentity.Read(handle, resolved),
+            return new FileVersion(WindowsLocalFileIdentity.Read(handle, resolved), resolved,
                 RandomAccess.GetLength(handle), File.GetLastWriteTimeUtc(handle));
         }
         catch (Win32Exception exception)

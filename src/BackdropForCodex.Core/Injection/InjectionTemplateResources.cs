@@ -29,6 +29,9 @@ internal static class InjectionTemplateResources
 
     internal static string AdaptWorkspaceScript => AdaptWorkspaceScriptValue.Value;
 
+    internal static string ReadabilityScript { get; } =
+        ReadRequired("BackdropForCodex.Core.Injection.Templates.Readability.js");
+
     internal static string WallpaperStyleTemplate => WallpaperStyleTemplateValue.Value;
 
     private static string ReadRequired(string resourceName)

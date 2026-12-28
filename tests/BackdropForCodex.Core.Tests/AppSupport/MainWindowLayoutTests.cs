@@ -264,6 +264,7 @@ public sealed partial class MainWindowLayoutTests
     {
         StaTest.Run(() =>
         {
+            var folder = Directory.CreateTempSubdirectory("Backdrop-studio-window-");
             var previous = CultureInfo.CurrentUICulture;
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
             var fixture = MainWindowViewModelTests.CreateLayoutFixture(textProvider: new AppTextProvider());
@@ -271,6 +272,7 @@ public sealed partial class MainWindowLayoutTests
             try
             {
                 window = CreateWindow(fixture);
+                window.StudioFolder = System.IO.Path.Combine(folder.FullName, "Studio");
                 window.Resources.MergedDictionaries.Add(new ResourceDictionary
                 {
                     Source = new Uri("/BackdropForCodex;component/Themes/WorkbenchTheme.xaml", UriKind.Relative),
@@ -282,8 +284,8 @@ public sealed partial class MainWindowLayoutTests
                 var studio = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
                 var model = Assert.IsType<WallpaperStudioViewModel>(studio.DataContext);
                 Assert.Equal(ArtworkPattern.Aurora, model.Pattern.Pattern);
-                Assert.Equal(4, studio.PatternPicker.Items.Count);
-                Assert.Equal(8, studio.PalettePicker.Items.Count);
+                Assert.Equal(8, studio.PatternPicker.Items.Count);
+                Assert.Equal(12, studio.PalettePicker.Items.Count);
                 Assert.False(window.WorkbenchSurface.IsVisible);
                 Assert.False(window.FooterCommandBar.IsVisible);
                 Assert.True(studio.ExportButton.IsVisible);
@@ -294,19 +296,39 @@ public sealed partial class MainWindowLayoutTests
                 var patterns = GetBounds(studio.PatternPicker, studio);
                 Assert.True(artwork.Right <= palette.Left);
                 Assert.True(artwork.Bottom <= patterns.Top);
-                Assert.True(patterns.Right <= palette.Left);
-                Assert.Equal(8, FindVisualDescendants<TextBlock>(studio.PalettePicker)
+                Assert.True(palette.Bottom <= patterns.Top);
+                Assert.True(patterns.Right <= studio.ActualWidth + 1);
+                Assert.Equal(8, FindVisualDescendants<TextBlock>(studio.PatternPicker)
+                    .Count(label => label.IsVisible && model.Patterns.Any(p => p.Name == label.Text)));
+                Assert.Equal(studio.PaletteName.IsVisible ? 0 : 12, FindVisualDescendants<TextBlock>(studio.PalettePicker)
                     .Count(label => label.IsVisible && model.Palettes.Any(p => p.Name == label.Text)));
-                Assert.Equal(8, FindVisualDescendants<Border>(studio.PalettePicker)
-                    .Count(sample => sample.Background is LinearGradientBrush && sample.Height == 42));
+                Assert.Equal(model.Palette.Name, studio.PaletteName.Text);
+                Assert.Equal(12, FindVisualDescendants<Border>(studio.PalettePicker)
+                    .Count(sample => sample.Background is LinearGradientBrush && sample.Height >= 24));
+                Assert.Empty(FindVisualDescendants<ScrollViewer>(studio.PalettePicker));
+                Assert.Empty(FindVisualDescendants<ScrollViewer>(studio.PatternPicker));
                 studio.PaletteScroll.ScrollToBottom();
                 ArrangeWindow(window, width, height);
                 Assert.True(GetBounds(studio.BrightnessSlider, studio).Bottom <= palette.Bottom + 1);
                 Assert.True(studio.ArtworkFrame.ActualWidth > 300);
+                Assert.False(studio.UndoButton.IsEnabled);
                 studio.VaryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var recipe = model.Recipe;
                 Assert.Equal(1, recipe.Variation);
+                studio.UndoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(0, model.Recipe.Variation);
+                studio.RedoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(recipe, model.Recipe);
+                studio.EnlargeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                ArrangeWindow(window, width, height);
+                Assert.False(studio.PatternPicker.IsVisible);
+                Assert.False(studio.PaletteScroll.IsVisible);
+                Assert.True(studio.ArtworkFrame.ActualWidth > artwork.Width);
+                Assert.True(studio.CloseLargePreview());
+                Assert.False(studio.CloseLargePreview());
                 studio.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                AnswerStudioDialog(window, "Project_KeepTitle", Wpf.Ui.Controls.ContentDialogResult.Primary);
+                PumpGalleryUntil(() => window.StudioHost.Content is null);
                 Assert.Null(window.StudioHost.Content);
                 Assert.False(model.CanEdit);
                 Assert.True(window.WorkbenchSurface.IsVisible);
@@ -314,6 +336,8 @@ public sealed partial class MainWindowLayoutTests
                 Assert.True(Core.Settings.SettingsV3Comparer.DurableEquals(
                     draft, fixture.ViewModel.ConfigurationState.Draft));
                 window.PreviewView.OpenStudioButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                AnswerStudioDialog(window, "Project_RecoverTitle", Wpf.Ui.Controls.ContentDialogResult.Primary);
+                PumpGalleryUntil(() => window.StudioHost.Content is WallpaperStudioView);
                 var reopened = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
                 Assert.Equal(recipe, Assert.IsType<WallpaperStudioViewModel>(reopened.DataContext).Recipe);
             }
@@ -321,7 +345,40 @@ public sealed partial class MainWindowLayoutTests
             {
                 CultureInfo.CurrentUICulture = previous;
                 CloseWindow(window, fixture);
+                folder.Delete(recursive: true);
             }
+        });
+    }
+
+    [Fact]
+    public void StudioHistoryGroupsSliderDragsAndKeepsOriginalAndOutputSize()
+    {
+        StaTest.Run(() =>
+        {
+            var original = ArtworkRecipe.For(ArtworkPattern.Lake);
+            using var studio = new WallpaperStudioViewModel(new AppTextProvider(), original, ArtworkSize.Sizes[0]);
+            StaTest.PumpUntil(() => studio.PreviewReady.IsCompleted);
+            var image = studio.OriginalPreview;
+            Assert.NotNull(image);
+            Assert.False(studio.CanCompare);
+            studio.BeginAdjustment();
+            studio.Hue = 12;
+            studio.Hue = 37;
+            studio.EndAdjustment();
+            Assert.True(studio.CanCompare);
+            studio.Size = ArtworkSize.Sizes[^1];
+            studio.Undo();
+            Assert.Equal(ArtworkSize.Sizes[0], studio.Size);
+            Assert.Equal(37, studio.Hue);
+            studio.Undo();
+            Assert.Equal(original, studio.Recipe);
+            Assert.False(studio.CanUndo);
+            Assert.False(studio.CanCompare);
+            studio.Redo();
+            Assert.Equal(37, studio.Hue);
+            studio.Brightness = -5;
+            Assert.False(studio.CanRedo);
+            Assert.Same(image, studio.OriginalPreview);
         });
     }
 
@@ -342,24 +399,28 @@ public sealed partial class MainWindowLayoutTests
                 try
                 {
                     window = CreateWindow(fixture);
+                    window.StudioFolder = System.IO.Path.Combine(folder.FullName, "Studio");
                     ArrangeWindow(window, width: 1360, height: 865);
                     fixture.ViewModel.SelectMedia(file);
                     var draft = fixture.ViewModel.ConfigurationState.Draft;
-                    var expected = initial;
-                    for (var reopen = 0; reopen < 2; reopen++)
-                    {
-                        var open = window.LibraryPane.ExpandedStudioButton;
-                        open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        PumpGalleryUntil(() => window.StudioHost.Content is WallpaperStudioView);
-                        var view = Assert.IsType<WallpaperStudioView>(window.StudioHost.Content);
-                        var model = Assert.IsType<WallpaperStudioViewModel>(view.DataContext);
-                        Assert.Equal(expected, model.Recipe);
-                        Assert.Equal(size, model.Size);
-                        model.Palette = model.Palettes[(int)ArtworkPalette.Forest];
-                        expected = initial with { Palette = ArtworkPalette.Forest };
-                        view.BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                        Assert.True(Core.Settings.SettingsV3Comparer.DurableEquals(draft, fixture.ViewModel.ConfigurationState.Draft));
-                    }
+                    var open = window.LibraryPane.ExpandedStudioButton;
+                    open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    PumpGalleryUntil(() => window.StudioHost.Content is WallpaperStudioView);
+                    var model = StudioModel(window);
+                    Assert.Equal(initial, model.Recipe);
+                    Assert.Equal(size, model.Size);
+                    model.Palette = model.Palettes[(int)ArtworkPalette.Forest];
+                    ActiveStudio(window).BackButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    AnswerStudioDialog(window, "Project_KeepTitle", Wpf.Ui.Controls.ContentDialogResult.Primary);
+                    PumpGalleryUntil(() => window.StudioHost.Content is null);
+                    Assert.True(Core.Settings.SettingsV3Comparer.DurableEquals(draft, fixture.ViewModel.ConfigurationState.Draft));
+
+                    open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    AnswerStudioDialog(window, "Project_RecoverTitle", Wpf.Ui.Controls.ContentDialogResult.Primary);
+                    PumpGalleryUntil(() => window.StudioHost.Content is WallpaperStudioView);
+                    Assert.Equal(initial with { Palette = ArtworkPalette.Forest }, StudioModel(window).Recipe);
+                    Assert.Equal(size, StudioModel(window).Size);
+                    Assert.True(Core.Settings.SettingsV3Comparer.DurableEquals(draft, fixture.ViewModel.ConfigurationState.Draft));
                 }
                 finally
                 {
@@ -955,6 +1016,44 @@ public sealed partial class MainWindowLayoutTests
                     CloseWindow(window, fixture);
                 }
             });
+    }
+
+    [Fact]
+    public void SidebarKeepsItsScrollTracksAndHonorsTheWindowsAccessibilityPreference()
+    {
+        StaTest.Run(() =>
+        {
+            var fixture = MainWindowViewModelTests.CreateLayoutFixture();
+            MainWindow? window = null;
+            try
+            {
+                window = CreateWindow(fixture);
+                ArrangeWindow(window, 1100, 620);
+                var library = window.LibraryPane;
+                var bars = FindVisualDescendants<ScrollBar>(library)
+                    .Where(bar => bar.Orientation == Orientation.Vertical)
+                    .ToArray();
+                Assert.True(bars.Length >= 2);
+                window.IsWorkbenchHighContrast = false;
+                window.UpdateLayout();
+                var width = library.ProfilesSection.ActualWidth;
+                foreach (var bar in bars)
+                {
+                    var owner = Assert.IsType<ScrollViewer>(bar.TemplatedParent);
+                    var idle = !owner.IsKeyboardFocusWithin && !owner.IsMouseOver && !bar.IsMouseCaptureWithin;
+                    Assert.Equal(library.AutoHideScrollBars && idle ? 0d : 1d, bar.Opacity);
+                }
+
+                window.IsWorkbenchHighContrast = true;
+                window.UpdateLayout();
+                Assert.All(bars, bar => Assert.Equal(1d, bar.Opacity));
+                Assert.Equal(width, library.ProfilesSection.ActualWidth);
+            }
+            finally
+            {
+                CloseWindow(window, fixture);
+            }
+        });
     }
 
     [Fact]
@@ -1605,7 +1704,9 @@ public sealed partial class MainWindowLayoutTests
     private static MainWindow CreateWindow(
         (MainWindowViewModel ViewModel, IAppTextProvider Text) fixture,
         bool showActivated = false,
-        string? stableImportPath = null)
+        string? stableImportPath = null,
+        ReleaseHighlights? highlights = null,
+        bool skipStartupHighlights = false)
     {
         var window = new MainWindow(
             fixture.ViewModel,
@@ -1613,6 +1714,8 @@ public sealed partial class MainWindowLayoutTests
             new DiagnosticReportService())
         {
             StableImportPath = stableImportPath,
+            Highlights = highlights,
+            SkipStartupHighlights = skipStartupHighlights,
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -10000,
             Top = -10000,

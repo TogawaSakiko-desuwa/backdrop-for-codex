@@ -46,6 +46,15 @@ public interface IEncodedWallpaperPageSink : IAsyncDisposable
         CancellationToken cancellationToken = default);
 }
 
+// Only the verified session wrapper may defer normal cleanup of a failed source.
+// Standalone streams and failed page operations always clean up immediately.
+internal interface IVerifiedWallpaperRecoverySink
+{
+    bool SupportsFrameHold { get; }
+
+    Task<bool> TryHoldFrameAsync(long generation, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// Executes the owned MediaSource expressions against an already verified Codex page. The sink
 /// borrows the page and never closes its browser or CDP connection.
@@ -236,6 +245,7 @@ public sealed class EncodedWallpaperPageStreamLease :
     private Task _completion = Task.CompletedTask;
     private long _lastAcknowledgedKeyFrameSequence;
     private long _lastAcknowledgedSegmentSequence;
+    private bool _sourceInterrupted;
     private bool _domCleanupConfirmed;
     private bool _bufferDisposed;
     private bool _sinkDisposed;
@@ -351,7 +361,19 @@ public sealed class EncodedWallpaperPageStreamLease :
             initialKeyFrameSequence: 0);
         try
         {
-            await buffer.WaitForStartupAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await buffer.WaitForStartupAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (DynamicWallpaperUnavailableException failure) when (
+                IsNativeStreamFailure(failure) && sink is IVerifiedWallpaperRecoverySink)
+            {
+                // This candidate has not touched the page. A generation-wide
+                // cleanup would remove the previous tier's held frame.
+                lease._domCleanupConfirmed = true;
+                throw;
+            }
+
             var prepared = await sink
                 .PrepareAsync(options, buffer.Descriptor, cancellationToken)
                 .ConfigureAwait(false);
@@ -571,11 +593,58 @@ public sealed class EncodedWallpaperPageStreamLease :
         }
     }
 
+    internal static bool IsNativeStreamFailure(Exception? failure) =>
+        failure is DynamicWallpaperUnavailableException
+        {
+            ReasonCode: DynamicWallpaperCapabilityReasonCode.PrimaryRenderTierUnavailable or
+                DynamicWallpaperCapabilityReasonCode.FallbackRenderTierUnavailable or
+                DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure or
+                DynamicWallpaperCapabilityReasonCode.EncodingFailed or
+                DynamicWallpaperCapabilityReasonCode.HardwareEncoderUnavailable or
+                DynamicWallpaperCapabilityReasonCode.CodecUnavailable,
+        };
+
+    internal async ValueTask<bool> TryHoldFrameForRecoveryAsync(CancellationToken cancellationToken)
+    {
+        if (!_completion.IsFaulted || !_sourceInterrupted ||
+            _sink is not IVerifiedWallpaperRecoverySink sink)
+        {
+            return false;
+        }
+
+        await _pageGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ThrowIfDisposalRequested();
+            return await sink.TryHoldFrameAsync(Generation, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _pageGate.Release();
+        }
+    }
+
+    private async ValueTask<EncodedWallpaperSegment?> ReadForPlaybackAsync()
+    {
+        try
+        {
+            return await _buffer.ReadAsync(_stop.Token).ConfigureAwait(false);
+        }
+        catch (DynamicWallpaperUnavailableException failure) when (
+            IsNativeStreamFailure(failure) && _sink is IVerifiedWallpaperRecoverySink { SupportsFrameHold: true })
+        {
+            // Every previous append, including transfer-session detachment, was
+            // acknowledged. No late page write can reach the replacement stream.
+            _sourceInterrupted = true;
+            throw;
+        }
+    }
+
     private async Task PumpAsync()
     {
         try
         {
-            while (await _buffer.ReadAsync(_stop.Token).ConfigureAwait(false) is { } segment)
+            while (await ReadForPlaybackAsync().ConfigureAwait(false) is { } segment)
             {
                 await _pageGate.WaitAsync(_stop.Token).ConfigureAwait(false);
                 try
@@ -610,7 +679,7 @@ public sealed class EncodedWallpaperPageStreamLease :
         }
         finally
         {
-            if (!_stop.IsCancellationRequested)
+            if (!_stop.IsCancellationRequested && !_sourceInterrupted)
             {
                 await CleanupRetainedResourcesAsync().ConfigureAwait(false);
             }

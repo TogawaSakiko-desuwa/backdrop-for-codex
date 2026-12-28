@@ -1,6 +1,7 @@
 <ui:FluentWindow x:Class="BackdropForCodex.App.MainWindow"
                  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:appearance="clr-namespace:BackdropForCodex.App.Services.Appearance"
                  xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                   xmlns:viewModels="clr-namespace:BackdropForCodex.App.ViewModels"
@@ -59,19 +60,36 @@
         </Style>
       </ui:TitleBar.Resources>
       <ui:TitleBar.Icon>
-        <ui:ImageIcon Source="{StaticResource AppIconImage}" />
+        <ui:ImageIcon Source="{x:Static appearance:AppIcon.Small}" RenderOptions.BitmapScalingMode="HighQuality" />
       </ui:TitleBar.Icon>
       <ui:TitleBar.TrailingContent>
-        <ui:Button x:Name="SettingsButton" Width="38"
-                   Height="34"
-                   Margin="0,0,8,0"
-                   Style="{DynamicResource WorkbenchIconButtonStyle}"
-                   ToolTip="{localization:Loc Action_Settings, Fallback=Settings}"
-                   AutomationProperties.Name="{localization:Loc Action_Settings, Fallback=Settings}"
-                   IsEnabled="{Binding CanOpenSettings}"
-                   Click="Settings_Click">
-          <ui:SymbolIcon Symbol="Settings24" />
-        </ui:Button>
+        <StackPanel x:Name="SettingsActions" Orientation="Horizontal" IsEnabled="{Binding CanOpenSettings}"
+                    SizeChanged="SettingsActions_SizeChanged">
+          <ui:Button x:Name="UpdateNoticeButton" Height="34" Margin="0,0,4,0" Visibility="Collapsed"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     AutomationProperties.LiveSetting="Polite"
+                     Click="UpdateNotice_Click" />
+          <ui:Button x:Name="SwitchingButton" MinWidth="38" Height="34" Padding="8,4" Margin="0,0,4,0" Visibility="Collapsed"
+                     Style="{DynamicResource WorkbenchIconButtonStyle}"
+                     ToolTip="{localization:Loc SmartEditor_Title, Fallback='Auto switch'}"
+                     AutomationProperties.Name="{localization:Loc SmartEditor_Title, Fallback='Auto switch'}"
+                     Click="Switching_Click">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="CalendarClock24" FontSize="18" />
+              <TextBlock x:Name="SwitchingLabel" Margin="8,0,0,0" VerticalAlignment="Center"
+                         Text="{localization:Loc SmartEditor_Title, Fallback='Auto switch'}" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="SettingsButton" Width="38"
+                     Height="34"
+                     Margin="0,0,8,0"
+                     Style="{DynamicResource WorkbenchIconButtonStyle}"
+                     ToolTip="{localization:Loc Action_Settings, Fallback=Settings}"
+                     AutomationProperties.Name="{localization:Loc Action_Settings, Fallback=Settings}"
+                     Click="Settings_Click">
+            <ui:SymbolIcon Symbol="Settings24" />
+          </ui:Button>
+        </StackPanel>
       </ui:TitleBar.TrailingContent>
     </ui:TitleBar>
 
@@ -290,8 +308,10 @@
                                         FocusY="{Binding FocusY}"
                                         CanAdjustFocus="{Binding CanAdjustFocus}"
                                         IsPlaybackPaused="{Binding DataContext.IsPaused, RelativeSource={RelativeSource AncestorType={x:Type ui:FluentWindow}}}"
-                                        DarkOverlay="{Binding DarkOverlay}"
-                                        LightOverlay="{Binding LightOverlay}"
+                                        Appearance="{Binding Appearance}"
+                                        SharedBlur="{Binding SharedGlass.BlurPx}"
+                                        DarkOverlay="{Binding EffectiveDarkOverlay}"
+                                        LightOverlay="{Binding EffectiveLightOverlay}"
                                         FocusChangeRequested="PreviewView_FocusChangeRequested" />
           </Border>
           </Grid>
@@ -330,6 +350,7 @@
         <views:WallpaperInspectorView x:Name="InspectorPane"
                                       DataContext="{Binding Editor}"
                                       ChooseMediaRequested="ChooseMedia_Click"
+                                      EditWallpaperRequested="EditWallpaper_Click"
                                       ClearMediaRequested="ClearMedia_Click"
                                       CenterFocusRequested="CenterFocus_Click" />
       </Border>
@@ -559,7 +580,7 @@
       </Grid>
     </Border>
 
-    <ContentControl x:Name="StudioHost" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="30"
+    <ContentControl x:Name="StudioHost" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="40"
                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                     Focusable="False" Visibility="Collapsed" />
 
@@ -599,6 +620,7 @@
                           VerticalAlignment="Bottom"
                           Margin="24,24,24,88" />
     <ui:ContentDialogHost x:Name="DialogHost"
+                          Panel.ZIndex="60"
                           Grid.Row="0"
                           Grid.RowSpan="3"
                           IsDisableSiblingsEnabled="False" />

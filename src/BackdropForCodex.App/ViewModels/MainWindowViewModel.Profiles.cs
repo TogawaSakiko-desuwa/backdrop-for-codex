@@ -29,10 +29,11 @@ public sealed partial class MainWindowViewModel
 
         var current = new ReadabilityPreset(
             _text.GetString("ProfileLibrary_Current"),
-            Editor.PanelOpacity,
-            Editor.BlurPx,
-            Editor.DarkOverlay,
-            Editor.LightOverlay);
+            Editor.SharedGlass.Opacity,
+            Editor.SharedGlass.BlurPx,
+            Editor.EffectiveDarkOverlay,
+            Editor.EffectiveLightOverlay,
+            Editor.Appearance);
         return [current, .. Editor.Presets];
     }
 
@@ -51,6 +52,7 @@ public sealed partial class MainWindowViewModel
                 BlurPx = look.BlurPx,
                 DarkOverlay = look.DarkOverlay,
                 LightOverlay = look.LightOverlay,
+                Appearance = look.Appearance,
             }
             : profile).ToArray();
 

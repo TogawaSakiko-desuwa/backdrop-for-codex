@@ -6,6 +6,20 @@ namespace BackdropForCodex.Core.Injection;
 /// </summary>
 internal static class InjectionMediaScriptModule
 {
+    internal static string BuildFreeze(long generation)
+    {
+        EnsureGeneration(generation);
+        return $$"""
+            (() => {
+              const state = globalThis[{{System.Text.Json.JsonSerializer.Serialize(InjectionOwnershipContract.StateProperty)}}];
+              try {
+                return !!state && state.generation === {{generation}} && !state.cleaned &&
+                  state.freezeTransition?.() === true;
+              } catch { return false; }
+            })()
+            """;
+    }
+
     // The expected byte length rejects a selection that no longer matches the prepared metadata.
     // The activation counter prevents an older asynchronous load from claiming readiness later.
     internal static string BuildActivateMedia(long generation)
@@ -129,6 +143,7 @@ internal static class InjectionMediaScriptModule
                 state.mediaReady = true;
                 state.lastHeartbeat = Date.now();
                 {{InjectionStyleScriptModule.StartSurfaceTracking}}
+                state.startTransition?.();
                 state.startRuntime();
                 return { applied: true, generation: {{generation}}, mediaKind: state.mediaKind };
               });

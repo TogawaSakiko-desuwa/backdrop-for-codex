@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using BackdropForCodex.App.Services.Preferences;
 using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Dynamic;
 using BackdropForCodex.Core.Runtime;
@@ -66,13 +67,8 @@ public sealed record DiagnosticEnvironmentSnapshot(
 {
     public static DiagnosticEnvironmentSnapshot CreateCurrent()
     {
-        var version = typeof(DiagnosticEnvironmentSnapshot).Assembly
-            .GetName()
-            .Version?
-            .ToString(3) ?? "0.0.0";
-
         return new DiagnosticEnvironmentSnapshot(
-            version,
+            AppStoragePaths.ProductVersion,
             Environment.OSVersion.Version.ToString(),
             RuntimeInformation.ProcessArchitecture.ToString(),
             RuntimeInformation.FrameworkDescription);

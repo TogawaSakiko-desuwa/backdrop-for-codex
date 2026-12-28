@@ -150,15 +150,20 @@ the wallpaper is the only thing in the window that is allowed to be loud.
 
 ### Wallpaper studio
 
-Keep the [original studio layout](docs/images/backdrop-preview-studio.png) across
-window sizes. The large canvas sits above a single row of four pattern tiles.
-Eight palettes occupy two columns on the right, followed by hue and brightness.
-Keep size and Save and use in the top action row. Allow the palette panel to
-scroll on short screens. The image is the preview for every adjustment.
+Keep the canvas, inspector and footer in place when switching between patterns
+and local files. Use [the studio timeline](docs/images/v1.7-studio-en-US.png)
+for trimming and focus keys. Frame, Color and Motion expose controls relevant
+to the selected media. The source name yields space to the tools in a narrow
+window. Size, Export and Use in profile stay in the footer. Allow the inspector
+to scroll on short screens. The image is the preview for every adjustment.
+
+The upgrade dialog offers three visual destinations. Each card opens its
+feature directly. Keep version details and longer instructions in Settings
+and the documentation. Use explicit choices for recovery and destructive actions.
 
 ### Media and profile libraries
 
-Use the [gallery grid](docs/images/backdrop-preview-gallery.png) for browsing
+Use the [gallery grid](docs/images/v1.7-gallery-en-US.png) for browsing
 multiple files and organizing profiles. Keep thumbnail proportions consistent,
 let search and selection share the available space, and expose batch actions
 when there is a selection. Actions stay within the library so the editor
@@ -169,8 +174,9 @@ retains its three columns.
 - Group captions 12 DIP semibold in the secondary color. Labels 13 DIP regular, values
   13 DIP secondary, right aligned. Sliders are native Fluent with 1 percent keyboard
   steps.
-- Readability holds panel opacity, background blur, and the dark and light theme
-  overlays. Composition holds media fit and, for Crop to fill, the crop focus with a
+- [Readability](docs/images/v1.7-workbench-en-US.png) groups presets, Auto adjust,
+  panel opacity, blur and separate theme overlays. Let each panel inherit the
+  global values. Composition holds media fit and, for Crop to fill, the crop focus with a
   Center button. The focus hint is a tooltip on that row.
 - The optional [page switcher](docs/images/backdrop-preview-regions.png) lives
   in Wallpaper. Show the global selection and Home and Conversation pickers

@@ -374,8 +374,10 @@ public sealed class EncodedWallpaperPageStreamLeaseTests
 
         buffer.Complete();
 
+        // The cleanup contract has its own two-second deadline. As in the other
+        // pump tests, the test harness must outlive it to observe the actual fault.
         var thrown = await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(() =>
-            lease.Completion.WaitAsync(TimeSpan.FromSeconds(1)));
+            lease.Completion.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(
             DynamicWallpaperPageSessionFailureKind.CleanupNotProven,
             thrown.FailureKind);
@@ -384,9 +386,11 @@ public sealed class EncodedWallpaperPageStreamLeaseTests
         Assert.Equal(failure.HResult, thrown.PrimaryDiagnosticHResult);
         Assert.Null(thrown.InnerException);
         Assert.Equal(0, sink.DisposeCount);
+        Assert.Single(sink.Events, item => item == "cleanup:51");
 
         await lease.DisposeAsync();
 
+        Assert.Equal(2, sink.Events.Count(item => item == "cleanup:51"));
         Assert.Equal(1, sink.DisposeCount);
     }
 

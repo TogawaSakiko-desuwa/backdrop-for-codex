@@ -4,7 +4,7 @@ using System.Windows.Media.Imaging;
 
 namespace BackdropForCodex.App.Services.Studio;
 
-internal static class ArtworkRenderer
+internal static partial class ArtworkRenderer
 {
     // All geometry uses normalized coordinates. Preview, thumbnail and export render the
     // same composition. The last pass dithers the 8-bit channels to avoid broad colour bands.
@@ -13,12 +13,33 @@ internal static class ArtworkRenderer
         int width,
         int height,
         CancellationToken cancellationToken = default)
+        => RenderFrame(recipe, width, height, default, cancellationToken);
+
+    internal static BitmapSource RenderFrame(
+        ArtworkRecipe recipe, int width, int height, MotionFrame frame, CancellationToken cancellationToken = default)
     {
-        recipe.Validate();
+        ValidateSize(width, height);
+        var pixels = GC.AllocateUninitializedArray<int>(checked(width * height));
+        DrawPixels(recipe, width, height, frame, pixels, cancellationToken);
+        var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
+        result.Freeze();
+        return result;
+    }
+
+    private static void ValidateSize(int width, int height)
+    {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(width, 3840);
         ArgumentOutOfRangeException.ThrowIfLessThan(height, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(height, 2160);
+    }
+
+    internal static void DrawPixels(
+        ArtworkRecipe recipe, int width, int height, MotionFrame frame, int[] pixels, CancellationToken cancellationToken)
+    {
+        recipe.Validate();
+        ValidateSize(width, height);
+        ArgumentOutOfRangeException.ThrowIfLessThan(pixels.Length, width * height);
         cancellationToken.ThrowIfCancellationRequested();
 
         var palette = ArtworkColors.From(recipe.Palette, recipe.Hue);
@@ -27,10 +48,9 @@ internal static class ArtworkRenderer
         var columns = new Column[width];
         for (var i = 0; i < width; i++)
         {
-            columns[i] = new Column(recipe.Pattern, (i + 0.5f) / width, phase);
+            columns[i] = new Column(recipe.Pattern, (i + 0.5f) / width, phase, frame);
         }
 
-        var pixels = GC.AllocateUninitializedArray<int>(checked(width * height));
         var options = new ParallelOptions
         {
             CancellationToken = cancellationToken,
@@ -48,10 +68,14 @@ internal static class ArtworkRenderer
                 ref readonly var column = ref columns[i];
                 var color = recipe.Pattern switch
                 {
-                    ArtworkPattern.Ridges => Ridges(column, y, aspect, palette),
+                    ArtworkPattern.Ridges => Ridges(column, y, aspect, palette, frame),
                     ArtworkPattern.Silk => Silk(column, y, palette),
-                    ArtworkPattern.Aurora => Aurora(column, y, aspect, palette),
-                    ArtworkPattern.Orbit => Orbit(column, y, aspect, palette),
+                    ArtworkPattern.Aurora => Aurora(column, y, aspect, palette, frame),
+                    ArtworkPattern.Orbit => Orbit(column, y, aspect, palette, frame),
+                    ArtworkPattern.Lake => Lake(column, y, aspect, palette, frame),
+                    ArtworkPattern.Washi => Washi(column, y, aspect, palette, frame),
+                    ArtworkPattern.Bloom => Bloom(column, y, aspect, palette),
+                    ArtworkPattern.Prism => Prism(column, y, aspect, palette, frame),
                     _ => throw new ArgumentOutOfRangeException(nameof(recipe)),
                 };
 
@@ -60,9 +84,6 @@ internal static class ArtworkRenderer
             }
         });
         cancellationToken.ThrowIfCancellationRequested();
-        var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, width * 4);
-        result.Freeze();
-        return result;
     }
 
     // Expensive ridge noise and curve intersections depend only on x. Compute them once
@@ -79,7 +100,7 @@ internal static class ArtworkRenderer
         internal readonly float E;
         internal readonly float F;
 
-        internal Column(ArtworkPattern pattern, float x, float phase)
+        internal Column(ArtworkPattern pattern, float x, float phase, in MotionFrame frame)
         {
             X = x;
             Center = 0.66f + 0.2f * MathF.Sin(phase * 0.63f);
@@ -88,6 +109,8 @@ internal static class ArtworkRenderer
             switch (pattern)
             {
                 case ArtworkPattern.Ridges:
+                    Center += 0.055f * frame.Sine;
+                    Level += 0.033f * frame.Cosine;
                     A = 0.46f + 0.045f * MathF.Sin(9 * x + phase) + Terrain(t, 3) * 0.10f;
                     B = 0.49f + x * 0.14f + Terrain(t, 5) * 0.125f;
                     C = 0.75f - x * 0.23f + Terrain(t, 7) * 0.12f;
@@ -96,34 +119,84 @@ internal static class ArtworkRenderer
                     F = 0.78f + x * x * 0.48f + Terrain(t, 15) * 0.072f;
                     break;
                 case ArtworkPattern.Silk:
-                    A = 0.43f + MathF.Sin(x * 4.35f + 0.35f + phase) * 0.26f;
-                    B = 0.52f + MathF.Sin(x * 5.2f - 0.77f + phase) * 0.32f;
-                    C = 0.65f - MathF.Cos(x * 3.7f - 0.8f + phase) * 0.34f;
-                    D = 0.55f + MathF.Cos(x * 4.5f - 0.3f + 0.4f * phase) * 0.32f;
-                    E = 0.31f + MathF.Cos(x * 3.0f + 0.85f + phase) * 0.26f;
-                    F = 0.5f + 0.48f * MathF.Sin(x * 4.7f + phase);
+                    A = 0.43f + MathF.Sin(x * 4.35f + 0.35f + phase + 0.48f * frame.Cosine) * 0.26f;
+                    B = 0.52f + MathF.Sin(x * 5.2f - 0.77f + phase + 0.45f * frame.Sine) * 0.32f;
+                    C = 0.65f - MathF.Cos(x * 3.7f - 0.8f + phase - 0.55f * frame.Cosine) * 0.34f;
+                    D = 0.55f + MathF.Cos(x * 4.5f - 0.3f + 0.4f * phase - 0.6f * frame.Sine) * 0.32f;
+                    E = 0.31f + MathF.Cos(x * 3.0f + 0.85f + phase + 0.4f * frame.Swell) * 0.26f;
+                    F = 0.5f + 0.48f * MathF.Sin(x * 4.7f + phase + 1.8f * frame.Sine);
                     break;
                 case ArtworkPattern.Aurora:
                     A = 0.26f + 0.16f * MathF.Sin(6.6f * x + phase - 0.6f)
-                        + 0.026f * MathF.Sin(24 * x + phase);
-                    B = 0.40f + 0.13f * MathF.Cos(8.4f * x + phase + 0.6f);
+                        + 0.026f * MathF.Sin(24 * x + phase - 1.8f * frame.Sine)
+                        + 0.072f * frame.Amount * MathF.Sin(11 * x + frame.Angle);
+                    B = 0.40f + 0.13f * MathF.Cos(8.4f * x + phase + 0.6f - frame.Cosine);
                     C = 0.57f + 0.06f * MathF.Sin(7 * x + phase) + Terrain(t, 15) * 0.09f;
                     D = 0.635f + 0.08f * MathF.Sin(6 * x + phase - 2.3f) + Terrain(t, 17) * 0.07f;
-                    E = 0.6f + 0.20f * Noise(t * 34, 3) + 0.18f * Noise(t * 120, 5)
-                        + 0.14f * Noise(t * 360, 8);
-                    F = 0.58f + 0.35f * MathF.Cos(9 * x + phase - 1.3f);
+                    E = 0.6f + 0.20f * Noise(t * 34 + 4 * frame.Sine, 3) + 0.18f * Noise(t * 120 + 6 * frame.Sine, 5)
+                        + 0.14f * Noise(t * 360 - 8 * frame.Cosine, 8);
+                    F = 0.58f + 0.35f * MathF.Cos(9 * x + phase - 1.3f + 0.77f * frame.Cosine);
                     break;
                 case ArtworkPattern.Orbit:
                     A = 0.48f + 0.13f * MathF.Cos(phase);
                     B = 0.56f + 0.13f * MathF.Sin(phase + 0.6f);
-                    C = MathF.Sin(0.38f + 0.3f * MathF.Sin(phase));
-                    D = MathF.Cos(0.38f + 0.3f * MathF.Sin(phase));
+                    C = MathF.Sin(0.38f + 0.3f * MathF.Sin(phase) + frame.Sine * 0.16f);
+                    D = MathF.Cos(0.38f + 0.3f * MathF.Sin(phase) + frame.Sine * 0.16f);
+                    break;
+                case ArtworkPattern.Lake:
+                    // Keep the noise origin small so adjacent 4K samples remain distinct
+                    // even for the largest variation IDs in a saved recipe.
+                    t = x + 17 * MathF.Sin(0.37f * phase);
+                    Center = 0.65f + 0.18f * MathF.Sin(phase);
+                    Level = 0.255f + 0.061f * MathF.Sin(0.58f * phase);
+                    var bank = MathF.Abs(x - Center);
+                    A = 0.531f - 0.25f * bank + 0.12f * Terrain(t, 7);
+                    B = 0.571f - 0.24f * bank + 0.076f * Terrain(t, 9);
+                    var slope = 0.628f - 0.50f * bank * bank + 0.042f * Terrain(t, 13);
+                    var woodland = 1 - Smooth(0.56f, 0.59f, slope);
+                    C = slope - woodland * (Pines(t, 99) * (0.027f + 0.078f * bank) + Pines(t, 223) * 0.02f);
+                    D = 0.57f - x * 0.76f + 0.05f * MathF.Sin(phase + x * 6.5f);
+                    E = 1.2f * frame.Amount * MathF.Cos(frame.Angle * 2 + x * 9.4f);
+                    break;
+                case ArtworkPattern.Washi:
+                    t = x + 17 * MathF.Sin(0.37f * phase);
+                    Center = 0.67f + 0.13f * MathF.Sin(phase);
+                    Level = 0.256f + 0.033f * MathF.Sin(1.2f * phase);
+                    A = 0.462f + 0.055f * MathF.Sin(6 * x + phase) + 0.034f * Terrain(t, 12);
+                    B = 0.555f + 0.103f * MathF.Sin(8 * x + 2.3f + phase + 0.35f * frame.Sine);
+                    C = 0.618f + 0.14f * MathF.Sin(6.2f * x + 0.15f + phase - 0.45f * frame.Cosine);
+                    D = 0.704f + 0.11f * MathF.Sin(9.3f * x - 0.8f + phase + 0.55f * frame.Swell);
+                    E = 0.785f + 0.116f * MathF.Sin(7 * x + 2 + phase - 0.58f * frame.Sine);
+                    F = 0.879f + 0.072f * MathF.Sin(10.6f * x - 1 + phase + 0.54f * frame.Cosine);
+                    break;
+                case ArtworkPattern.Bloom:
+                    Center = 0.55f + 0.185f * MathF.Sin(0.76f * phase);
+                    Level = 0.46f + 0.14f * MathF.Sin(phase);
+                    A = 0.46f + 0.15f * MathF.Sin(phase);
+                    B = 0.8f * MathF.Sin(0.34f * phase);
+                    C = MathF.Cos(phase);
+                    D = MathF.Sin(phase);
+                    Center += frame.Cosine * 0.09f;
+                    Level += frame.Sine * 0.14f;
+                    A += frame.Swell * 0.16f;
+                    B += frame.Sine * 0.68f;
+                    break;
+                case ArtworkPattern.Prism:
+                    Center = 0.63f + 0.125f * MathF.Sin(phase);
+                    Level = 0.416f + 0.1f * MathF.Sin(0.6f * phase);
+                    A = 0.29f + 0.08f * MathF.Sin(phase);
+                    B = 0.65f + 0.05f * MathF.Sin(phase + 1.2f);
+                    C = 0.16f + 0.25f * MathF.Cos(phase);
+                    D = 0.36f + 0.15f * MathF.Sin(phase + 1.8f);
+                    A += frame.Cosine * 0.11f;
+                    B += frame.Sine * 0.13f;
+                    D += frame.Swell * 0.075f;
                     break;
             }
         }
     }
 
-    private static Vector3 Ridges(in Column column, float y, float aspect, in ArtworkColors colors)
+    private static Vector3 Ridges(in Column column, float y, float aspect, in ArtworkColors colors, in MotionFrame frame)
     {
         var x = column.X;
         var dx = (x - column.Center) * aspect;
@@ -135,7 +208,7 @@ internal static class ArtworkRenderer
         sky = Mix(sky, colors.Highlight, 0.54f * Glow(radius * 5.5f));
         var sun = Mix(colors.Highlight, new Vector3(255, 253, 233), 0.85f - dy * 5);
         var color = Mix(sky, sun, 1 - Smooth(0.085f, 0.0865f, radius));
-        color += new Vector3(Star(x * aspect, y) * 0.72f * (1 - Smooth(0, 0.26f, y)));
+        color += new Vector3(Star(x * aspect, y, frame) * 0.72f * (1 - Smooth(0, 0.26f, y)));
         var haze = Mix(colors.Accent, colors.Highlight, 0.32f * glow);
 
         color = Range(color, colors.Midtone, haze, y - column.A, y - 0.43f, 0.32f + glow * 0.36f);
@@ -187,12 +260,12 @@ internal static class ArtworkRenderer
         return Mix(Mix(background, light, glow), face, opacity * Smooth(-0.0013f, 0.0013f, distance));
     }
 
-    private static Vector3 Aurora(in Column column, float y, float aspect, in ArtworkColors colors)
+    private static Vector3 Aurora(in Column column, float y, float aspect, in ArtworkColors colors, in MotionFrame frame)
     {
         const float shore = 0.69f;
         var water = y >= shore;
         var x = column.X;
-        var ripple = water ? Noise(y * 370, 4) * Noise(x * 26 + y * 52, 8) : 0;
+        var ripple = water ? Noise(y * 370 + frame.Swell, 4) * Noise(x * 26 + y * 52 + frame.Cosine, 8) : 0;
         var height = water ? 2 * shore - y + (y - shore) * ripple * 0.22f : y;
         var color = Mix(colors.Ink, colors.Shadow, Smooth(0.04f, 0.65f, height));
         var arc = column.A - height;
@@ -204,7 +277,7 @@ internal static class ArtworkRenderer
         color = Mix(color, colors.Accent, 0.44f * Glow(8 * (height - 0.56f)) * column.F);
         if (!water)
         {
-            color += new Vector3(Star(x * aspect, height));
+            color += new Vector3(Star(x * aspect, height, frame));
         }
 
         color = Mix(color, colors.Shadow * 0.76f, Smooth(-0.001f, 0.001f, height - column.C));
@@ -214,7 +287,7 @@ internal static class ArtworkRenderer
             : color;
     }
 
-    private static Vector3 Orbit(in Column column, float y, float aspect, in ArtworkColors colors)
+    private static Vector3 Orbit(in Column column, float y, float aspect, in ArtworkColors colors, in MotionFrame frame)
     {
         var x = column.X;
         var dx = (x - column.A) * aspect;
@@ -231,7 +304,7 @@ internal static class ArtworkRenderer
         color = Mix(color, arc, Glow(halo * 5.2f) * (0.22f + 0.52f * intensity));
         color = Mix(color, colors.Highlight, Glow(halo * 29) * (0.20f + 0.72f * intensity));
 
-        color += new Vector3(Star(x * aspect, y) * Smooth(0.1f, 0.9f, halo));
+        color += new Vector3(Star(x * aspect, y, frame) * Smooth(0.1f, 0.9f, halo));
 
         // Rotate into the plane of the rings. The far arc disappears behind the planet.
         var u = dx * column.D - dy * column.C;
@@ -242,7 +315,7 @@ internal static class ArtworkRenderer
         }
 
         var ring = MathF.Sqrt(u * u + v * v * 17);
-        var lit = 0.16f + 0.84f * Smooth(-0.45f, 0.68f, -u + 0.24f);
+        var lit = 0.16f + 0.84f * Smooth(-0.45f, 0.68f, -u + 0.24f + 0.16f * frame.Cosine);
         var band = Smooth(0.64f, 0.66f, ring) * (1 - Smooth(0.908f, 0.915f, ring));
         var gap = Smooth(0.766f, 0.77f, ring) * (1 - Smooth(0.788f, 0.791f, ring));
         var texture = 0.44f + 0.055f * MathF.Cos(ring * 155) + 0.065f * Noise(ring * 165, 28);
@@ -253,7 +326,7 @@ internal static class ArtworkRenderer
         return Mix(color, colors.Highlight, lit * light);
     }
 
-    private static float Star(float x, float y)
+    private static float Star(float x, float y, in MotionFrame frame)
     {
         x *= 34;
         y *= 34;
@@ -268,7 +341,10 @@ internal static class ArtworkRenderer
         var dx = x - cellX - 0.12f - 0.76f * Hash(cellX + 25, cellY);
         var dy = y - cellY - 0.12f - 0.76f * Hash(cellX, cellY + 17);
         var d = (dx * dx + dy * dy) * 1400;
-        return (light - 0.58f) * 530 / (1 + d * 1.8f);
+        var pulse = d < 30 && frame.Amount > 0
+            ? 1 + 0.72f * frame.Amount * MathF.Sin((1 + cellX % 3) * frame.Angle + 41 * light)
+            : 1;
+        return (light - 0.58f) * 530 * pulse / (1 + d * 1.8f);
     }
 
     private static float Terrain(float x, int seed)

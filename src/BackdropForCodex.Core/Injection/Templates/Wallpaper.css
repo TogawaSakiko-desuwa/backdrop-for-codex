@@ -1,4 +1,6 @@
     :root {
+      __BFC_AUTO_MARKER__
+      --codex-wallpaper-panel-ink: light-dark(var(--color-token-main-surface-primary, white), rgb(__BFC_GLASS_RED__ __BFC_GLASS_GREEN__ __BFC_GLASS_BLUE__));
       --codex-wallpaper-glass-dark: rgba(__BFC_GLASS_RED__, __BFC_GLASS_GREEN__, __BFC_GLASS_BLUE__, __BFC_GLASS_OPACITY__);
       --codex-wallpaper-glass-light: color-mix(
         in srgb,
@@ -33,8 +35,8 @@
       --codex-wallpaper-radius: 16px;
       --codex-wallpaper-conversation-inline-padding: 16px;
       --codex-wallpaper-overlay: light-dark(
-        rgb(255 255 255 / __BFC_LIGHT_OVERLAY__),
-        rgb(0 0 0 / __BFC_DARK_OVERLAY__));
+        rgb(__BFC_LIGHT_TINT__ / __BFC_LIGHT_OVERLAY__),
+        rgb(__BFC_DARK_TINT__ / __BFC_DARK_OVERLAY__));
       --codex-wallpaper-contrast-fallback-overlay-dark: rgb(0 0 0 / 0.84);
       --codex-wallpaper-contrast-fallback-overlay-light: rgb(255 255 255 / 0.94);
       --codex-wallpaper-contrast-fallback-overlay: light-dark(
@@ -42,22 +44,24 @@
         var(--codex-wallpaper-contrast-fallback-overlay-dark));
     }
     :root:is(.dark, .electron-dark, [data-theme="dark"]) {
+      --codex-wallpaper-panel-ink: rgb(__BFC_GLASS_RED__ __BFC_GLASS_GREEN__ __BFC_GLASS_BLUE__);
       --codex-wallpaper-glass: var(--codex-wallpaper-glass-dark);
       --codex-wallpaper-border: var(--codex-wallpaper-border-dark);
       --codex-wallpaper-activity: var(--codex-wallpaper-activity-dark);
       --codex-wallpaper-activity-border:
         var(--codex-wallpaper-activity-border-dark);
-      --codex-wallpaper-overlay: rgb(0 0 0 / __BFC_DARK_OVERLAY__);
+      --codex-wallpaper-overlay: rgb(__BFC_DARK_TINT__ / __BFC_DARK_OVERLAY__);
       --codex-wallpaper-contrast-fallback-overlay:
         var(--codex-wallpaper-contrast-fallback-overlay-dark);
     }
     :root:is(.light, .electron-light, [data-theme="light"]) {
+      --codex-wallpaper-panel-ink: var(--color-token-main-surface-primary, white);
       --codex-wallpaper-glass: var(--codex-wallpaper-glass-light);
       --codex-wallpaper-border: var(--codex-wallpaper-border-light);
       --codex-wallpaper-activity: var(--codex-wallpaper-activity-light);
       --codex-wallpaper-activity-border:
         var(--codex-wallpaper-activity-border-light);
-      --codex-wallpaper-overlay: rgb(255 255 255 / __BFC_LIGHT_OVERLAY__);
+      --codex-wallpaper-overlay: rgb(__BFC_LIGHT_TINT__ / __BFC_LIGHT_OVERLAY__);
       --codex-wallpaper-contrast-fallback-overlay:
         var(--codex-wallpaper-contrast-fallback-overlay-light);
     }
@@ -444,6 +448,7 @@
         > .thread-pane:has(> .conversation-viewport) .composer-wrap:not([data-has-composer-surface]) {
         border-bottom-color: transparent !important;
       }
+      __BFC_SIDEBAR_RULE__
       /* codex-wallpaper-glass:end */
       /*
        * The reviewed right-panel shell owns the opaque theme surface. Glass that
@@ -771,6 +776,14 @@
         > .pointer-events-none.absolute.inset-x-0.-bottom-1.h-7.bg-gradient-to-t.from-token-main-surface-primary.to-transparent {
         background-image: none !important;
       }
+      /* Only the composer wrapper inherits the shared glass. Leave native
+       * controls and any composer lookalikes in code or popups untouched. */
+      @scope (:root) to (__BFC_EXCLUDED_AREAS__, pre, code, [contenteditable],
+          [role="textbox"], [role="button"], [role="menu"], [role="listbox"], [popover]) {
+        __BFC_ADVANCED_BODY_SELECTOR__ main :is(div, section, form)[data-codex-composer-root] {
+          __BFC_COMPOSER_GLASS__
+        }
+      }
       /* Resolve excluded branches once per scope. Repeating an ancestor
        * exclusion on every card is expensive on a long thread during theme
        * changes. Keep the scope above body so capability guards still apply. */
@@ -789,9 +802,7 @@
         __BFC_ADVANCED_BODY_SELECTOR__ main [data-content-search-unit-key] > div > div
           > div[data-user-message-has-prompt="true"]:not([data-user-message-bubble], [role], [tabindex], [contenteditable]):has([data-selected-text-overlay-target]),
         __BFC_ADVANCED_BODY_SELECTOR__ main [data-user-message-bubble="true"] {
-          background-color: var(--codex-wallpaper-glass) !important;
-          -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
-          backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
+          __BFC_MESSAGE_GLASS__
           border: 1px solid var(--codex-wallpaper-border);
           border-radius: var(--codex-wallpaper-radius);
           box-sizing: border-box;
@@ -871,9 +882,7 @@
             transform: translateX(-50%);
             pointer-events: none;
             box-sizing: border-box;
-            background-color: var(--codex-wallpaper-glass) !important;
-            -webkit-backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
-            backdrop-filter: blur(var(--codex-wallpaper-blur)) saturate(var(--codex-wallpaper-saturation));
+            __BFC_MESSAGE_GLASS__
             border: 1px solid var(--codex-wallpaper-border);
             border-radius: var(--codex-wallpaper-radius);
             box-shadow: 0 8px 28px rgb(0 0 0 / 0.18);

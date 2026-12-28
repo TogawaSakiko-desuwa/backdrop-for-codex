@@ -20,5 +20,7 @@
                       LogicalName="BackdropForCodex.Core.Injection.Templates.AdaptWorkspace.js" />
     <EmbeddedResource Include="Injection/Templates/Wallpaper.css"
                       LogicalName="BackdropForCodex.Core.Injection.Templates.Wallpaper.css" />
+    <EmbeddedResource Include="Injection/Templates/Readability.js"
+                      LogicalName="BackdropForCodex.Core.Injection.Templates.Readability.js" />
   </ItemGroup>
 </Project>

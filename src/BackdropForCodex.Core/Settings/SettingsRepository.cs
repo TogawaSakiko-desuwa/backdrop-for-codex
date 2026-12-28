@@ -6,17 +6,22 @@ namespace BackdropForCodex.Core.Settings;
 /// <summary>
 /// Owns the Settings V3 document, strict legacy migration, and same-directory atomic publication.
 /// </summary>
-public sealed class SettingsRepository : ISettingsRepository
+public sealed partial class SettingsRepository : ISettingsRepository
 {
     public const long MaximumDocumentBytes = 1024 * 1024;
 
     public const string Version1BackupFileName = "settings.v1.backup.json";
 
     public const string Version2BackupFileName = "settings.v2.backup.json";
+    public const string Version161BackupFileName = "settings.v1.6.1.backup.json";
+    internal const string WriteLockFileName = ".settings.write-lock";
 
     private readonly string _settingsPath;
+    private readonly string _directoryPath;
     private readonly string _version1BackupPath;
     private readonly string _version2BackupPath;
+    private readonly string _version161BackupPath;
+    private readonly string _writeLockPath;
     private readonly SettingsDocumentCodec _documentCodec;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private int _disposeState;
@@ -28,24 +33,23 @@ public sealed class SettingsRepository : ISettingsRepository
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
         _settingsPath = Path.GetFullPath(settingsPath);
 
-        var directoryPath = Path.GetDirectoryName(_settingsPath)
+        _directoryPath = Path.GetDirectoryName(_settingsPath)
             ?? throw new ArgumentException(
                 "The settings location must have a parent directory.",
                 nameof(settingsPath));
-        _version1BackupPath = Path.Combine(directoryPath, Version1BackupFileName);
-        _version2BackupPath = Path.Combine(directoryPath, Version2BackupFileName);
+        _version1BackupPath = Path.Combine(_directoryPath, Version1BackupFileName);
+        _version2BackupPath = Path.Combine(_directoryPath, Version2BackupFileName);
+        _version161BackupPath = Path.Combine(_directoryPath, Version161BackupFileName);
+        _writeLockPath = Path.Combine(_directoryPath, WriteLockFileName);
 
-        if (string.Equals(
-                _settingsPath,
-                _version1BackupPath,
-                StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(
-                _settingsPath,
-                _version2BackupPath,
-                StringComparison.OrdinalIgnoreCase))
+        var fileName = Path.GetFileName(_settingsPath);
+        if (fileName.Equals(Version1BackupFileName, StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals(Version2BackupFileName, StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals(Version161BackupFileName, StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals(WriteLockFileName, StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException(
-                "The settings document cannot use a reserved legacy backup name.",
+                "The settings document cannot use a reserved repository file name.",
                 nameof(settingsPath));
         }
 
@@ -122,6 +126,12 @@ public sealed class SettingsRepository : ISettingsRepository
         try
         {
             ThrowIfDisposed();
+            if (!Directory.Exists(_directoryPath))
+            {
+                return Recovery(SettingsRecoveryReason.Version1BackupInvalid);
+            }
+
+            using var writeLock = AcquireWriteLock();
             byte[] backupBytes;
             try
             {
@@ -161,12 +171,18 @@ public sealed class SettingsRepository : ISettingsRepository
             {
                 var migrated = SettingsV2Migrator.Migrate(
                     SettingsV1Migrator.Migrate(version1));
-                await PublishAsync(migrated, cancellationToken).ConfigureAwait(false);
+                await PublishAsync(migrated, cancellationToken, writeLockHeld: true)
+                    .ConfigureAwait(false);
                 return new SettingsLoadResult.Ready(
                     migrated,
                     MigratedFromVersion1: true);
             }
             catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (SettingsRepositoryException exception) when (
+                exception.Reason != SettingsRepositoryFailureReason.Unspecified)
             {
                 throw;
             }
@@ -200,9 +216,24 @@ public sealed class SettingsRepository : ISettingsRepository
 
             try
             {
-                DeleteFileIfPresent(_settingsPath, clearReadOnly: true);
-                DeleteFileIfPresent(_version1BackupPath, clearReadOnly: true);
-                DeleteFileIfPresent(_version2BackupPath, clearReadOnly: true);
+                if (Directory.Exists(_directoryPath))
+                {
+                    using var writeLock = AcquireWriteLock();
+                    var deleteRollbackBackup = await IsManagedVersion161BackupAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    DeleteFileIfPresent(_settingsPath, clearReadOnly: true);
+                    DeleteFileIfPresent(_version1BackupPath, clearReadOnly: true);
+                    DeleteFileIfPresent(_version2BackupPath, clearReadOnly: true);
+                    if (deleteRollbackBackup)
+                    {
+                        DeleteFileIfPresent(_version161BackupPath, clearReadOnly: true);
+                    }
+                }
+            }
+            catch (SettingsRepositoryException)
+            {
+                throw;
             }
             catch (Exception exception) when (
                 exception is IOException or UnauthorizedAccessException)
@@ -319,30 +350,12 @@ public sealed class SettingsRepository : ISettingsRepository
 
             try
             {
-                await EnsureVersion2BackupAsync(documentBytes, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Version2BackupConflictException)
-            {
-                return Recovery(SettingsRecoveryReason.Version2BackupConflict);
-            }
-            catch (Exception exception) when (
-                exception is IOException or UnauthorizedAccessException)
-            {
-                return Recovery(SettingsRecoveryReason.MigrationFailed);
-            }
-
-            try
-            {
                 var migrated = SettingsV2Migrator.Migrate(version2);
                 await PublishAsync(
                         migrated,
                         cancellationToken,
-                        ExpectedDocumentState.Present(documentBytes))
+                        ExpectedDocumentState.Present(documentBytes),
+                        SettingsV2.CurrentSchemaVersion)
                     .ConfigureAwait(false);
                 return new SettingsLoadResult.Ready(
                     migrated,
@@ -352,6 +365,10 @@ public sealed class SettingsRepository : ISettingsRepository
             catch (OperationCanceledException)
             {
                 throw;
+            }
+            catch (Version2BackupConflictException)
+            {
+                return Recovery(SettingsRecoveryReason.Version2BackupConflict);
             }
             catch (Exception exception) when (
                 exception is IOException or
@@ -384,31 +401,13 @@ public sealed class SettingsRepository : ISettingsRepository
 
         try
         {
-            await EnsureVersion1BackupAsync(documentBytes, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Version1BackupConflictException)
-        {
-            return Recovery(SettingsRecoveryReason.Version1BackupConflict);
-        }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException)
-        {
-            return Recovery(SettingsRecoveryReason.MigrationFailed);
-        }
-
-        try
-        {
             var migrated = SettingsV2Migrator.Migrate(
                 SettingsV1Migrator.Migrate(version1));
             await PublishAsync(
                     migrated,
                     cancellationToken,
-                    ExpectedDocumentState.Present(documentBytes))
+                    ExpectedDocumentState.Present(documentBytes),
+                    SettingsV1.CurrentSchemaVersion)
                 .ConfigureAwait(false);
             return new SettingsLoadResult.Ready(
                 migrated,
@@ -417,6 +416,10 @@ public sealed class SettingsRepository : ISettingsRepository
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (Version1BackupConflictException)
+        {
+            return Recovery(SettingsRecoveryReason.Version1BackupConflict);
         }
         catch (Exception exception) when (
             exception is IOException or
@@ -440,16 +443,15 @@ public sealed class SettingsRepository : ISettingsRepository
     private async Task<ExpectedDocumentState> EnsureExistingDocumentCanBeReplacedAsync(
         CancellationToken cancellationToken)
     {
-        if (!File.Exists(_settingsPath))
-        {
-            return ExpectedDocumentState.Missing;
-        }
-
-        byte[] documentBytes;
         try
         {
-            documentBytes = await ReadDocumentAsync(_settingsPath, cancellationToken)
-                .ConfigureAwait(false);
+            var state = await ReadCurrentDocumentAsync(cancellationToken).ConfigureAwait(false);
+            if (!state.Exists)
+            {
+                return state;
+            }
+
+            var documentBytes = state.Bytes;
             var schemaVersion = SettingsDocumentCodec.ReadSchemaVersion(documentBytes);
             if (schemaVersion != SettingsV3.CurrentSchemaVersion)
             {
@@ -458,7 +460,7 @@ public sealed class SettingsRepository : ISettingsRepository
             }
 
             _ = _documentCodec.DeserializeVersion3(documentBytes);
-            return ExpectedDocumentState.Present(documentBytes);
+            return state;
         }
         catch (OperationCanceledException)
         {
@@ -527,24 +529,11 @@ public sealed class SettingsRepository : ISettingsRepository
             ?? throw new SettingsRepositoryException(
                 $"The {versionLabel} backup location has no parent directory.");
         Directory.CreateDirectory(directoryPath);
-        var temporaryPath = Path.Combine(
-            directoryPath,
-            $".{Path.GetFileName(backupPath)}.{Guid.NewGuid():N}.tmp");
+        string? temporaryPath = await WriteTemporaryDocumentAsync(
+                backupPath, originalBytes, cancellationToken)
+            .ConfigureAwait(false);
         try
         {
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 4096,
-                FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await stream.WriteAsync(originalBytes, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                stream.Flush(flushToDisk: true);
-            }
-
             var verificationBytes = await ReadDocumentAsync(
                     temporaryPath,
                     cancellationToken)
@@ -558,6 +547,7 @@ public sealed class SettingsRepository : ISettingsRepository
             try
             {
                 File.Move(temporaryPath, backupPath);
+                temporaryPath = null;
             }
             catch (IOException) when (File.Exists(backupPath))
             {
@@ -608,7 +598,9 @@ public sealed class SettingsRepository : ISettingsRepository
     private async Task PublishAsync(
         SettingsV3 settings,
         CancellationToken cancellationToken,
-        ExpectedDocumentState? expectedDocument = null)
+        ExpectedDocumentState? expectedDocument = null,
+        int sourceSchemaVersion = SettingsV3.CurrentSchemaVersion,
+        bool writeLockHeld = false)
     {
         var documentBytes = _documentCodec.SerializeVersion3(settings);
         if (expectedDocument is { Exists: true } && expectedDocument.Bytes.AsSpan().SequenceEqual(documentBytes))
@@ -620,48 +612,44 @@ public sealed class SettingsRepository : ISettingsRepository
             return;
         }
 
-        var directoryPath = Path.GetDirectoryName(_settingsPath)
-            ?? throw new SettingsRepositoryException(
-                "The settings location has no parent directory.");
-
         string? temporaryPath = null;
         try
         {
-            Directory.CreateDirectory(directoryPath);
-            temporaryPath = Path.Combine(
-                directoryPath,
-                $".{Path.GetFileName(_settingsPath)}.{Guid.NewGuid():N}.tmp");
-
-            await using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 4096,
-                FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await stream.WriteAsync(documentBytes, cancellationToken).ConfigureAwait(false);
-                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-                stream.Flush(flushToDisk: true);
-            }
+            Directory.CreateDirectory(_directoryPath);
+            temporaryPath = await WriteTemporaryDocumentAsync(
+                    _settingsPath, documentBytes, cancellationToken)
+                .ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (expectedDocument is not null)
+            using var writeLock = writeLockHeld ? null : AcquireWriteLock();
+            var current = expectedDocument ?? await ReadVersion1RestoreTargetAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (current is not null)
             {
-                await EnsureExpectedDocumentUnchangedAsync(
-                        expectedDocument,
-                        cancellationToken)
+                await EnsureExpectedDocumentUnchangedAsync(current, cancellationToken)
                     .ConfigureAwait(false);
             }
 
-            PublishTemporaryFile(temporaryPath);
+            await using var rollbackBackup = await PreserveOriginalAsync(
+                    current, sourceSchemaVersion, cancellationToken)
+                .ConfigureAwait(false);
+            if (current is { Exists: true })
+            {
+                await EnsureExpectedDocumentUnchangedAsync(current, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            PublishTemporaryFile(temporaryPath, current?.Exists ?? true);
             temporaryPath = null;
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch (SettingsRepositoryException)
+        catch (Exception exception) when (
+            exception is SettingsRepositoryException or Version1BackupConflictException or
+                Version2BackupConflictException)
         {
             throw;
         }
@@ -678,11 +666,106 @@ public sealed class SettingsRepository : ISettingsRepository
         }
     }
 
+    private async Task<FileStream?> PreserveOriginalAsync(
+        ExpectedDocumentState? current,
+        int sourceSchemaVersion,
+        CancellationToken cancellationToken)
+    {
+        if (current is not { Exists: true })
+        {
+            return null;
+        }
+
+        switch (sourceSchemaVersion)
+        {
+            case SettingsV1.CurrentSchemaVersion:
+                await EnsureVersion1BackupAsync(current.Bytes, cancellationToken).ConfigureAwait(false);
+                return null;
+            case SettingsV2.CurrentSchemaVersion:
+                await EnsureVersion2BackupAsync(current.Bytes, cancellationToken).ConfigureAwait(false);
+                return null;
+            default:
+                if (IsVersion161Document(current.Bytes))
+                {
+                    return await PreserveVersion161BackupAsync(current.Bytes, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                return null;
+        }
+    }
+
+    private async Task<ExpectedDocumentState?> ReadVersion1RestoreTargetAsync(
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ReadCurrentDocumentAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (SettingsDocumentTooLargeException)
+        {
+            // Explicit recovery may replace an oversized file, which cannot be a rollback candidate.
+            return null;
+        }
+    }
+
+    private async Task<ExpectedDocumentState> ReadCurrentDocumentAsync(
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var bytes = await ReadDocumentAsync(_settingsPath, cancellationToken).ConfigureAwait(false);
+            return ExpectedDocumentState.Present(bytes);
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return ExpectedDocumentState.Missing;
+        }
+    }
+
+    private static async Task<string> WriteTemporaryDocumentAsync(
+        string destinationPath,
+        byte[] bytes,
+        CancellationToken cancellationToken)
+    {
+        var temporaryPath = Path.Combine(
+            Path.GetDirectoryName(destinationPath)!,
+            $".{Path.GetFileName(destinationPath)}.{Guid.NewGuid():N}.tmp");
+        var stream = new FileStream(
+            temporaryPath,
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 4096,
+            FileOptions.Asynchronous | FileOptions.WriteThrough);
+        try
+        {
+            await using (stream.ConfigureAwait(false))
+            {
+                await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+                await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+
+            return temporaryPath;
+        }
+        catch
+        {
+            TryDeleteTemporaryFile(temporaryPath);
+            throw;
+        }
+    }
+
     private static async Task<byte[]> ReadDocumentAsync(
         string path,
         CancellationToken cancellationToken)
     {
-        await using var stream = new FileStream(
+        await using var stream = OpenDocument(path);
+        return await ReadDocumentAsync(stream, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static FileStream OpenDocument(string path) =>
+        new(
             path,
             FileMode.Open,
             FileAccess.Read,
@@ -690,6 +773,10 @@ public sealed class SettingsRepository : ISettingsRepository
             bufferSize: 4096,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
 
+    private static async Task<byte[]> ReadDocumentAsync(
+        FileStream stream,
+        CancellationToken cancellationToken)
+    {
         if (stream.Length > MaximumDocumentBytes)
         {
             throw new SettingsDocumentTooLargeException();
@@ -710,22 +797,10 @@ public sealed class SettingsRepository : ISettingsRepository
         ExpectedDocumentState expectedDocument,
         CancellationToken cancellationToken)
     {
-        if (!expectedDocument.Exists)
-        {
-            if (File.Exists(_settingsPath))
-            {
-                throw new SettingsRepositoryException(
-                    "Settings changed while an update was being prepared.");
-            }
-
-            return;
-        }
-
-        byte[] currentBytes;
+        ExpectedDocumentState current;
         try
         {
-            currentBytes = await ReadDocumentAsync(_settingsPath, cancellationToken)
-                .ConfigureAwait(false);
+            current = await ReadCurrentDocumentAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -739,16 +814,17 @@ public sealed class SettingsRepository : ISettingsRepository
                 exception);
         }
 
-        if (!expectedDocument.Bytes.AsSpan().SequenceEqual(currentBytes))
+        if (expectedDocument.Exists != current.Exists ||
+            !expectedDocument.Bytes.AsSpan().SequenceEqual(current.Bytes))
         {
             throw new SettingsRepositoryException(
                 "Settings changed while an update was being prepared.");
         }
     }
 
-    private void PublishTemporaryFile(string temporaryPath)
+    private void PublishTemporaryFile(string temporaryPath, bool replaceExisting)
     {
-        if (File.Exists(_settingsPath))
+        if (replaceExisting)
         {
             File.Replace(
                 temporaryPath,
@@ -759,6 +835,23 @@ public sealed class SettingsRepository : ISettingsRepository
         }
 
         File.Move(temporaryPath, _settingsPath);
+    }
+
+    private FileStream AcquireWriteLock()
+    {
+        try
+        {
+            // Keep the empty file in place so all processes targeting this directory use the
+            // same guard. The operating system releases the exclusive handle on process exit.
+            return new FileStream(_writeLockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new SettingsRepositoryException(
+                "The settings write lock is unavailable. Close other instances and check folder access.",
+                exception,
+                SettingsRepositoryFailureReason.WriteLocked);
+        }
     }
 
     private static void SetReadOnly(string path)

@@ -1,35 +1,128 @@
-<UserControl x:Class="BackdropForCodex.App.Views.WallpaperStudioView"
+<UserControl x:Name="StudioRoot" x:Class="BackdropForCodex.App.Views.WallpaperStudioView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sys="clr-namespace:System;assembly=System.Runtime"
              xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
              xmlns:views="clr-namespace:BackdropForCodex.App.Views"
              Style="{DynamicResource WorkbenchRootStyle}"
-             HorizontalContentAlignment="Stretch"
-             VerticalContentAlignment="Stretch"
-             FocusManager.IsFocusScope="True"
-             KeyboardNavigation.TabNavigation="Cycle"
-             KeyboardNavigation.ControlTabNavigation="Cycle">
+             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+             SizeChanged="Studio_SizeChanged" FocusManager.IsFocusScope="True"
+             KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
   <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="StudioVisible" />
+    <views:StudioOptionConverter x:Key="StudioOption" />
+    <Style x:Key="StudioTab" TargetType="RadioButton">
+      <Setter Property="Height" Value="38" />
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent">
+              <Border x:Name="Hot" Margin="2,3,2,5" CornerRadius="5" />
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <Border x:Name="Selected" Height="3" Width="26" CornerRadius="1.5" VerticalAlignment="Bottom" />
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Hot" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Selected" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="StudioOptionTile" TargetType="RadioButton" BasedOn="{StaticResource StudioTab}">
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Face" Background="Transparent" BorderThickness="1" CornerRadius="6" Margin="1">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Face" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Face" Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="StudioSegment" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+      <Setter Property="Padding" Value="2" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Margin" Value="6,0,6,12" />
+    </Style>
+    <Style x:Key="StudioGroup" TargetType="TextBlock" BasedOn="{StaticResource WorkbenchBodyTextStyle}">
+      <Setter Property="Margin" Value="6,2,4,7" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style x:Key="ModeChoice" TargetType="RadioButton">
+      <Setter Property="Width" Value="80" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Tile" Background="Transparent" CornerRadius="6">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <sys:Double x:Key="StudioSwatchHeight">28</sys:Double>
+    <Visibility x:Key="StudioSwatchLabel">Collapsed</Visibility>
     <Style x:Key="StudioTile" TargetType="ListBoxItem">
       <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
       <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+      <Setter Property="ToolTip" Value="{Binding Name}" />
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
-            <StackPanel Background="Transparent" Margin="3,2,3,8">
+            <StackPanel Background="Transparent" Margin="2,1">
               <Border x:Name="Edge" Padding="2" CornerRadius="10" BorderThickness="2"
                       BorderBrush="Transparent">
                 <ContentPresenter />
               </Border>
-              <TextBlock Margin="4,3,4,0" HorizontalAlignment="Center" FontSize="13"
-                         Foreground="{TemplateBinding Foreground}"
-                         Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+              <TextBlock x:Name="Label" Margin="0,2,0,1" HorizontalAlignment="Center" FontSize="13"
+                         Foreground="{TemplateBinding Foreground}" Text="{Binding Name}"
+                         TextTrimming="CharacterEllipsis" />
             </StackPanel>
             <ControlTemplate.Triggers>
+              <Trigger Property="Tag" Value="Swatch">
+                <Setter TargetName="Label" Property="Visibility" Value="{DynamicResource StudioSwatchLabel}" />
+              </Trigger>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Edge" Property="BorderBrush" Value="{DynamicResource TextFillColorSecondaryBrush}" />
               </Trigger>
@@ -45,17 +138,110 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="SwatchTile" TargetType="ListBoxItem" BasedOn="{StaticResource StudioTile}">
+      <Setter Property="Tag" Value="Swatch" />
+    </Style>
+    <Style x:Key="StudioStrip" TargetType="ListBox" BasedOn="{StaticResource WorkbenchListBoxStyle}">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBox">
+            <ItemsPresenter />
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Expanded}" Value="True">
+          <Setter Property="Visibility" Value="Collapsed" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="StudioFilmstrip" TargetType="ListBox" BasedOn="{StaticResource StudioStrip}">
+      <Setter Property="Margin" Value="10,10,10,12" />
+      <Setter Property="MaxWidth" Value="1520" />
+      <Setter Property="IsEnabled" Value="{Binding CanEdit}" />
+      <Setter Property="ItemContainerStyle" Value="{StaticResource StudioTile}" />
+      <Setter Property="ItemsPanel">
+        <Setter.Value>
+          <ItemsPanelTemplate>
+            <UniformGrid Rows="1" />
+          </ItemsPanelTemplate>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="ItemTemplate">
+        <Setter.Value>
+          <DataTemplate>
+            <views:AspectRatioDecorator Ratio="1.7777777777777777">
+              <Border CornerRadius="6">
+                <Border.Background>
+                  <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                </Border.Background>
+              </Border>
+            </views:AspectRatioDecorator>
+          </DataTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="TrackButton" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RepeatButton">
+            <Border Background="Transparent" />
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="ColourControl" TargetType="Slider">
+      <Setter Property="Height" Value="28" />
+      <Setter Property="TickFrequency" Value="1" />
+      <Setter Property="IsSnapToTickEnabled" Value="True" />
+      <Setter Property="IsMoveToPointEnabled" Value="True" />
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Grid Background="Transparent">
+              <Border Height="8" Margin="8,0" Background="{TemplateBinding Background}" CornerRadius="4"
+                      BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" />
+              <Track x:Name="PART_Track">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Style="{StaticResource TrackButton}" Command="{x:Static Slider.DecreaseLarge}" />
+                </Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Style="{StaticResource TrackButton}" Command="{x:Static Slider.IncreaseLarge}" />
+                </Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb Width="20" Height="20" Focusable="False" Cursor="Hand">
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Border CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+                          <Ellipse Margin="3" Fill="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Border>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </UserControl.Resources>
+
   <Grid Style="{DynamicResource WorkbenchShellStyle}">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
-
-    <Grid Margin="16,4,16,14">
+    <Grid Margin="14,2,14,10">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
       <ui:Button x:Name="BackButton" Width="36" Height="36" Padding="0"
@@ -65,48 +251,106 @@
                  Click="Back_Click">
         <ui:SymbolIcon Symbol="ArrowLeft24" FontSize="20" />
       </ui:Button>
-      <TextBlock Grid.Column="1" Margin="12,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                 Text="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}"
-                 Style="{DynamicResource WorkbenchTitleTextStyle}"
-                 AutomationProperties.HeadingLevel="Level1" />
-      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding CanEdit}">
-        <ui:Button x:Name="ResetButton" Width="36" Height="36" Padding="0"
-                   ToolTip="{localization:Loc Studio_Reset, Fallback='Reset design'}"
-                   AutomationProperties.Name="{localization:Loc Studio_Reset, Fallback='Reset design'}"
-                   Style="{DynamicResource WorkbenchIconButtonStyle}" Click="Reset_Click">
-          <ui:SymbolIcon Symbol="ArrowCounterclockwise24" FontSize="18" />
+      <DockPanel Grid.Column="1" Margin="0,0,14,0">
+        <TextBlock x:Name="StudioHeading" Margin="10,0,12,0" VerticalAlignment="Center"
+                   Text="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}"
+                   Style="{DynamicResource WorkbenchTitleTextStyle}" AutomationProperties.HeadingLevel="Level1" />
+        <TextBlock x:Name="LocalFileName" VerticalAlignment="Center"
+                   Text="{Binding PhotoName}" ToolTip="{Binding PhotoName}" HorizontalAlignment="Left"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+      </DockPanel>
+      <StackPanel x:Name="SourceTools" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  IsEnabled="{Binding CanEdit}" Orientation="Horizontal">
+        <Border Padding="3" CornerRadius="9" Background="{DynamicResource ControlFillColorSecondaryBrush}">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="DesignButton" Style="{StaticResource ModeChoice}" Click="Source_Click"
+                         IsChecked="{Binding IsDesign, Mode=OneWay}" Content="{localization:Loc Studio_Design, Fallback=Patterns}" />
+            <RadioButton x:Name="PhotoButton" Style="{StaticResource ModeChoice}" Click="Source_Click"
+                         IsChecked="{Binding IsLocal, Mode=OneWay}" Content="{localization:Loc Studio_Photo, Fallback=Local}" />
+          </StackPanel>
+        </Border>
+        <ui:Button x:Name="ImportButton" AutomationProperties.AcceleratorKey="Ctrl+O" Height="36" Padding="12,5" Margin="10,0,0,0"
+                   VerticalAlignment="Center" Click="Import_Click" Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                   AutomationProperties.Name="{localization:Loc Studio_Import, Fallback='Import'}">
+          <StackPanel Orientation="Horizontal">
+            <ui:SymbolIcon Symbol="Add24" FontSize="17" Margin="0,0,6,0" />
+            <TextBlock Text="{localization:Loc Studio_Import, Fallback='Import'}" />
+          </StackPanel>
         </ui:Button>
-        <ui:Button x:Name="VaryButton" Width="36" Height="36" Padding="0" Margin="4,0,14,0"
-                   ToolTip="{localization:Loc Studio_Vary, Fallback='New variation'}"
-                   AutomationProperties.Name="{localization:Loc Studio_Vary, Fallback='New variation'}"
-                   Style="{DynamicResource WorkbenchIconButtonStyle}" Click="Vary_Click">
-          <ui:SymbolIcon Symbol="ArrowShuffle24" FontSize="19" />
+      </StackPanel>
+      <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding CanEdit}">
+      <Border x:Name="FormatPicker" Margin="0,0,10,0" Visibility="{Binding IsDesign, Converter={StaticResource StudioVisible}}" Padding="3"
+              IsEnabled="{Binding CanEdit}" VerticalAlignment="Center" CornerRadius="9"
+              Background="{DynamicResource ControlFillColorSecondaryBrush}">
+        <StackPanel Orientation="Horizontal">
+          <RadioButton x:Name="StillButton" Style="{StaticResource ModeChoice}" Click="Format_Click"
+                       IsChecked="{Binding Still, Mode=OneWay}"
+                       AutomationProperties.Name="{localization:Loc Studio_Still, Fallback=Still}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="Image20" FontSize="16" Margin="0,0,6,0" />
+              <TextBlock Text="{localization:Loc Studio_Still, Fallback=Still}" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton x:Name="MovieButton" Style="{StaticResource ModeChoice}" Click="Format_Click"
+                       IsChecked="{Binding Animated, Mode=OneWay}"
+                       AutomationProperties.Name="{localization:Loc Studio_Movie, Fallback=Video}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="Play24" FontSize="16" Margin="0,0,6,0" />
+              <TextBlock Text="{localization:Loc Studio_Movie, Fallback=Video}" />
+            </StackPanel>
+          </RadioButton>
+        </StackPanel>
+      </Border>
+        <ui:Button x:Name="FullscreenButton" Width="36" Height="36" Padding="0" Click="Fullscreen_Click"
+                   Style="{DynamicResource WorkbenchIconButtonStyle}" AutomationProperties.AcceleratorKey="F11"
+                   ToolTip="{localization:Loc Studio_Fullscreen, Fallback='Fullscreen (F11)'}"
+                   AutomationProperties.Name="{localization:Loc Studio_Fullscreen, Fallback='Fullscreen (F11)'}">
+          <ui:SymbolIcon Symbol="FullScreenMaximize24" FontSize="18" />
         </ui:Button>
-        <ComboBox x:Name="SizePicker" MinWidth="136" Height="36" Margin="0,0,12,0"
-                  ItemsSource="{Binding Sizes}" SelectedItem="{Binding Size, Mode=TwoWay}"
-                  DisplayMemberPath="DisplayName"
-                  AutomationProperties.Name="{localization:Loc Studio_Resolution, Fallback=Resolution}" />
-        <ui:Button x:Name="ExportButton" MinWidth="118" MinHeight="40" Padding="18,8"
-                   Style="{DynamicResource WorkbenchPrimaryActionButtonStyle}" Appearance="Primary"
-                   Content="{Binding ExportLabel}" Click="Export_Click" />
+        <ui:Button x:Name="UndoButton" Width="36" Height="36" Padding="0" IsEnabled="{Binding CanUndo}"
+                   ToolTip="{localization:Loc Studio_Undo, Fallback='Undo (Ctrl+Z)'}"
+                   AutomationProperties.Name="{localization:Loc Studio_Undo, Fallback='Undo (Ctrl+Z)'}"
+                   Style="{DynamicResource WorkbenchIconButtonStyle}" Click="Undo_Click">
+          <ui:SymbolIcon Symbol="ArrowUndo24" FontSize="18" />
+        </ui:Button>
+        <ui:Button x:Name="RedoButton" Width="36" Height="36" Padding="0" IsEnabled="{Binding CanRedo}"
+                   ToolTip="{localization:Loc Studio_Redo, Fallback='Redo (Ctrl+Y)'}"
+                   AutomationProperties.Name="{localization:Loc Studio_Redo, Fallback='Redo (Ctrl+Y)'}"
+                   Style="{DynamicResource WorkbenchIconButtonStyle}" Click="Redo_Click">
+          <ui:SymbolIcon Symbol="ArrowRedo24" FontSize="18" />
+        </ui:Button>
       </StackPanel>
     </Grid>
-
-    <Grid Grid.Row="1" Margin="14,0,14,14" IsEnabled="{Binding CanEdit}">
+    <Grid Grid.Row="1" IsEnabled="{Binding CanEdit}">
+      <Grid.Style>
+        <Style TargetType="Grid">
+          <Setter Property="Margin" Value="14,0,14,0" />
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Expanded}" Value="True">
+              <Setter Property="Margin" Value="14,0,14,12" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Grid.Style>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="0.34*" MinWidth="212" MaxWidth="314" />
+        <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
-      <Grid Margin="0,0,14,0">
+      <Grid>
         <Grid.RowDefinitions>
           <RowDefinition Height="*" />
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid ClipToBounds="True">
-          <Border Margin="-60" Opacity="0.18" IsHitTestVisible="False">
+          <Border CornerRadius="12" Background="{DynamicResource LayerFillColorDefaultBrush}" />
+          <Border CornerRadius="12" IsHitTestVisible="False" ClipToBounds="True" Margin="0">
             <Border.Style>
               <Style TargetType="Border">
+                <Setter Property="Opacity" Value="0.26" />
                 <Style.Triggers>
+                  <DataTrigger Binding="{Binding ProducesVideo}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
                   <DataTrigger Binding="{Binding IsWorkbenchHighContrast, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">
                     <Setter Property="Visibility" Value="Collapsed" />
                   </DataTrigger>
@@ -117,99 +361,665 @@
               <ImageBrush ImageSource="{Binding Preview}" Stretch="UniformToFill" />
             </Border.Background>
             <Border.Effect>
-              <BlurEffect Radius="80" RenderingBias="Performance" />
+              <BlurEffect Radius="42" RenderingBias="Performance" />
             </Border.Effect>
           </Border>
-          <views:AspectRatioDecorator x:Name="ArtworkFrame" Margin="18" Ratio="{Binding Size.Ratio}">
-            <Border CornerRadius="10" BorderThickness="1" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
-              <Border.Background>
-                <ImageBrush ImageSource="{Binding Preview}" Stretch="Fill" />
-              </Border.Background>
+          <views:AspectRatioDecorator x:Name="ArtworkFrame" Margin="10"
+                                      MouseLeftButtonDown="Crop_Start" MouseMove="Crop_Move"
+                                      MouseLeftButtonUp="Crop_End" LostMouseCapture="Crop_Lost"
+                                      MouseWheel="Crop_Wheel">
+            <views:AspectRatioDecorator.Style>
+              <Style TargetType="views:AspectRatioDecorator">
+                <Setter Property="Ratio" Value="{Binding Size.Ratio}" />
+                <Style.Triggers>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding CanPan}" Value="True" />
+                      <Condition Binding="{Binding IsChecked, ElementName=WorkspaceMode}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Cursor" Value="SizeAll" />
+                  </MultiDataTrigger>
+                  <DataTrigger Binding="{Binding FocusMode}" Value="True">
+                    <Setter Property="Cursor" Value="Cross" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding IsChecked, ElementName=WorkspaceMode}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                  <DataTrigger Binding="{Binding IsPressed, ElementName=CompareButton}" Value="True">
+                    <Setter Property="Ratio" Value="{Binding OriginalSize.Ratio}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </views:AspectRatioDecorator.Style>
+            <Border CornerRadius="7" BorderThickness="1" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
+              <Border.Style>
+                <Style TargetType="Border">
+                  <Setter Property="Background">
+                    <Setter.Value>
+                      <ImageBrush ImageSource="{Binding Preview}" Stretch="Fill" />
+                    </Setter.Value>
+                  </Setter>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsPressed, ElementName=CompareButton}" Value="True">
+                      <Setter Property="Background">
+                        <Setter.Value>
+                          <ImageBrush ImageSource="{Binding OriginalPreview}" Stretch="Fill" />
+                        </Setter.Value>
+                      </Setter>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Border.Style>
+              <Canvas x:Name="FocusOverlay" SizeChanged="FocusOverlay_SizeChanged" IsHitTestVisible="False">
+                <Canvas.Style>
+                  <Style TargetType="Canvas">
+                    <Setter Property="Opacity" Value="0" />
+                    <Style.Triggers>
+                      <MultiDataTrigger>
+                        <MultiDataTrigger.Conditions>
+                          <Condition Binding="{Binding FocusMode}" Value="True" />
+                          <Condition Binding="{Binding Playing}" Value="False" />
+                          <Condition Binding="{Binding IsPressed, ElementName=CompareButton}" Value="False" />
+                        </MultiDataTrigger.Conditions>
+                        <Setter Property="Opacity" Value="1" />
+                      </MultiDataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Canvas.Style>
+                <Canvas.Effect>
+                  <DropShadowEffect BlurRadius="5" ShadowDepth="1" Opacity="0.8" />
+                </Canvas.Effect>
+                <Canvas x:Name="KeyDots" Visibility="{Binding HasFocusKeys, Converter={StaticResource StudioVisible}}" />
+                <Line x:Name="FocusPath" Stroke="White" StrokeThickness="2" StrokeDashArray="3,3"
+                      Visibility="{Binding MovingFocus, Converter={StaticResource StudioVisible}}" />
+                <Border x:Name="SecondPoint" Width="20" Height="20" CornerRadius="10" BorderThickness="2"
+                        Background="#66000000" BorderBrush="White"
+                        Visibility="{Binding MovingFocus, Converter={StaticResource StudioVisible}}" />
+                <Border x:Name="CurrentPoint" Width="28" Height="28" CornerRadius="14" BorderThickness="3"
+                        Background="{DynamicResource AccentFillColorDefaultBrush}" BorderBrush="White">
+                  <Ellipse Width="6" Height="6" Fill="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+              </Canvas>
             </Border>
           </views:AspectRatioDecorator>
+          <views:WallpaperPreviewView x:Name="StudioMock" Margin="10" IsHitTestVisible="False"
+                   Fit="{Binding Fit}" FocusX="{Binding FocusX}" FocusY="{Binding FocusY}"
+                   Appearance="{Binding Appearance}" SharedBlur="{Binding SharedGlass.BlurPx}"
+                   DarkOverlay="{Binding EffectiveDarkOverlay}" LightOverlay="{Binding EffectiveLightOverlay}">
+            <views:WallpaperPreviewView.Style>
+              <Style TargetType="views:WallpaperPreviewView">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsChecked, ElementName=WorkspaceMode}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Setter Property="StudioFrame" Value="{Binding DataContext.Preview, ElementName=StudioRoot}" />
+                  </DataTrigger>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding IsChecked, ElementName=WorkspaceMode}" Value="True" />
+                      <Condition Binding="{Binding IsPressed, ElementName=CompareButton}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="StudioFrame" Value="{Binding DataContext.OriginalPreview, ElementName=StudioRoot}" />
+                  </MultiDataTrigger>
+                  <DataTrigger Binding="{Binding DataContext.Preview, ElementName=StudioRoot}" Value="{x:Null}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </views:WallpaperPreviewView.Style>
+          </views:WallpaperPreviewView>
+          <Border Padding="12,6" CornerRadius="6" HorizontalAlignment="Center" VerticalAlignment="Top"
+                  Margin="0,18,0,0" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+            <Border.Style>
+              <Style TargetType="Border">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsPressed, ElementName=CompareButton}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Style>
+            <TextBlock Text="{localization:Loc Studio_Original, Fallback=Original}" />
+          </Border>
           <Border Margin="22" Padding="12,8" CornerRadius="6"
                   Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                   VerticalAlignment="Bottom" HorizontalAlignment="Center">
             <Border.Style>
               <Style TargetType="Border">
                 <Style.Triggers>
-                  <DataTrigger Binding="{Binding Error}" Value="{x:Null}">
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding Error}" Value="{x:Null}" />
+                      <Condition Binding="{Binding CanLocateSource}" Value="False" />
+                    </MultiDataTrigger.Conditions>
                     <Setter Property="Visibility" Value="Collapsed" />
-                  </DataTrigger>
+                  </MultiDataTrigger>
                 </Style.Triggers>
               </Style>
             </Border.Style>
-            <TextBlock Text="{Binding Error}" TextWrapping="Wrap"
-                       AutomationProperties.LiveSetting="Polite" />
+            <DockPanel>
+              <ui:Button x:Name="LocateSourceButton" DockPanel.Dock="Right" Margin="8,0,0,0"
+                         IsEnabled="{Binding CanEdit}" Click="LocateSource_Click"
+                         Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                         Visibility="{Binding CanLocateSource, Converter={StaticResource StudioVisible}}"
+                         Content="{localization:Loc Project_Locate, Fallback='Find original…'}" />
+              <TextBlock Text="{Binding Error}" TextWrapping="Wrap" VerticalAlignment="Center"
+                         AutomationProperties.LiveSetting="Polite" />
+            </DockPanel>
           </Border>
         </Grid>
-        <ListBox x:Name="PatternPicker" Grid.Row="1" Margin="0,12,0,0" MaxWidth="880"
-                 Style="{DynamicResource WorkbenchListBoxStyle}"
-                 ItemContainerStyle="{StaticResource StudioTile}"
-                 ItemsSource="{Binding Patterns}" SelectedItem="{Binding Pattern, Mode=TwoWay}"
-                 AutomationProperties.Name="{localization:Loc Studio_Pattern, Fallback=Design}">
-          <ListBox.ItemsPanel>
-            <ItemsPanelTemplate>
-              <UniformGrid Rows="1" Columns="4" />
-            </ItemsPanelTemplate>
-          </ListBox.ItemsPanel>
-          <ListBox.ItemTemplate>
-            <DataTemplate>
-              <views:AspectRatioDecorator Ratio="1.7777777777777777">
-                <Border CornerRadius="6">
-                  <Border.Background>
-                    <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
-                  </Border.Background>
-                </Border>
-              </views:AspectRatioDecorator>
-            </DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+          <Border Padding="2" CornerRadius="9" Background="{DynamicResource ControlFillColorSecondaryBrush}">
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="ImageMode" Content="{localization:Loc Studio_Wallpaper, Fallback=Wallpaper}"
+                           Style="{StaticResource ModeChoice}" IsChecked="True" />
+              <RadioButton x:Name="FocusPick" Content="{localization:Loc Studio_Focus, Fallback=Focus}"
+                           Style="{StaticResource ModeChoice}" Width="66" IsChecked="{Binding FocusMode, Mode=TwoWay}"
+                           Visibility="{Binding IsLocal, Converter={StaticResource StudioVisible}}" />
+              <RadioButton x:Name="WorkspaceMode" Content="Codex" Style="{StaticResource ModeChoice}" />
+            </StackPanel>
+          </Border>
+          <ui:Button x:Name="ThemeButton" Height="36" Width="36" Margin="4,0,0,0" Padding="0"
+                     Style="{DynamicResource WorkbenchIconButtonStyle}" Click="Theme_Click"
+                     ToolTip="{localization:Loc Studio_ViewTheme, Fallback='Switch theme'}"
+                     AutomationProperties.Name="{localization:Loc Studio_ViewTheme, Fallback='Switch theme'}"
+                     Visibility="{Binding IsChecked, ElementName=WorkspaceMode, Converter={StaticResource StudioVisible}}">
+            <ui:SymbolIcon x:Name="ThemeIcon" Symbol="WeatherSunny24" FontSize="18" />
+          </ui:Button>
+          <ui:Button x:Name="VaryButton" ToolTip="{localization:Loc Studio_Vary, Fallback='New variation'}" Visibility="{Binding IsDesign, Converter={StaticResource StudioVisible}}"
+                     Margin="6,0,0,0" Padding="12,6" Height="36" Click="Vary_Click"
+                     Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                     AutomationProperties.Name="{localization:Loc Studio_Vary, Fallback='New variation'}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="ArrowShuffle24" FontSize="18" />
+              <TextBlock x:Name="VaryText" Margin="8,0,0,0" Text="{localization:Loc Studio_Vary, Fallback='New variation'}" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="CompareButton" ToolTip="{localization:Loc Studio_Compare, Fallback='Hold to compare'}" Height="36" Margin="8,0" Padding="10,5"
+                     IsEnabled="{Binding CanCompare}" Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                     AutomationProperties.Name="{localization:Loc Studio_Compare, Fallback='Hold to compare'}">
+            <StackPanel Orientation="Horizontal">
+              <ui:SymbolIcon Symbol="CircleHalfFill24" FontSize="18" />
+              <TextBlock x:Name="CompareText" Margin="8,0,0,0" Text="{localization:Loc Studio_Compare, Fallback='Hold to compare'}" />
+            </StackPanel>
+          </ui:Button>
+          <ui:Button x:Name="EnlargeButton" Height="36" Width="36" Padding="0" Click="Enlarge_Click"
+                     AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}">
+            <ui:Button.Style>
+              <Style TargetType="ui:Button" BasedOn="{StaticResource WorkbenchIconButtonStyle}">
+                <Setter Property="ToolTip" Value="{localization:Loc Studio_Expand, Fallback='Enlarge preview (F)'}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Expanded}" Value="True">
+                    <Setter Property="ToolTip" Value="{localization:Loc Studio_Collapse, Fallback='Exit preview (Esc)'}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </ui:Button.Style>
+            <ui:SymbolIcon FontSize="18">
+              <ui:SymbolIcon.Style>
+                <Style TargetType="ui:SymbolIcon">
+                  <Setter Property="Symbol" Value="ZoomIn24" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Expanded}" Value="True">
+                      <Setter Property="Symbol" Value="ZoomOut24" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </ui:SymbolIcon.Style>
+            </ui:SymbolIcon>
+          </ui:Button>
+        </StackPanel>
       </Grid>
-
-      <Border Grid.Column="1" Style="{DynamicResource WorkbenchInspectorBorderStyle}">
-        <ScrollViewer x:Name="PaletteScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Margin="16,20">
-            <TextBlock Margin="5,0,0,10" Style="{DynamicResource WorkbenchSectionHeadingTextStyle}"
-                       Text="{localization:Loc Studio_Palette, Fallback=Palette}"
-                       AutomationProperties.HeadingLevel="Level2" />
-            <ListBox x:Name="PalettePicker" Style="{DynamicResource WorkbenchListBoxStyle}"
-                     ItemContainerStyle="{StaticResource StudioTile}"
-                     ItemsSource="{Binding Palettes}" SelectedItem="{Binding Palette, Mode=TwoWay}"
-                     AutomationProperties.Name="{localization:Loc Studio_Palette, Fallback=Palette}">
-              <ListBox.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <UniformGrid Columns="2" />
-                </ItemsPanelTemplate>
-              </ListBox.ItemsPanel>
-              <ListBox.ItemTemplate>
-                <DataTemplate>
-                  <Border Height="42" CornerRadius="6" Background="{Binding Sample}" />
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-            <Border Margin="6,12,6,20" Style="{DynamicResource WorkbenchDividerStyle}" />
-            <Grid Margin="6,0,6,4">
-              <TextBlock Text="{localization:Loc Studio_Hue, Fallback=Hue}"
-                         Style="{DynamicResource WorkbenchInspectorLabelStyle}" />
-              <TextBlock HorizontalAlignment="Right" Text="{Binding Hue, StringFormat={}{0}°}"
-                         Style="{DynamicResource WorkbenchValueTextStyle}" />
-            </Grid>
-            <Slider x:Name="HueSlider" Margin="6,0,6,16" Minimum="-180" Maximum="180"
-                    TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Hue, Mode=TwoWay}"
-                    AutomationProperties.Name="{localization:Loc Studio_Hue, Fallback=Hue}" />
-            <Grid Margin="6,0,6,4">
-              <TextBlock Text="{localization:Loc Studio_Brightness, Fallback=Brightness}"
-                         Style="{DynamicResource WorkbenchInspectorLabelStyle}" />
-              <TextBlock HorizontalAlignment="Right" Text="{Binding Brightness, StringFormat={}{0}%}"
-                         Style="{DynamicResource WorkbenchValueTextStyle}" />
-            </Grid>
-            <Slider x:Name="BrightnessSlider" Margin="6,0,6,0" Minimum="-50" Maximum="50"
-                    TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Brightness, Mode=TwoWay}"
-                    AutomationProperties.Name="{localization:Loc Studio_Brightness, Fallback=Brightness}" />
-          </StackPanel>
-        </ScrollViewer>
+      <Border x:Name="Sidebar" Grid.Column="1" Margin="12,0,0,0" Width="270">
+        <Border.Style>
+          <Style TargetType="Border" BasedOn="{StaticResource WorkbenchInspectorBorderStyle}">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Expanded}" Value="True">
+                <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
+        <DockPanel>
+          <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                  Visibility="{Binding IsLocal, Converter={StaticResource StudioVisible}}">
+            <DockPanel Margin="8,4,6,0">
+              <ui:Button x:Name="ResetPhotoButton" DockPanel.Dock="Right" Width="30" Height="30" Padding="0"
+                         ToolTip="{localization:Loc Studio_ResetEdits, Fallback='Reset edits'}" Click="Reset_Click"
+                         AutomationProperties.Name="{localization:Loc Studio_ResetEdits, Fallback='Reset edits'}"
+                         Style="{DynamicResource WorkbenchIconButtonStyle}">
+                <ui:SymbolIcon Symbol="ArrowCounterclockwise24" FontSize="16" />
+              </ui:Button>
+              <UniformGrid Columns="3">
+                <RadioButton x:Name="FrameTab" Style="{StaticResource StudioTab}" Checked="Inspector_Changed"
+                             Content="{localization:Loc Studio_Frame, Fallback=Frame}" />
+                <RadioButton x:Name="ColorTab" Style="{StaticResource StudioTab}" Checked="Inspector_Changed"
+                             Content="{localization:Loc Studio_Color, Fallback=Color}" />
+                <RadioButton x:Name="AnimationTab" Style="{StaticResource StudioTab}" Checked="Inspector_Changed"
+                             Content="{localization:Loc Studio_Animation, Fallback=Animation}" />
+              </UniformGrid>
+            </DockPanel>
+          </Border>
+          <ScrollViewer x:Name="PaletteScroll" VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled" SizeChanged="PaletteScroll_SizeChanged">
+            <StackPanel>
+              <StackPanel x:Name="LocalTools" Margin="8,12,8,8" Visibility="{Binding IsLocal, Converter={StaticResource StudioVisible}}">
+                <StackPanel Visibility="{Binding IsChecked, ElementName=FrameTab, Converter={StaticResource StudioVisible}}">
+                  <Grid Margin="6,0,0,4">
+                    <TextBlock VerticalAlignment="Center" Text="{localization:Loc Studio_FitImage, Fallback=Crop}"
+                               Style="{DynamicResource WorkbenchGroupCaptionTextStyle}" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                      <ui:Button x:Name="RotateButton" Width="34" Height="32" Padding="0" Click="Rotate_Click"
+                                 Style="{DynamicResource WorkbenchIconButtonStyle}"
+                                 ToolTip="{localization:Loc Studio_Rotate, Fallback='Rotate right'}"
+                                 AutomationProperties.Name="{localization:Loc Studio_Rotate, Fallback='Rotate right'}">
+                        <ui:SymbolIcon Symbol="ArrowRotateClockwise24" FontSize="18" />
+                      </ui:Button>
+                      <ui:Button x:Name="MirrorButton" Width="34" Height="32" Padding="0" Click="Mirror_Click"
+                                 Style="{DynamicResource WorkbenchIconButtonStyle}"
+                                 ToolTip="{localization:Loc Studio_Mirror, Fallback='Flip horizontal'}"
+                                 AutomationProperties.Name="{localization:Loc Studio_Mirror, Fallback='Flip horizontal'}">
+                        <ui:SymbolIcon Symbol="FlipHorizontal24" FontSize="18" />
+                      </ui:Button>
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="ZoomLabel" Text="{localization:Loc Studio_Zoom, Fallback='Zoom'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding Zoom, StringFormat={}{0}%}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="ZoomSlider" Height="30" Minimum="100" Maximum="300" Value="{Binding Zoom, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=ZoomLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                  <Grid Margin="6,4,0,6">
+                    <TextBlock VerticalAlignment="Center" Text="{localization:Loc Studio_Focus, Fallback=Focus}"
+                               Style="{DynamicResource WorkbenchGroupCaptionTextStyle}" />
+                    <ui:Button HorizontalAlignment="Right" Height="30" Padding="8,2" Click="Recenter_Click"
+                               Style="{DynamicResource WorkbenchQuietButtonStyle}" Content="{localization:Loc Studio_Recenter, Fallback=Center}" />
+                  </Grid>
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="HorizontalLabel" Text="{localization:Loc Studio_PanX, Fallback='Horizontal'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding Horizontal, StringFormat={}{0}%}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="HorizontalSlider" Height="30" Minimum="0" Maximum="100" Value="{Binding Horizontal, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=HorizontalLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="VerticalLabel" Text="{localization:Loc Studio_PanY, Fallback='Vertical'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding Vertical, StringFormat={}{0}%}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="VerticalSlider" Height="30" Minimum="0" Maximum="100" Value="{Binding Vertical, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=VerticalLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                  <ui:Button Margin="6,6,6,0" HorizontalAlignment="Stretch" Style="{DynamicResource WorkbenchSecondaryButtonStyle}"
+                             Click="ChooseFocus_Click" Content="{localization:Loc Studio_ChooseFocus, Fallback=Position}" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding IsChecked, ElementName=ColorTab, Converter={StaticResource StudioVisible}}">
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="ExposureLabel" Text="{localization:Loc Studio_Brightness, Fallback='Brightness'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding Exposure, StringFormat={}{0}%}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="ExposureSlider" Height="30" Minimum="-100" Maximum="100" Value="{Binding Exposure, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=ExposureLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="ContrastLabel" Text="{localization:Loc Studio_Contrast, Fallback='Contrast'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding Contrast, StringFormat={}{0}%}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="ContrastSlider" Height="30" Minimum="-100" Maximum="100" Value="{Binding Contrast, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=ContrastLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="SaturationLabel" Text="{localization:Loc Studio_Saturation, Fallback='Saturation'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding Saturation, StringFormat={}{0}%}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="SaturationSlider" Height="30" Minimum="-100" Maximum="100" Value="{Binding Saturation, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=SaturationLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="ColorShiftLabel" Text="{localization:Loc Studio_Hue, Fallback='Hue'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding ColorShift, StringFormat={}{0}°}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="ColorShiftSlider" Height="30" Minimum="-180" Maximum="180" Value="{Binding ColorShift, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=ColorShiftLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                  <StackPanel Margin="6,0,6,4">
+                    <Grid>
+                      <TextBlock x:Name="SoftnessLabel" Text="{localization:Loc Studio_Blur, Fallback='Blur'}"
+                                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      <TextBlock Text="{Binding Softness, StringFormat={}{0} px}" HorizontalAlignment="Right"
+                                 Style="{DynamicResource WorkbenchValueTextStyle}" />
+                    </Grid>
+                    <Slider x:Name="SoftnessSlider" Height="30" Minimum="0" Maximum="24" Value="{Binding Softness, Mode=TwoWay}"
+                            AutomationProperties.LabeledBy="{Binding ElementName=SoftnessLabel}" TickFrequency="1" IsSnapToTickEnabled="True" />
+                  </StackPanel>
+                </StackPanel>
+                <StackPanel Visibility="{Binding IsChecked, ElementName=AnimationTab, Converter={StaticResource StudioVisible}}">
+                  <StackPanel Visibility="{Binding IsPhoto, Converter={StaticResource StudioVisible}}">
+                    <TextBlock Style="{StaticResource StudioGroup}" Text="{localization:Loc Studio_PhotoEffect, Fallback=Animation}" />
+                    <Border Style="{StaticResource StudioSegment}">
+                      <UniformGrid Columns="2">
+                        <RadioButton x:Name="StillEffect" Style="{StaticResource StudioOptionTile}" Height="58"
+                                     IsChecked="{Binding Effect, Mode=OneWay, Converter={StaticResource StudioOption}, ConverterParameter=Still}"
+                                     Tag="Still" Click="Effect_Click" AutomationProperties.Name="{localization:Loc Studio_Still, Fallback=Still}">
+                          <StackPanel>
+                            <Path Width="24" Height="24" HorizontalAlignment="Center" Data="M 3,4 L 21,4 21,19 3,19 Z M 3,16 L 9,10 13,14 16,11 21,16"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <TextBlock Text="{localization:Loc Studio_Still, Fallback=Still}" HorizontalAlignment="Center" />
+                          </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="PushEffect" Style="{StaticResource StudioOptionTile}" Height="58"
+                                     IsChecked="{Binding Effect, Mode=OneWay, Converter={StaticResource StudioOption}, ConverterParameter=Push}"
+                                     Tag="Push" Click="Effect_Click" AutomationProperties.Name="{localization:Loc Studio_Push, Fallback=Push}">
+                          <StackPanel>
+                            <Path Width="24" Height="24" HorizontalAlignment="Center" Data="M 3,4 L 16,4 16,8 M 3,4 L 3,15 8,15 M 9,10 L 21,10 21,20 9,20 Z M 5,6 L 13,14 M 9,14 L 13,14 13,10"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <TextBlock Text="{localization:Loc Studio_Push, Fallback=Push}" HorizontalAlignment="Center" />
+                          </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="PanEffect" Style="{StaticResource StudioOptionTile}" Height="58"
+                                     IsChecked="{Binding Effect, Mode=OneWay, Converter={StaticResource StudioOption}, ConverterParameter=Pan}"
+                                     Tag="Pan" Click="Effect_Click" AutomationProperties.Name="{localization:Loc Studio_Glide, Fallback=Glide}">
+                          <StackPanel>
+                            <Path Width="24" Height="24" HorizontalAlignment="Center" Data="M 5,5 L 19,5 M 5,19 L 19,19 M 2,12 L 22,12 M 6,8 L 2,12 6,16 M 18,8 L 22,12 18,16"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <TextBlock Text="{localization:Loc Studio_Glide, Fallback=Glide}" HorizontalAlignment="Center" />
+                          </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="BreatheEffect" Style="{StaticResource StudioOptionTile}" Height="58"
+                                     IsChecked="{Binding Effect, Mode=OneWay, Converter={StaticResource StudioOption}, ConverterParameter=Breathe}"
+                                     Tag="Breathe" Click="Effect_Click" AutomationProperties.Name="{localization:Loc Studio_Breathe, Fallback=Breathe}">
+                          <StackPanel>
+                            <Path Width="24" Height="24" HorizontalAlignment="Center" Data="M 2,12 C 5,12 5,5 8,5 S 12,19 16,19 19,12 22,12"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                  StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <TextBlock Text="{localization:Loc Studio_Breathe, Fallback=Breathe}" HorizontalAlignment="Center" />
+                          </StackPanel>
+                        </RadioButton>
+                      </UniformGrid>
+                    </Border>
+                    <StackPanel Margin="6,2,6,6" Visibility="{Binding IsPhotoMotion, Converter={StaticResource StudioVisible}}">
+                      <Grid>
+                        <TextBlock x:Name="IntensityLabel" Style="{DynamicResource WorkbenchBodyTextStyle}"
+                                   Text="{localization:Loc Studio_Strength, Fallback=Intensity}" />
+                        <TextBlock Text="{Binding EffectStrength, StringFormat={}{0}%}" HorizontalAlignment="Right"
+                                   Style="{DynamicResource WorkbenchValueTextStyle}" />
+                      </Grid>
+                      <Slider Height="30" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                              Value="{Binding EffectStrength, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding ElementName=IntensityLabel}" />
+                    </StackPanel>
+                  </StackPanel>
+                  <StackPanel Visibility="{Binding HasTimeline, Converter={StaticResource StudioVisible}}">
+                    <StackPanel Margin="6,4,6,6">
+                      <Grid>
+                        <TextBlock x:Name="ClipSpeedLabel" Text="{localization:Loc Studio_Speed, Fallback=Speed}"
+                                   Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                        <TextBlock Text="{Binding RateLabel}" HorizontalAlignment="Right"
+                                   Style="{DynamicResource WorkbenchValueTextStyle}" />
+                      </Grid>
+                      <Slider x:Name="ClipSpeedSlider" Height="30" Minimum="25" Maximum="300" TickFrequency="5" IsSnapToTickEnabled="True"
+                              Value="{Binding VideoSpeed, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding ElementName=ClipSpeedLabel}" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding IsVideo, Converter={StaticResource StudioVisible}}">
+                      <TextBlock Style="{StaticResource StudioGroup}" Text="{localization:Loc Studio_Loop, Fallback=Loop}" />
+                      <Border Style="{StaticResource StudioSegment}">
+                        <UniformGrid Columns="3">
+                          <RadioButton x:Name="NormalLoop" Style="{StaticResource StudioOptionTile}" Click="Loop_Click"
+                                       Tag="Normal" IsChecked="{Binding Loop, Mode=OneWay, Converter={StaticResource StudioOption}, ConverterParameter=Normal}"
+                                       Content="{localization:Loc Studio_Normal, Fallback=Normal}" />
+                          <RadioButton x:Name="DissolveLoop" Style="{StaticResource StudioOptionTile}" Click="Loop_Click"
+                                       Tag="Dissolve" IsChecked="{Binding Loop, Mode=OneWay, Converter={StaticResource StudioOption}, ConverterParameter=Dissolve}"
+                                       Content="{localization:Loc Studio_Dissolve, Fallback=Dissolve}" />
+                          <RadioButton x:Name="PingPongLoop" Style="{StaticResource StudioOptionTile}" Click="Loop_Click"
+                                       Tag="PingPong" IsChecked="{Binding Loop, Mode=OneWay, Converter={StaticResource StudioOption}, ConverterParameter=PingPong}"
+                                       Content="{localization:Loc Studio_PingPong, Fallback=PingPong}" />
+                        </UniformGrid>
+                      </Border>
+                    </StackPanel>
+                    <Border Margin="6,2,6,10" Style="{DynamicResource WorkbenchDividerStyle}" />
+                    <TextBlock Style="{StaticResource StudioGroup}" Text="{localization:Loc Studio_FocusTrack, Fallback='Focus path'}" />
+                    <Border Style="{StaticResource StudioSegment}">
+                      <UniformGrid Columns="3">
+                        <RadioButton x:Name="FixedButton" Width="Auto" Style="{StaticResource StudioOptionTile}" Click="FocusMotion_Click"
+                                     IsChecked="{Binding StaticFocus, Mode=OneWay}" Content="{localization:Loc Studio_Fixed, Fallback=Fixed}" />
+                        <RadioButton x:Name="MovingButton" Width="Auto" Style="{StaticResource StudioOptionTile}" Click="FocusMotion_Click"
+                                     IsChecked="{Binding MovingFocus, Mode=OneWay}" Content="{localization:Loc Studio_Pan, Fallback=Pan}" />
+                        <RadioButton x:Name="KeysButton" Style="{StaticResource StudioOptionTile}" Click="Keys_Click"
+                                     IsChecked="{Binding HasFocusKeys, Mode=OneWay}" Content="{localization:Loc Studio_Keys, Fallback=Keys}" />
+                      </UniformGrid>
+                    </Border>
+                    <UniformGrid Columns="2" Margin="6,0,6,10" Visibility="{Binding MovingFocus, Converter={StaticResource StudioVisible}}">
+                      <RadioButton x:Name="StartPointButton" Width="Auto" Style="{StaticResource StudioTab}" Click="FocusPoint_Click"
+                                   IsChecked="{Binding StartFocusSelected, Mode=OneWay}" Content="{localization:Loc Studio_Start, Fallback=Start}" />
+                      <RadioButton x:Name="TurnPointButton" Width="Auto" Style="{StaticResource StudioTab}" Click="FocusPoint_Click"
+                                   IsChecked="{Binding EndFocusSelected, Mode=OneWay}" Content="{localization:Loc Studio_Turn, Fallback=Turn}" />
+                    </UniformGrid>
+                    <StackPanel Visibility="{Binding HasFocusKeys, Converter={StaticResource StudioVisible}}">
+                      <DockPanel Margin="6,0,6,10">
+                        <ui:Button x:Name="NextKey" Width="30" Height="30" DockPanel.Dock="Right" Click="KeyStep_Click"
+                                   Padding="0" Style="{DynamicResource WorkbenchIconButtonStyle}"
+                                   AutomationProperties.Name="{localization:Loc Studio_NextKey, Fallback=Next}">
+                          <ui:SymbolIcon Symbol="ChevronRight24" FontSize="16" />
+                        </ui:Button>
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding KeyLabel}" VerticalAlignment="Center" Margin="4,0" />
+                        <ui:Button x:Name="PreviousKey" Width="30" Height="30" DockPanel.Dock="Right" Click="KeyStep_Click"
+                                   Padding="0" Style="{DynamicResource WorkbenchIconButtonStyle}"
+                                   AutomationProperties.Name="{localization:Loc Studio_PrevKey, Fallback=Previous}">
+                          <ui:SymbolIcon Symbol="ChevronLeft24" FontSize="16" />
+                        </ui:Button>
+                        <TextBlock Text="{localization:Loc Studio_KeyNumber, Fallback=Key}" VerticalAlignment="Center"
+                                   Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                      </DockPanel>
+                      <StackPanel Margin="6,0,6,0" IsEnabled="{Binding CanEaseKey}">
+                        <DockPanel Margin="0,0,0,10">
+                          <TextBlock x:Name="EaseLabel" Text="{localization:Loc Studio_Ease, Fallback=Easing}" Margin="0,0,10,0"
+                                     VerticalAlignment="Center" Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                          <ComboBox x:Name="EasePicker" SelectedIndex="{Binding EaseIndex, Mode=TwoWay}"
+                                    AutomationProperties.LabeledBy="{Binding ElementName=EaseLabel}" MinHeight="36" Padding="10,4">
+                            <ComboBoxItem Content="{localization:Loc Studio_EaseSmooth, Fallback=Smooth}" />
+                            <ComboBoxItem Content="{localization:Loc Studio_EaseLinear, Fallback=Linear}" />
+                            <ComboBoxItem Content="{localization:Loc Studio_EaseIn, Fallback=In}" />
+                            <ComboBoxItem Content="{localization:Loc Studio_EaseOut, Fallback=Out}" />
+                          </ComboBox>
+                        </DockPanel>
+                        <Grid>
+                          <TextBlock x:Name="HoldText" Text="{localization:Loc Studio_Hold, Fallback=Hold}"
+                                     Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                          <TextBlock Text="{Binding HoldLabel}" HorizontalAlignment="Right" Style="{DynamicResource WorkbenchValueTextStyle}" />
+                        </Grid>
+                        <Slider x:Name="HoldSlider" Height="30" Minimum="0" Maximum="90" TickFrequency="1" IsSnapToTickEnabled="True"
+                                Value="{Binding KeyHold, Mode=TwoWay}" AutomationProperties.LabeledBy="{Binding ElementName=HoldText}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+              <StackPanel Margin="10,8,10,10" Visibility="{Binding IsDesign, Converter={StaticResource StudioVisible}}">
+                <StackPanel x:Name="AnimationPanel" Margin="6,4,6,5"
+                            Visibility="{Binding Animated, Converter={StaticResource StudioVisible}}">
+                  <Grid Margin="0,0,0,9">
+                    <TextBlock Text="{localization:Loc Studio_Motion, Fallback=Motion}"
+                               Style="{DynamicResource WorkbenchSectionHeadingTextStyle}" />
+                    <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" Text="{Binding DurationLabel}"
+                               Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                  </Grid>
+                  <Grid>
+                    <TextBlock x:Name="SpeedLabel" Text="{localization:Loc Studio_Speed, Fallback=Speed}"
+                               Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                    <TextBlock HorizontalAlignment="Right" Text="{Binding Speed, StringFormat={}{0}%}"
+                               Style="{DynamicResource WorkbenchValueTextStyle}" />
+                  </Grid>
+                  <Slider x:Name="SpeedSlider" Minimum="50" Maximum="200" TickFrequency="5" IsSnapToTickEnabled="True"
+                          Height="32" Margin="0,0,0,4" Value="{Binding Speed, Mode=TwoWay}"
+                          AutomationProperties.LabeledBy="{Binding ElementName=SpeedLabel}" />
+                  <Grid>
+                    <TextBlock x:Name="StrengthLabel" Text="{localization:Loc Studio_Strength, Fallback=Intensity}"
+                               Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                    <TextBlock HorizontalAlignment="Right" Text="{Binding Strength, StringFormat={}{0}%}"
+                               Style="{DynamicResource WorkbenchValueTextStyle}" />
+                  </Grid>
+                  <Slider x:Name="StrengthSlider" Minimum="1" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True"
+                          Height="32" Value="{Binding Strength, Mode=TwoWay}"
+                          AutomationProperties.LabeledBy="{Binding ElementName=StrengthLabel}" />
+                  <Border Margin="0,7,0,0" Style="{DynamicResource WorkbenchDividerStyle}" />
+                </StackPanel>
+                <DockPanel Margin="5,0,0,4">
+                  <ui:Button x:Name="ResetButton" DockPanel.Dock="Right" Width="32" Height="32" Padding="0"
+                             ToolTip="{localization:Loc Studio_Reset, Fallback='Reset design'}"
+                             AutomationProperties.Name="{localization:Loc Studio_Reset, Fallback='Reset design'}"
+                             Style="{DynamicResource WorkbenchIconButtonStyle}" Click="Reset_Click">
+                    <ui:SymbolIcon Symbol="ArrowCounterclockwise24" FontSize="18" />
+                  </ui:Button>
+                  <TextBlock VerticalAlignment="Center" Style="{DynamicResource WorkbenchSectionHeadingTextStyle}"
+                             Text="{localization:Loc Studio_Palette, Fallback=Palette}" AutomationProperties.HeadingLevel="Level2" />
+                  <TextBlock x:Name="PaletteName" Margin="8,0,4,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                             Text="{Binding Palette.Name}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="14" />
+                </DockPanel>
+                <ListBox x:Name="PalettePicker" Style="{StaticResource StudioStrip}" ItemContainerStyle="{StaticResource SwatchTile}"
+                         ItemsSource="{Binding Palettes}" SelectedItem="{Binding Palette, Mode=TwoWay}"
+                         AutomationProperties.Name="{localization:Loc Studio_Palette, Fallback=Palette}">
+                  <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <UniformGrid Columns="3" />
+                    </ItemsPanelTemplate>
+                  </ListBox.ItemsPanel>
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <Border Height="{DynamicResource StudioSwatchHeight}" CornerRadius="6" Background="{Binding Sample}" />
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <Border Margin="6,10,6,12" Style="{DynamicResource WorkbenchDividerStyle}" />
+                <Grid Margin="6,0">
+                  <TextBlock Text="{localization:Loc Studio_Hue, Fallback=Hue}" Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                  <TextBlock HorizontalAlignment="Right" Text="{Binding Hue, StringFormat={}{0}°}" Style="{DynamicResource WorkbenchValueTextStyle}" />
+                </Grid>
+                <Slider x:Name="HueSlider" Style="{StaticResource ColourControl}" Margin="0,0,0,8"
+                        Minimum="-180" Maximum="180" Value="{Binding Hue, Mode=TwoWay}" Background="{Binding HueSpectrum}"
+                        AutomationProperties.Name="{localization:Loc Studio_Hue, Fallback=Hue}" />
+                <Grid Margin="6,0">
+                  <TextBlock Text="{localization:Loc Studio_Brightness, Fallback=Brightness}" Style="{DynamicResource WorkbenchBodyTextStyle}" />
+                  <TextBlock HorizontalAlignment="Right" Text="{Binding Brightness, StringFormat={}{0}%}" Style="{DynamicResource WorkbenchValueTextStyle}" />
+                </Grid>
+                <Slider x:Name="BrightnessSlider" Style="{StaticResource ColourControl}" Minimum="-50" Maximum="50"
+                        Value="{Binding Brightness, Mode=TwoWay}" AutomationProperties.Name="{localization:Loc Studio_Brightness, Fallback=Brightness}">
+                  <Slider.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                      <GradientStop Color="Black" Offset="0" />
+                      <GradientStop Color="White" Offset="1" />
+                    </LinearGradientBrush>
+                  </Slider.Background>
+                </Slider>
+              </StackPanel>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
       </Border>
     </Grid>
+
+    <Grid Grid.Row="2">
+      <Grid Visibility="{Binding IsDesign, Converter={StaticResource StudioVisible}}">
+        <ListBox x:Name="PatternPicker" Style="{StaticResource StudioFilmstrip}"
+                 ItemsSource="{Binding Patterns}" SelectedItem="{Binding Pattern, Mode=TwoWay}"
+                 AutomationProperties.Name="{localization:Loc Studio_Pattern, Fallback=Design}" />
+      </Grid>
+      <Grid Visibility="{Binding StillPhoto, Converter={StaticResource StudioVisible}}">
+        <ListBox x:Name="LookPicker" Style="{StaticResource StudioFilmstrip}"
+                 ItemsSource="{Binding PhotoLooks}" SelectedItem="{Binding ActiveLook, Mode=TwoWay}"
+                 AutomationProperties.Name="{localization:Loc Studio_Looks, Fallback=Filters}" />
+      </Grid>
+    </Grid>
+    <views:StudioTimeline x:Name="VideoTimeline" Grid.Row="2" />
+    <Border Grid.Row="3" Style="{DynamicResource WorkbenchCommandBarStyle}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="{localization:Loc Studio_Target, Fallback=Profile}" Margin="0,0,10,0"
+                     VerticalAlignment="Center" Style="{DynamicResource WorkbenchBodyTextStyle}"
+                     Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          <TextBlock x:Name="TargetName" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" Style="{DynamicResource WorkbenchBodyTextStyle}" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" x:Name="OutputTools" Orientation="Horizontal" IsEnabled="{Binding CanEdit}">
+          <ComboBox x:Name="SizePicker" MinWidth="144" Height="36" Margin="0,0,12,0" VerticalAlignment="Center"
+                    ItemsSource="{Binding Sizes}" SelectedItem="{Binding Size, Mode=TwoWay}"
+                    DisplayMemberPath="DisplayName"
+                    AutomationProperties.Name="{localization:Loc Studio_Resolution, Fallback=Resolution}" />
+          <ui:Button x:Name="SaveAsButton" AutomationProperties.AcceleratorKey="Ctrl+Shift+S" Click="SaveAs_Click" VerticalAlignment="Center"
+                     Style="{DynamicResource WorkbenchQuietButtonStyle}" Margin="0,0,10,0"
+                     Content="{localization:Loc Studio_SaveAs, Fallback='Export…'}" />
+          <ui:Button x:Name="ExportButton" MinWidth="118" MinHeight="40" Padding="18,8"
+                     Style="{DynamicResource WorkbenchPrimaryActionButtonStyle}" Appearance="Primary"
+                     Content="{Binding ExportLabel}" Click="Export_Click" />
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Border x:Name="DropPhoto" Grid.RowSpan="3" Margin="12" Visibility="Collapsed" Panel.ZIndex="3" CornerRadius="12"
+            BorderThickness="2" BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" Background="#C0111219" IsHitTestVisible="False">
+      <TextBlock VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="White" FontSize="22"
+                 Text="{localization:Loc Studio_Drop, Fallback='Drop wallpaper to edit'}" />
+    </Border>
+    <Border Grid.Row="1" CornerRadius="9" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+            VerticalAlignment="Center" HorizontalAlignment="Center" Padding="20,12"
+            Visibility="{Binding LoadingPhoto, Converter={StaticResource StudioVisible}}">
+      <TextBlock Text="{localization:Loc Studio_Load, Fallback='Opening…'}" />
+    </Border>
+    <Border Grid.Row="1" Padding="20,14" CornerRadius="10" HorizontalAlignment="Center" VerticalAlignment="Center"
+            Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1">
+      <Border.Style>
+        <Style TargetType="Border">
+          <Setter Property="Visibility" Value="Collapsed" />
+          <Style.Triggers>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding ProducesVideo}" Value="True" />
+                <Condition Binding="{Binding IsExporting}" Value="True" />
+              </MultiDataTrigger.Conditions>
+              <Setter Property="Visibility" Value="Visible" />
+            </MultiDataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Border.Style>
+      <StackPanel Width="250">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Right" Text="{Binding ExportProgress, StringFormat={}{0}%}"
+                     Style="{DynamicResource WorkbenchBodyTextStyle}" />
+          <TextBlock Text="{localization:Loc Studio_Encoding, Fallback='Rendering MP4'}"
+                     Style="{DynamicResource WorkbenchSectionHeadingTextStyle}" />
+        </DockPanel>
+        <ProgressBar Minimum="0" Maximum="100" Height="6" Margin="0,12,0,15" Value="{Binding ExportProgress, Mode=OneWay}"
+                     AutomationProperties.Name="{localization:Loc Studio_Encoding, Fallback='Rendering MP4'}" />
+        <ui:Button x:Name="CancelExportButton" Content="{localization:Loc Action_Cancel, Fallback=Cancel}"
+                   HorizontalAlignment="Right" Style="{DynamicResource WorkbenchSecondaryButtonStyle}" Click="CancelExport_Click" />
+      </StackPanel>
+    </Border>
   </Grid>
 </UserControl>

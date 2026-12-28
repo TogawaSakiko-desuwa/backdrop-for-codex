@@ -80,6 +80,8 @@ dotnet test .\BackdropForCodex.slnx `
 
 涉及真实 Codex、Edge/CDP、Wallpaper Engine、WGC/MF/MSE、托盘或可访问性的环境测试，应在专用账号或虚构内容下进行。PR 中只列出实际运行的命令与场景；没有运行的项目明确写为“未验证”。
 
+涉及更新或便携包的变更，请按[更新签名与打包校验](docs/UPDATE_SIGNING.md)使用临时密钥运行离线验证。制作候选版时，在还原、构建和发布命令中传入相同的 `-p:Version=1.7.0-rc.1`（换成待测版本）。`-rc.` 版本和本地预览版共用 `%LOCALAPPDATA%\CodexWallpaper\Preview`。测试重置、配置迁移或[回退](docs/SETTINGS_ROLLBACK.md)时，请使用隔离账号或一次性测试目录。
+
 ## Pull Request
 
 PR 应：

@@ -34,16 +34,19 @@ jobs:
 
     steps:
       - name: Validate release tag
+        id: tag
         run: |
           if ($env:GITHUB_REF_TYPE -ne "tag") {
             throw "Releases must run from a tag."
           }
 
-          if ($env:GITHUB_REF_NAME -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
             throw "Tag must be a SemVer-like value such as v1.2.3 or v1.2.3-rc.1."
           }
 
           $version = $env:GITHUB_REF_NAME.Substring(1)
+          $stable = ($version -notmatch '[-+]').ToString().ToLowerInvariant()
+          "stable=$stable" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $stem = "BackdropForCodex-$($env:GITHUB_REF_NAME)-win-x64"
           "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "ARTIFACT_STEM=$stem" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -136,7 +139,8 @@ jobs:
 
       - name: Restore
         run: |
-          dotnet restore .\BackdropForCodex.slnx --locked-mode
+          dotnet restore .\BackdropForCodex.slnx --locked-mode "-p:Version=$env:RELEASE_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "Release restore failed." }
           dotnet tool restore
 
       - name: Build and verify release source
@@ -144,10 +148,14 @@ jobs:
           dotnet build .\BackdropForCodex.slnx
           --configuration Release
           --no-restore
+          "-p:Version=$env:RELEASE_VERSION"
           -p:ContinuousIntegrationBuild=true
 
       - name: Verify formatting
         run: dotnet format .\BackdropForCodex.slnx --verify-no-changes --no-restore
+
+      - name: Verify update signing with one-time test keys
+        run: pwsh -NoProfile -NonInteractive -File .\tools\Test-UpdateManifest.ps1
 
       - name: Run non-integration tests
         run: >-
@@ -178,6 +186,8 @@ jobs:
           --filter "FullyQualifiedName~PuppeteerWallpaperSessionStartupReadinessTests"
 
       - name: Publish self-contained single-file app
+        env:
+          BACKDROP_UPDATE_PUBLIC_KEY: ${{ vars.BACKDROP_UPDATE_PUBLIC_KEY }}
         run: |
           $publishDir = Join-Path $env:GITHUB_WORKSPACE "artifacts\publish"
           New-Item -ItemType Directory -Path $publishDir -Force | Out-Null
@@ -198,6 +208,14 @@ jobs:
             "-p:DebugSymbols=false",
             "-p:DebugType=None"
           )
+          if ($env:RELEASE_VERSION -notmatch '[-+]') {
+            # Only pass a single canonical P-256 SPKI value to MSBuild. The signing step
+            # also checks the complete public key against the private key.
+            if ($env:BACKDROP_UPDATE_PUBLIC_KEY -cnotmatch '\A[A-Za-z0-9+/]{122}==\z') {
+              throw "Stable releases require BACKDROP_UPDATE_PUBLIC_KEY (base64 P-256 SPKI)."
+            }
+            $publishArguments += "-p:BackdropUpdatePublicKey=$($env:BACKDROP_UPDATE_PUBLIC_KEY)"
+          }
           & dotnet @publishArguments
 
           if ($LASTEXITCODE -ne 0) {
@@ -223,7 +241,13 @@ jobs:
             "PRIVACY.md",
             "THIRD_PARTY_NOTICES.md"
           ) -Destination $publishDir
-          Copy-Item -LiteralPath "docs\PORTABLE_README.md" -Destination (Join-Path $publishDir "README.md")
+          $guide = Get-Content -LiteralPath "docs\PORTABLE_README.md" -Encoding utf8 -Raw
+          $heading = "# Backdrop for Codex 便携版"
+          if (-not $guide.StartsWith($heading, [StringComparison]::Ordinal)) {
+            throw "Missing portable guide heading."
+          }
+          $guide.Replace($heading, "# Backdrop for Codex $($env:GITHUB_REF_NAME) 便携版") |
+            Set-Content -LiteralPath (Join-Path $publishDir "README.md") -Encoding utf8 -NoNewline
 
           $licenseDir = Join-Path $publishDir "licenses"
           New-Item -ItemType Directory -Path $licenseDir -Force | Out-Null
@@ -420,6 +444,18 @@ jobs:
           }
           $checksumLines | Set-Content -LiteralPath $checksumPath -Encoding ascii
 
+      - name: Verify ZIP contents against SPDX and checksums
+        run: |
+          .\tools\Test-PortablePackage.ps1 -Version $env:RELEASE_VERSION -ArtifactsDirectory (Join-Path $env:GITHUB_WORKSPACE "artifacts")
+
+      - name: Sign stable update manifest
+        if: steps.tag.outputs.stable == 'true'
+        env:
+          BACKDROP_UPDATE_PUBLIC_KEY: ${{ vars.BACKDROP_UPDATE_PUBLIC_KEY }}
+          BACKDROP_UPDATE_PRIVATE_KEY: ${{ secrets.BACKDROP_UPDATE_PRIVATE_KEY }}
+        run: |
+          .\tools\New-UpdateManifest.ps1 -Version $env:RELEASE_VERSION -ArtifactsDirectory (Join-Path $env:GITHUB_WORKSPACE "artifacts")
+
       - name: Attest build provenance
         uses: actions/attest@f7c74d28b9d84cb8768d0b8ca14a4bac6ef463e6 # v4.2.0
         with:
@@ -441,6 +477,9 @@ jobs:
             Join-Path $env:GITHUB_WORKSPACE "artifacts\$($env:ARTIFACT_STEM).spdx.json"
             Join-Path $env:GITHUB_WORKSPACE "artifacts\BackdropForCodex-$($env:GITHUB_REF_NAME)-SHA256SUMS.txt"
           )
+          if ($env:RELEASE_VERSION -notmatch '[-+]') {
+            $assets += Join-Path $env:GITHUB_WORKSPACE "artifacts\BackdropForCodex-$tag-update.json"
+          }
           foreach ($asset in $assets) {
             if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
               throw "Expected release asset is missing: $([IO.Path]::GetFileName($asset))"
@@ -468,10 +507,16 @@ jobs:
             "release", "create", $tag
           ) + $assets + @(
             "--verify-tag",
-            "--title", "Backdrop for Codex $tag",
-            "--generate-notes"
+            "--title", "Backdrop for Codex $tag"
           )
-          if ($tag -match '-') {
+          $releaseNotes = Join-Path $env:GITHUB_WORKSPACE "docs\releases\$tag.md"
+          if (Test-Path -LiteralPath $releaseNotes -PathType Leaf) {
+            $releaseArguments += @("--notes-file", $releaseNotes)
+          }
+          else {
+            $releaseArguments += "--generate-notes"
+          }
+          if ($tag -match '[-+]') {
             $releaseArguments += "--prerelease"
           }
           gh @releaseArguments

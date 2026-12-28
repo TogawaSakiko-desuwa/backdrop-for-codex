@@ -58,8 +58,9 @@ public interface ISettingsRepository : IDisposable
 
     /// <summary>
     /// Canonicalizes and atomically publishes V3 settings. An existing document must still be
-    /// the same valid V3 document inspected before publication; recovery and future versions
-    /// are refused rather than overwritten. Successful return is the persistence commit point.
+    /// the same valid V3 document inspected before publication. Before the first change to a
+    /// V3 document readable by v1.6.1, the repository preserves its original bytes for rollback.
+    /// Successful return is the persistence commit point.
     /// </summary>
     Task<SettingsV3> SaveAsync(
         SettingsV3 settings,
@@ -70,18 +71,30 @@ public interface ISettingsRepository : IDisposable
     /// The V1 backup itself remains untouched, and a Ready result is returned only after atomic
     /// publication; validation or migration failure remains an explicit recovery result.
     /// </summary>
+    /// <exception cref="SettingsRepositoryException">
+    /// The repository write lock or the required downgrade backup is unavailable.
+    /// </exception>
     Task<SettingsLoadResult> RestoreVersion1BackupAsync(
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Explicitly deletes this repository's settings and V1 backup, then returns fresh defaults.
+    /// Explicitly deletes this repository's settings and managed backups, then returns fresh defaults.
     /// App-owned recovery exports must be removed by the application as part of the same user action.
     /// </summary>
     Task<SettingsV3> ResetAsync(CancellationToken cancellationToken = default);
 }
 
+public enum SettingsRepositoryFailureReason
+{
+    Unspecified = 0,
+    RollbackBackupUnavailable,
+    WriteLocked,
+}
+
 public sealed class SettingsRepositoryException : IOException
 {
+    public SettingsRepositoryFailureReason Reason { get; }
+
     public SettingsRepositoryException(string message)
         : base(message)
     {
@@ -90,5 +103,14 @@ public sealed class SettingsRepositoryException : IOException
     public SettingsRepositoryException(string message, Exception innerException)
         : base(message, innerException)
     {
+    }
+
+    internal SettingsRepositoryException(
+        string message,
+        Exception innerException,
+        SettingsRepositoryFailureReason reason)
+        : base(message, innerException)
+    {
+        Reason = reason;
     }
 }

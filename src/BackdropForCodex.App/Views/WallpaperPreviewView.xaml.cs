@@ -282,6 +282,8 @@ public sealed partial class WallpaperPreviewView : UserControl
 
     public double ViewportRatio => (double)GetValue(ViewportRatioProperty);
 
+    internal Size SelectedViewport => _selectedViewport;
+
     internal void SelectViewport(Size size)
     {
         _selectedViewport = size;
@@ -311,11 +313,11 @@ public sealed partial class WallpaperPreviewView : UserControl
         PreviewHost.MinHeight = ViewportRatio > PreviewDesignWidth / PreviewDesignHeight ? 0 : _minimumHeight;
 
     public void SetDropTargetVisible(bool isVisible) =>
-        DropOverlay.Visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+        DropOverlay.Visibility = isVisible && StudioFrame is null ? Visibility.Visible : Visibility.Collapsed;
 
     public void ShowCurrentFocus()
     {
-        if (!CanAdjustFocus)
+        if (!CanAdjustFocus || StudioFrame is not null)
         {
             return;
         }
@@ -416,12 +418,17 @@ public sealed partial class WallpaperPreviewView : UserControl
     {
         _ = sender;
         _ = e;
+        if (_showingStudio)
+        {
+            RefreshStudioSample();
+        }
+
         SynchronizePreviewPlayback();
     }
 
     private void ScheduleMediaRefresh()
     {
-        if (!IsLoaded || _mediaRefreshPending)
+        if (!IsLoaded || _mediaRefreshPending || StudioFrame is not null)
         {
             return;
         }
@@ -441,6 +448,12 @@ public sealed partial class WallpaperPreviewView : UserControl
 
     private void RefreshMedia()
     {
+        if (StudioFrame is { } frame)
+        {
+            ShowStudioFrame(frame);
+            return;
+        }
+
         MediaReference? reference;
         try
         {
@@ -581,6 +594,7 @@ public sealed partial class WallpaperPreviewView : UserControl
         {
             FillRule = FillRule.Nonzero,
         };
+        var groups = new Dictionary<double, GeometryGroup>();
         Border[] glassSurfaces =
         [
             LeftGlassSurface,
@@ -607,8 +621,17 @@ public sealed partial class WallpaperPreviewView : UserControl
             var radius = Math.Min(
                 surface.CornerRadius.TopLeft,
                 Math.Min(bounds.Width, bounds.Height) / 2);
-            geometry.Children.Add(
-                new RectangleGeometry(bounds, radius, radius));
+            var pane = new RectangleGeometry(bounds, radius, radius);
+            geometry.Children.Add(pane);
+            var blur = (surface == LeftGlassSurface ? Appearance?.Sidebar :
+                surface == MessageGlassSurface ? Appearance?.Conversation :
+                surface == ComposerGlassSurface ? Appearance?.Composer : null)?.BlurPx ?? SharedBlur;
+            if (!groups.TryGetValue(blur, out var group))
+            {
+                groups.Add(blur, group = new() { FillRule = FillRule.Nonzero });
+            }
+
+            group.Children.Add(pane);
         }
 
         if (geometry.CanFreeze)
@@ -617,6 +640,7 @@ public sealed partial class WallpaperPreviewView : UserControl
         }
 
         _glassGeometry = geometry;
+        UpdateBlurLayers(groups);
         UpdateComparisonClips();
     }
 
@@ -656,6 +680,13 @@ public sealed partial class WallpaperPreviewView : UserControl
         {
             ApplyPreviewLayout();
             ShowIdleFocusIndicator();
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+            {
+                if (IsCurrentVideo && _previewMediaReady)
+                {
+                    AnalyzeWallpaper(true);
+                }
+            });
         }
 
         if (_reducedMotion)
@@ -800,8 +831,11 @@ public sealed partial class WallpaperPreviewView : UserControl
 
         try
         {
-            VideoPreview.Stop();
-            VideoPreview.Source = null;
+            if (VideoPreview.Source is not null)
+            {
+                VideoPreview.Stop();
+                VideoPreview.Source = null;
+            }
         }
         catch (Exception exception) when (IsControlledPreviewException(exception))
         {
@@ -821,6 +855,11 @@ public sealed partial class WallpaperPreviewView : UserControl
         if (!replacingMedia)
         {
             SetPreviewAvailable(false);
+        }
+
+        if (_showingStudio)
+        {
+            ClearStudioFrame();
         }
 
         EmptyPreview.Visibility = replacingMedia ? Visibility.Collapsed : Visibility.Visible;
@@ -1141,6 +1180,7 @@ public sealed partial class WallpaperPreviewView : UserControl
 
     private bool HasAdjustablePreview() =>
         CanAdjustFocus &&
+        StudioFrame is null &&
         _previewMediaReady &&
         _previewKind is MediaKind.Image or MediaKind.Video;
 

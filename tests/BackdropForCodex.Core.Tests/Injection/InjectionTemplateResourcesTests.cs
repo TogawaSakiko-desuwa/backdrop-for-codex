@@ -54,7 +54,10 @@ public sealed partial class InjectionTemplateResourcesTests
         string[] expectedTokens =
         [
             "__BFC_ADVANCED_BODY_SELECTOR__",
+            "__BFC_AUTO_MARKER__",
+            "__BFC_COMPOSER_GLASS__",
             "__BFC_DARK_OVERLAY__",
+            "__BFC_DARK_TINT__",
             "__BFC_EXCLUDED_AREAS__",
             "__BFC_FOCUS_X_PERCENT__",
             "__BFC_FOCUS_Y_PERCENT__",
@@ -68,11 +71,14 @@ public sealed partial class InjectionTemplateResourcesTests
             "__BFC_GLASS_SATURATION__",
             "__BFC_HOME_HOVER_OPACITY_PERCENT__",
             "__BFC_LIGHT_OVERLAY__",
+            "__BFC_LIGHT_TINT__",
             "__BFC_MAIN_VIEWPORT_SELECTOR__",
             "__BFC_MEDIA_OPACITY__",
+            "__BFC_MESSAGE_GLASS__",
             "__BFC_OBJECT_FIT__",
             "__BFC_ROOT_ID__",
             "__BFC_SHARED_PAGE_BACKING__",
+            "__BFC_SIDEBAR_RULE__",
             "__BFC_THREAD_COMPOSER_SELECTOR__",
         ];
         var actualTokens = StyleTokenRegex()

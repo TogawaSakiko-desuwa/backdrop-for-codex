@@ -23,8 +23,12 @@ internal sealed record PresentationEvidence(
     bool AwaitingMain = false,
     bool RegionProbeEnabled = false,
     bool HomeSurface = false,
-    bool ConversationSurface = false)
+    bool ConversationSurface = false,
+    bool DarkTheme = false,
+    bool LightTheme = false)
 {
+    internal bool? UsesDarkTheme => GlobalStructure && DarkTheme != LightTheme ? DarkTheme : null;
+
     internal static PresentationEvidence FullySupported { get; } = new(
         GlobalStructure: true,
         ShellStructure: true,

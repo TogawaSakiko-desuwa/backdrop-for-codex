@@ -28,8 +28,25 @@ public partial class MainWindow
 
         try
         {
-            var paths = HasGallerySources ? _lastGallerySources : ChooseGalleryFolder();
-            if (paths.Length > 0)
+            var showSaved = _collections is { HasCollections: true } or { Protected: true };
+            if (!showSaved && !HasGallerySources && _collections is { StudioFolder: not null } library)
+            {
+                var request = ++_localRequest;
+                await library.RefreshAsync(CancellationToken.None);
+                if (request != _localRequest || !CanOpenLocalMedia)
+                {
+                    return;
+                }
+
+                if (library.HasStudioArtwork)
+                {
+                    await OpenGalleryAsync([], useSnapshot: true);
+                    return;
+                }
+            }
+
+            var paths = HasGallerySources || showSaved ? _lastGallerySources : ChooseGalleryFolder();
+            if (paths.Length > 0 || showSaved)
             {
                 await OpenGalleryAsync(paths);
             }
@@ -79,7 +96,7 @@ public partial class MainWindow
         await OpenGalleryAsync(paths);
     }
 
-    private Task OpenGalleryAsync(string[] inputs)
+    private Task OpenGalleryAsync(string[] inputs, bool useSnapshot = false)
     {
         if (!CanOpenLocalMedia)
         {
@@ -93,24 +110,40 @@ public partial class MainWindow
         view.RefreshRequested += Gallery_RefreshRequested;
         view.UseRequested += Gallery_UseRequested;
         view.CreateRequested += Gallery_CreateRequested;
+        view.EditPhotoRequested += Gallery_EditPhotoRequested;
+        view.CollectionAction += Gallery_CollectionAction;
         _gallery = model;
         HideWorkbench();
         GalleryHost.Content = view;
         GalleryHost.Visibility = Visibility.Visible;
         view.FocusGallery();
-        return ReadGalleryAsync(inputs, refresh: false);
+        return ReadGalleryAsync(inputs, refresh: false, useSnapshot);
     }
 
-    private Task ReadGalleryAsync(string[] inputs, bool refresh) =>
+    private Task ReadGalleryAsync(string[] inputs, bool refresh, bool useSnapshot = false) =>
         RunGalleryActionAsync(async (model, token) =>
         {
             var paths = inputs.ToArray();
-            var scan = await Task.Run(() => LocalMediaCatalog.Discover(paths, token), token);
+            var scan = paths.Length == 0 ? new LocalMediaScan([], 0, false)
+                : await Task.Run(() => LocalMediaCatalog.Discover(paths, token), token);
             token.ThrowIfCancellationRequested();
             // Keep the last picker input only for this window. Nothing is added to
             // preferences, recents, or the draft until the user chooses artwork.
             _lastGallerySources = paths;
-            model.SetScan(scan, refresh);
+            if (_collections is not null && GalleryHost.Content is LocalGalleryView active)
+            {
+                _recentScan = scan;
+                if (!useSnapshot)
+                {
+                    _ = await _collections.RefreshAsync(token);
+                }
+                token.ThrowIfCancellationRequested();
+                RefreshGallerySelection(active, refresh ? active.AlbumId : null, refresh);
+            }
+            else
+            {
+                model.SetScan(scan, refresh);
+            }
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
                 if (_gallery == model && GalleryHost.Content is LocalGalleryView view)
@@ -143,6 +176,15 @@ public partial class MainWindow
 
     private async void Gallery_CreateRequested(object? sender, EventArgs e) =>
         await ApplyGalleryAsync(createProfiles: true);
+
+    private async void Gallery_EditPhotoRequested(object? sender, EventArgs e)
+    {
+        if (_gallery is { Multiple: false, Current: { Kind: MediaKind.Image or MediaKind.Video } media } &&
+            _studio is null && DialogHost.Content is null)
+        {
+            await RunGalleryActionAsync((_, _) => EditGalleryPhotoAsync(media.Path));
+        }
+    }
 
     private void Gallery_BackRequested(object? sender, EventArgs e) => CloseGallery(restoreFocus: true);
 
@@ -226,6 +268,8 @@ public partial class MainWindow
             view.RefreshRequested -= Gallery_RefreshRequested;
             view.UseRequested -= Gallery_UseRequested;
             view.CreateRequested -= Gallery_CreateRequested;
+            view.EditPhotoRequested -= Gallery_EditPhotoRequested;
+            view.CollectionAction -= Gallery_CollectionAction;
         }
         else if (GalleryHost.Content is ProfileLibraryView profiles)
         {
