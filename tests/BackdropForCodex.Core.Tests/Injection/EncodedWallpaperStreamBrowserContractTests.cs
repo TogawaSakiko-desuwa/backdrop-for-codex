@@ -10,6 +10,52 @@ namespace BackdropForCodex.Core.Tests.Injection;
 [Collection("Reviewed selector browser contracts")]
 public sealed class EncodedWallpaperStreamBrowserContractTests
 {
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task ReadabilityWaitsForTheDecodedFrameAndKeepsItAcrossStyleDowngrades()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            await InstallDeterministicMediaSourceAsync(page);
+            await page.EvaluateExpressionAsync("""
+                window.samples = 0;
+                window.ready = false;
+                Object.defineProperties(HTMLVideoElement.prototype, {
+                  currentSrc: { get() { return this.src; } },
+                  readyState: { get() { return ready ? 2 : 1; } }
+                });
+                CanvasRenderingContext2D.prototype.drawImage = function(source) {
+                  if (source !== document.querySelector('video')) throw new Error('Unexpected source');
+                  this.fillStyle = ++samples === 1 ? 'white' : 'black';
+                  this.fillRect(0, 0, this.canvas.width, this.canvas.height);
+                };
+                """);
+            const long generation = 1206;
+            var options = new DynamicWallpaperInjectionOptions(generation, WallpaperObjectFit.Cover, 1,
+                new GlassEffectOptions(automaticReadability: true), new WallpaperCompositionOptions());
+            await page.EvaluateExpressionAsync<PrepareReceipt>(
+                InjectionScriptBuilder.BuildPrepareEncodedStream(options, Descriptor(generation)));
+            await AppendStartupAsync(page, generation);
+            Assert.Equal(0, await page.EvaluateExpressionAsync<int>("samples"));
+            await page.EvaluateExpressionAsync("""
+                window.ready = true;
+                document.querySelector('video').dispatchEvent(new Event('loadeddata'));
+                """);
+            const string DarkOverlay =
+                "getComputedStyle(document.documentElement).getPropertyValue('--codex-wallpaper-auto-dark').trim()";
+            Assert.Equal("0.56", await page.EvaluateExpressionAsync<string>(DarkOverlay));
+            var declared = PresentationContractCatalog.CreateFullySupportedCapabilities();
+            var reduced = new CompatibilityCapabilities(declared.Global, declared.Regions, declared.Glass, declared.Audio,
+                CompatibilityCapability.Disabled(CompatibilityCapabilityReasonCode.StructuralProbeFailed));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildCapabilityDowngrade(generation, reduced)));
+            Assert.Equal(1, await page.EvaluateExpressionAsync<int>("samples"));
+            Assert.Equal("0.56", await page.EvaluateExpressionAsync<string>(DarkOverlay));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                InjectionScriptBuilder.BuildCleanupEncodedStream(generation)));
+        });
+    }
+
     [Fact]
     public void StreamScriptsSerializePayloadsWithoutPublishingCodeTokens()
     {
@@ -401,6 +447,125 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
 
     [BrowserContractFact]
     [Trait("Category", "BrowserContract")]
+    public async Task SameGenerationHandoffKeepsOneFrameUntilTheReplacementDecodes()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            const long generation = 1207;
+            await PublishDrawableStreamAsync(page, generation);
+            var token = Guid.NewGuid();
+            var prepare = InjectionScriptBuilder.BuildPrepareEncodedStream(Options(generation), Descriptor(generation));
+            var release = EncodedStreamInjectionScriptModule.BuildReleaseFrame(generation, token);
+
+            Assert.False((await page.EvaluateExpressionAsync<PrepareReceipt>(prepare)).Prepared);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                EncodedStreamInjectionScriptModule.BuildHoldFrame(generation, token)));
+            Assert.False(await page.EvaluateExpressionAsync<bool>(InjectionScriptBuilder.BuildHeartbeat(generation)));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("""
+                (() => {
+                  const frame = __testMse.frame = document.querySelector("canvas");
+                  const old = __testMse.old;
+                  return frame?.width === 1920 && frame.height === 1080 &&
+                    frame.style.objectFit === "cover" && frame.style.opacity === "0.8" &&
+                    frame.nextElementSibling === old.overlay && old.style.isConnected &&
+                    !document.querySelector("video") && !old.media.hasAttribute("src") &&
+                    __testMse.source.readyState === "ended" && __testMse.revocationCount === 1;
+                })()
+                """));
+
+            await page.EvaluateExpressionAsync("__testMse.decoded = false");
+            Assert.True((await page.EvaluateExpressionAsync<PrepareReceipt>(prepare)).Prepared);
+            Assert.True(await page.EvaluateExpressionAsync<bool>("__testMse.frame.isConnected"));
+            await AppendStartupAsync(page, generation);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(release));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("""
+                __testMse.old.cleaned && __testMse.frame.isConnected &&
+                document.querySelectorAll("video").length === 1 &&
+                document.querySelector("video").style.visibility === "hidden" &&
+                __testMse.frame.parentElement === document.querySelector("video").parentElement
+                """));
+            await page.EvaluateExpressionAsync("""
+                __testMse.decoded = true;
+                document.querySelector("video").dispatchEvent(new Event("loadeddata"));
+                """);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(release));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("""
+                !document.querySelector("canvas") && __testMse.frame.width === 0 &&
+                document.querySelector("video").style.visibility === ""
+                """));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(InjectionScriptBuilder.BuildHeartbeat(generation)));
+            await AddOwnedDomResidualAsync(page, generation);
+            Assert.False(await page.EvaluateExpressionAsync<bool>(release));
+            await RemoveOwnedDomResidualAsync(page);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(InjectionScriptBuilder.BuildCleanupEncodedStream(generation)));
+            Assert.Equal(2, (await ReadStateAsync(page)).RevocationCount);
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task HeldFrameRequiresItsOwnReleaseTokenAndExpiresWithoutHeartbeat()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            const long generation = 1208;
+            await PublishDrawableStreamAsync(page, generation);
+            var first = Guid.NewGuid();
+            var second = Guid.NewGuid();
+            var release = EncodedStreamInjectionScriptModule.BuildReleaseFrame(generation, first);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                EncodedStreamInjectionScriptModule.BuildHoldFrame(generation, first)));
+            Assert.False(await page.EvaluateExpressionAsync<bool>(
+                EncodedStreamInjectionScriptModule.BuildReleaseFrame(generation, second)));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("!!document.querySelector('canvas')"));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(release));
+            Assert.False((await ReadStateAsync(page)).RootPresent);
+
+            await PublishAsync(page, generation);
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                EncodedStreamInjectionScriptModule.BuildHoldFrame(generation, second)));
+            Assert.False(await page.EvaluateExpressionAsync<bool>(release));
+            await page.EvaluateExpressionAsync("__testMse.advanceLease(9999)");
+            Assert.True((await ReadStateAsync(page)).RootPresent);
+            await page.EvaluateExpressionAsync("__testMse.advanceLease(1)");
+            var expired = await ReadStateAsync(page);
+            Assert.Null(expired.ActiveGeneration);
+            Assert.False(expired.RootPresent);
+            Assert.Equal(2, expired.RevocationCount);
+            Assert.True(await page.EvaluateExpressionAsync<bool>("""
+                !document.querySelector("[data-codex-wallpaper-owner]") && __testMse.intervals.size === 0
+                """));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(
+                EncodedStreamInjectionScriptModule.BuildReleaseFrame(generation, second)));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
+    public async Task HoldRejectsUnverifiedOrUndrawableMediaWithoutRetiringThePlayer()
+    {
+        await EdgeBrowserContractHarness.WithPageAsync(async page =>
+        {
+            const long generation = 1209;
+            await PublishDrawableStreamAsync(page, generation);
+            var hold = EncodedStreamInjectionScriptModule.BuildHoldFrame(generation, Guid.NewGuid());
+            await page.EvaluateExpressionAsync("__testMse.old.media.muted = false");
+            Assert.False(await page.EvaluateExpressionAsync<bool>(hold));
+            await page.EvaluateExpressionAsync("__testMse.old.media.muted = true; __testMse.decoded = false");
+            Assert.False(await page.EvaluateExpressionAsync<bool>(hold));
+            await page.EvaluateExpressionAsync("__testMse.decoded = true; __testMse.failDraw = true");
+            Assert.False(await page.EvaluateExpressionAsync<bool>(hold));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(InjectionScriptBuilder.BuildHeartbeat(generation)));
+            Assert.True(await page.EvaluateExpressionAsync<bool>("""
+                !document.querySelector("canvas") && __testMse.revocationCount === 0 &&
+                document.querySelector("video") === __testMse.old.media
+                """));
+            Assert.True(await page.EvaluateExpressionAsync<bool>(InjectionScriptBuilder.BuildCleanupEncodedStream(generation)));
+        });
+    }
+
+    [BrowserContractFact]
+    [Trait("Category", "BrowserContract")]
     public async Task ReplacementRejectsStaleSegmentsAndAppendFailureCleansExactGeneration()
     {
         await EdgeBrowserContractHarness.WithPageAsync(async page =>
@@ -725,6 +890,42 @@ public sealed class EncodedWallpaperStreamBrowserContractTests
             await page.EvaluateExpressionAsync("__testMse.advance(2000)");
             Assert.Equal(1, (await ReadStateAsync(page)).PlayCount);
         });
+    }
+
+    private static async Task PublishDrawableStreamAsync(IPage page, long generation)
+    {
+        await InstallDeterministicMediaSourceAsync(page);
+        await page.EvaluateExpressionAsync("""
+            (() => {
+              Object.defineProperty(document, "hidden", { value: false, configurable: true });
+              __testMse.decoded = true;
+              Object.defineProperties(HTMLVideoElement.prototype, {
+                currentSrc: { get() { return this.src; } },
+                readyState: { get() { return __testMse.decoded ? 2 : 1; } },
+                videoWidth: { value: 2560 }, videoHeight: { value: 1440 },
+                seeking: { value: false }, error: { value: null }
+              });
+              CanvasRenderingContext2D.prototype.drawImage = function (source) {
+                if (source !== document.querySelector("video") || __testMse.failDraw) throw new Error("No frame");
+                this.fillRect(0, 0, this.canvas.width, this.canvas.height);
+              };
+              let now = Date.now(), id = 0;
+              const intervals = __testMse.intervals = new Map();
+              Date.now = () => now;
+              globalThis.setInterval = callback => { intervals.set(++id, callback); return id; };
+              globalThis.clearInterval = key => intervals.delete(key);
+              __testMse.advanceLease = ms => {
+                now += ms;
+                for (const tick of [...intervals.values()]) tick();
+              };
+            })()
+            """);
+        await PublishAsync(page, generation);
+        await page.EvaluateExpressionAsync($$"""
+            __testMse.old = globalThis["{{InjectionScriptBuilder.StateProperty}}"];
+            __testMse.source = __testMse.old.mediaSource;
+            void 0;
+            """);
     }
 
     private static async Task InstallPrerollClockAsync(IPage page)

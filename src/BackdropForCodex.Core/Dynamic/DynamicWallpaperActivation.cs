@@ -67,6 +67,7 @@ public sealed record DynamicWallpaperActivationRequest
     internal RuntimeMutationSignal? MutationSignal { get; }
 
     internal DynamicWallpaperResumeProfile? ResumeProfile { get; init; }
+    internal bool AutomaticReadability { get; init; }
 }
 
 /// <summary>
@@ -223,6 +224,11 @@ internal interface IDynamicWallpaperPagePlaybackLease :
     DynamicWallpaperQualityRecovery QualityRecovery { get; }
 
     DynamicWallpaperVisibility Visibility { get; }
+
+    // A live stream may temporarily leave a single owned frame in the page.
+    // Disposal must then address only that frame, even after same-generation recovery.
+    ValueTask<bool> TryHoldFrameForRecoveryAsync(CancellationToken cancellationToken) =>
+        ValueTask.FromResult(false);
 
     ValueTask WaitForBufferedSegmentsAsync(
         CancellationToken cancellationToken = default);

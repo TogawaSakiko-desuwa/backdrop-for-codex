@@ -45,6 +45,10 @@ public sealed partial class WallpaperPreviewView
     {
         PreviewThemeOverlay.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         SetValue(HasMediaPreviewPropertyKey, available);
+        if (!_showingStudio && !IsStudioMirror)
+        {
+            AnalyzeWallpaper(available);
+        }
         UpdateViewport();
         if (!available)
         {
@@ -85,7 +89,8 @@ public sealed partial class WallpaperPreviewView
             requested == ApplicationTheme.HighContrast ? ApplicationThemeManager.GetSystemTheme() : SystemTheme.Unknown,
             DarkOverlay,
             LightOverlay);
-        PreviewThemeOverlay.Background = overlay.IsLight ? Brushes.White : Brushes.Black;
+        PreviewThemeOverlay.Background = TintBrush(
+            requested == ApplicationTheme.HighContrast ? null : Appearance, overlay.IsLight);
         PreviewThemeOverlay.Opacity = overlay.Opacity;
     }
 
@@ -94,7 +99,8 @@ public sealed partial class WallpaperPreviewView
         var preview = (WallpaperPreviewView)sender;
         var comparing = (bool)e.NewValue;
         preview.ComparisonSlider.Visibility = comparing ? Visibility.Visible : Visibility.Collapsed;
-        preview.FocusInteractionSurface.Visibility = comparing ? Visibility.Collapsed : Visibility.Visible;
+        preview.FocusInteractionSurface.Visibility = comparing || preview.StudioFrame is not null
+            ? Visibility.Collapsed : Visibility.Visible;
         preview.UpdateComparisonClips();
     }
 

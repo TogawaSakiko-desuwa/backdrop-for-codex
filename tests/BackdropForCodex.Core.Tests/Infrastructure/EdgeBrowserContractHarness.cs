@@ -10,6 +10,10 @@ namespace BackdropForCodex.Core.Tests.Infrastructure;
 
 internal static class EdgeBrowserContractHarness
 {
+    // Match PuppeteerWallpaperSession so the page's 10 s media deadline can
+    // report a controlled failure before CDP cuts off the response.
+    private const int DefaultProtocolTimeoutMs = 15_000;
+
     internal static async Task<CdpTargetDescriptor> DescribeTargetAsync(IPage page)
     {
         var session = await page.CreateCDPSessionAsync();
@@ -66,7 +70,7 @@ internal static class EdgeBrowserContractHarness
             identity);
     }
 
-    internal static Task WithPageAsync(Func<IPage, Task> test, int protocolTimeoutMs = 5_000)
+    internal static Task WithPageAsync(Func<IPage, Task> test, int protocolTimeoutMs = DefaultProtocolTimeoutMs)
     {
         ArgumentNullException.ThrowIfNull(test);
         return WithPageCoreAsync((page, _, _) => test(page), protocolTimeoutMs);
@@ -76,11 +80,11 @@ internal static class EdgeBrowserContractHarness
         Func<IPage, Uri, Task> test)
     {
         ArgumentNullException.ThrowIfNull(test);
-        await WithPageCoreAsync((page, endpoint, _) => test(page, endpoint), protocolTimeoutMs: 5_000);
+        await WithPageCoreAsync((page, endpoint, _) => test(page, endpoint), DefaultProtocolTimeoutMs);
     }
 
     internal static Task WithOwnedBrowserAsync(Func<IPage, Uri, Process, Task> test) =>
-        WithPageCoreAsync(test, protocolTimeoutMs: 5_000);
+        WithPageCoreAsync(test, DefaultProtocolTimeoutMs);
 
     private static async Task WithPageCoreAsync(
         Func<IPage, Uri, Process, Task> test,

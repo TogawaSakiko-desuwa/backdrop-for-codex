@@ -116,7 +116,7 @@ public sealed partial class MainWindowLayoutTests
                 Click(view.LookButton);
                 ArrangeWindow(window, width, height);
                 var choices = FindVisualDescendants<Button>(view.LookStrip).ToArray();
-                Assert.Equal(custom ? 5 : 4, choices.Length);
+                Assert.Equal(custom ? 7 : 6, choices.Length);
                 Assert.True(GetBounds(choices[0], view).Right < GetBounds(choices[1], view).Left);
                 if (custom)
                 {
@@ -128,10 +128,10 @@ public sealed partial class MainWindowLayoutTests
                     Click(view.LookButton);
                     ArrangeWindow(window, width, height);
                     choices = FindVisualDescendants<Button>(view.LookStrip).ToArray();
-                    Assert.Equal(5, choices.Length);
+                    Assert.Equal(7, choices.Length);
                 }
 
-                Click(choices[^1]);
+                Click(choices[custom ? 4 : 3]);
                 Assert.False(view.LookStrip.IsVisible);
                 Assert.All(owner.ConfigurationState.Draft.Profiles.Take(2),
                     item => Assert.True(owner.Editor.Presets[3].Matches(item)));

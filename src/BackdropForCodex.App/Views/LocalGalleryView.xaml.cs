@@ -27,8 +27,9 @@ public partial class LocalGalleryView : UserControl
     internal event EventHandler? RefreshRequested;
     internal event EventHandler? UseRequested;
     internal event EventHandler? CreateRequested;
+    internal event EventHandler? EditPhotoRequested;
 
-    internal bool IsSorting => SortBox.IsDropDownOpen;
+    internal bool IsSorting => SortBox.IsDropDownOpen || CollectionSource.IsDropDownOpen;
 
     internal void FocusGallery()
     {
@@ -47,6 +48,7 @@ public partial class LocalGalleryView : UserControl
         _model.DisplayChanged += Model_DisplayChanged;
         _model.PropertyChanged += Model_PropertyChanged;
         UpdateItems();
+        UpdateCollectionActions();
         RequestSelectedMedia();
     }
 
@@ -149,6 +151,12 @@ public partial class LocalGalleryView : UserControl
     private void Shuffle_Click(object sender, RoutedEventArgs e) => _model.PickAnother();
 
     private void Create_Click(object sender, RoutedEventArgs e) => CreateRequested?.Invoke(this, EventArgs.Empty);
+
+    private void EditPhoto_Click(object sender, RoutedEventArgs e) => EditPhotoRequested?.Invoke(this, EventArgs.Empty);
+
+    private void GalleryFooter_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        PreviewLabel.Visibility = EditPhotoLabel.Visibility =
+            e.NewSize.Width >= 740 ? Visibility.Visible : Visibility.Collapsed;
 
     private void Use_Click(object sender, RoutedEventArgs e)
     {

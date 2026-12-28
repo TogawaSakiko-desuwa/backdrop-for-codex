@@ -16,19 +16,23 @@ public partial class MainWindow
         PreviewTools.IsVisibleChanged += PreviewTools_VisibilityChanged;
         ConnectOverlaySlider(InspectorPane.LightOverlaySlider, PreviewTools.LightButton);
         ConnectOverlaySlider(InspectorPane.DarkOverlaySlider, PreviewTools.DarkButton);
+        InspectorPane.LightTintButton.Click += (_, _) => SelectTintTheme(PreviewTools.LightButton);
+        InspectorPane.DarkTintButton.Click += (_, _) => SelectTintTheme(PreviewTools.DarkButton);
+    }
+
+    private void SelectTintTheme(RadioButton previewButton)
+    {
+        if (PreviewView.HasMediaPreview && !IsWorkbenchHighContrast)
+        {
+            previewButton.IsChecked = true;
+        }
     }
 
     private void ConnectOverlaySlider(Slider slider, RadioButton previewButton)
     {
         // Only direct manipulation switches the mock. Loading a profile or applying
         // a look can change both slider values without changing the preview theme.
-        void SelectTheme()
-        {
-            if (PreviewView.HasMediaPreview && !IsWorkbenchHighContrast)
-            {
-                previewButton.IsChecked = true;
-            }
-        }
+        void SelectTheme() => SelectTintTheme(previewButton);
 
         slider.PreviewMouseLeftButtonDown += (_, _) => SelectTheme();
         slider.GotKeyboardFocus += (_, _) => SelectTheme();

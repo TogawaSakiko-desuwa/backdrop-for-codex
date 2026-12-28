@@ -299,6 +299,16 @@ public sealed partial class WindowsGraphicsCaptureMediaFoundationMachineTests
 
     [RealDynamicWallpaperFact]
     [Trait("Category", "RealDynamicWallpaper")]
+    public Task PrimaryLiveGroupsDecodeThroughACapturePauseInRealEdgeMse() =>
+        DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode.FixedGop, primary: true);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
+    public Task PrimaryRequestedKeyFramesDecodeThroughACapturePauseInRealEdgeMse() =>
+        DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode.RequestKeyFrames, primary: true);
+
+    [RealDynamicWallpaperFact]
+    [Trait("Category", "RealDynamicWallpaper")]
     public Task SystemEncoderDecodesThroughACapturePauseInRealEdgeMse() =>
         DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode.SystemEncoder);
 
@@ -320,10 +330,11 @@ public sealed partial class WindowsGraphicsCaptureMediaFoundationMachineTests
         return factory;
     }
 
-    private async Task DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode mode)
+    private async Task DecodeAfterCapturePauseAsync(MediaFoundationEncodingMode mode, bool primary = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(75));
-        var profile = DynamicWallpaperRenderProfiles.Fallback;
+        var profile = primary ? DynamicWallpaperRenderProfiles.Primary : DynamicWallpaperRenderProfiles.Fallback;
+        var fps = (int)profile.FrameRate;
         var descriptor = new EncodedWallpaperStreamDescriptor(
             generation: 71,
             "video/mp4; codecs=\"avc1.640028\"",
@@ -337,16 +348,15 @@ public sealed partial class WindowsGraphicsCaptureMediaFoundationMachineTests
         await using var stream = new EncodedWallpaperStreamBuffer(descriptor);
         var received = ReadAllSegmentsAsync(stream, timeout.Token);
 
-        // 15 + 30 + 30 frames are ready. The next 8 belong to the old device and must
-        // never leak across the pause. The second capture contributes 81 frames including
-        // a six-frame tail that may only be available on finalize.
+        // Five seconds are ready. The next half-second still belongs to
+        // the old device. Only the new session's 0.4 s tail may be finalized.
         _ = await EncodeFramesFromFreshSessionAsync(
-            captureFactory, window.Handle, descriptor, encoder, stream, 83, timeout.Token);
+            captureFactory, window.Handle, descriptor, encoder, stream, 5 * fps + (fps + 1) / 2, timeout.Token);
         var pause = Assert.IsAssignableFrom<ICapturePauseBoundaryFragmentedMp4WallpaperEncoder>(
             encoder);
         await pause.DiscardPendingFragmentForCapturePauseAsync(timeout.Token);
         _ = await EncodeFramesFromFreshSessionAsync(
-            captureFactory, window.Handle, descriptor, encoder, stream, 81, timeout.Token);
+            captureFactory, window.Handle, descriptor, encoder, stream, 5 * fps + 2 * fps / 5, timeout.Token);
         await encoder.CompleteAsync(stream, timeout.Token);
         var segments = await received;
         Assert.Equal(mode, encoderFactory.Mode);
@@ -357,7 +367,7 @@ public sealed partial class WindowsGraphicsCaptureMediaFoundationMachineTests
             segments, segment => segment.Kind == EncodedWallpaperSegmentKind.Initialization);
         var media = segments.Where(segment => segment.Kind == EncodedWallpaperSegmentKind.Media)
             .ToArray();
-        Assert.True(media.Count(segment => segment.IsKeyFrame) >= 6);
+        Assert.True(media.Count(segment => segment.IsKeyFrame) >= (primary ? 10 : 6));
         await EdgeBrowserContractHarness.WithPageAsync(async page =>
         {
             await page.SetContentAsync(
@@ -369,11 +379,12 @@ public sealed partial class WindowsGraphicsCaptureMediaFoundationMachineTests
             Assert.InRange(receipt.BufferedSeconds, 10.36, 10.44);
             Assert.True(receipt.MediaTime >= 10.2);
             _output.WriteLine(
-                "fallback=live-resume mode={0} media={1} bufferedSeconds={2:F3} decodedThrough={3:F3}",
+                "fps={4} live-resume mode={0} media={1} bufferedSeconds={2:F3} decodedThrough={3:F3}",
                 mode,
                 media.Length,
                 receipt.BufferedSeconds,
-                receipt.MediaTime);
+                receipt.MediaTime,
+                fps);
         }, protocolTimeoutMs: 25_000); // Observe playback through 10.2 s in one browser call.
     }
 

@@ -100,6 +100,7 @@ public static class ProfileBackup
                     : profile).ToArray(),
             MediaCatalog = catalog,
             RegionSwitchingEnabled = draft.RegionSwitchingEnabled,
+            AutomaticReadability = draft.AutomaticReadability,
         });
         _ = Codec.SerializeVersion3(result);
         return result;

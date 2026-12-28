@@ -289,6 +289,104 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
         Assert.Equal(1, connection.DisconnectCount);
     }
 
+    [Theory]
+    [InlineData(DynamicWallpaperCapabilityReasonCode.SustainedStreamBackpressure, true)]
+    [InlineData(DynamicWallpaperCapabilityReasonCode.PrimaryRenderTierUnavailable, true)]
+    [InlineData(DynamicWallpaperCapabilityReasonCode.FallbackRenderTierUnavailable, true)]
+    [InlineData(DynamicWallpaperCapabilityReasonCode.EncodingFailed, false)]
+    public async Task InterruptedSourceDrainsBeforeHoldingAndReleasesOnlyItsOwnFrame(
+        DynamicWallpaperCapabilityReasonCode reason,
+        bool drawable)
+    {
+        var events = new List<string>();
+        var sink = new RecordingSink(events) { DelayNextAppend = true };
+        var page = new FakeVerifiedPage(events, PresentationEvidence.FullySupported)
+        {
+            Drawable = drawable,
+            EncodedStreamSink = sink,
+        };
+        var connection = new FakeBrowserConnection(events, page);
+        await using var factory = Factory(connection, new ManualHeartbeatScheduler());
+        var buffer = BufferWithStartup();
+        var lease = (await factory.StartAsync(Endpoint(), buffer, Options())).Lease;
+        var playback = Assert.IsAssignableFrom<IDynamicWallpaperPagePlaybackLease>(lease);
+        var health = Assert.IsAssignableFrom<IActiveWallpaperHealthSource>(lease);
+        Assert.Equal(EncodedWallpaperWriteResult.Accepted, buffer.TryWrite(Media(2, isKeyFrame: true)));
+        await sink.InFlight.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var failure = new DynamicWallpaperUnavailableException(reason);
+        buffer.Complete(failure);
+        var hold = playback.TryHoldFrameForRecoveryAsync(CancellationToken.None);
+        Assert.False(hold.IsCompleted);
+        sink.Acknowledge.TrySetResult();
+
+        Assert.Equal(drawable, await hold);
+        Assert.Same(failure, await Assert.ThrowsAsync<DynamicWallpaperUnavailableException>(() => health.Completion));
+        Assert.Equal(["append:2", "verify:1", "hold:73"], events.TakeLast(3));
+
+        if (drawable)
+        {
+            page.ReleaseConfirmed = false;
+            var refused = await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(
+                () => lease.DisposeAsync().AsTask());
+            Assert.Equal(DynamicWallpaperPageSessionFailureKind.CleanupNotProven, refused.FailureKind);
+            Assert.Equal(0, connection.DisconnectCount);
+            page.ReleaseConfirmed = true;
+        }
+
+        await lease.DisposeAsync();
+        Assert.Equal(1, connection.DisconnectCount);
+        Assert.Equal(drawable ? 2 : 0, events.Count(item => item == "release:73"));
+        Assert.Equal(!drawable, events.Contains("cleanup:73"));
+        Assert.Equal("disconnect", events[^1]);
+    }
+
+    [Fact]
+    public async Task FrameHoldFailsClosedIfTheSoleTargetChangesAfterTheSourceFails()
+    {
+        var events = new List<string>();
+        var page = new FakeVerifiedPage(events, PresentationEvidence.FullySupported);
+        var connection = new FakeBrowserConnection(events, page);
+        await using var factory = Factory(connection, new ManualHeartbeatScheduler());
+        var buffer = BufferWithStartup();
+        var lease = (await factory.StartAsync(Endpoint(), buffer, Options())).Lease;
+        var playback = Assert.IsAssignableFrom<IDynamicWallpaperPagePlaybackLease>(lease);
+        connection.QueueVerification(DynamicWallpaperPageVerification.Sole(
+            new FakeVerifiedPage(events, PresentationEvidence.FullySupported)));
+        buffer.Complete(new DynamicWallpaperUnavailableException(
+            DynamicWallpaperCapabilityReasonCode.EncodingFailed));
+
+        var error = await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(() =>
+            playback.TryHoldFrameForRecoveryAsync(CancellationToken.None).AsTask());
+        Assert.Equal(DynamicWallpaperPageSessionFailureKind.PageOwnershipNotProven, error.FailureKind);
+        await lease.DisposeAsync();
+        Assert.DoesNotContain("hold:73", events);
+        Assert.Contains("cleanup:73", events);
+        Assert.Equal(1, connection.DisconnectCount);
+    }
+
+    [Fact]
+    public async Task FailedAppendNeverQualifiesForAHeldFrame()
+    {
+        var events = new List<string>();
+        var page = new FakeVerifiedPage(events, PresentationEvidence.FullySupported);
+        var connection = new FakeBrowserConnection(events, page);
+        await using var factory = Factory(connection, new ManualHeartbeatScheduler());
+        var buffer = BufferWithStartup();
+        var lease = (await factory.StartAsync(Endpoint(), buffer, Options())).Lease;
+        var playback = Assert.IsAssignableFrom<IDynamicWallpaperPagePlaybackLease>(lease);
+        var health = Assert.IsAssignableFrom<IActiveWallpaperHealthSource>(lease);
+        // The recording sink rejects a non-key frame's publication.
+        Assert.Equal(EncodedWallpaperWriteResult.Accepted, buffer.TryWrite(Media(2, isKeyFrame: false)));
+        await Assert.ThrowsAsync<DynamicWallpaperPageSessionException>(() =>
+            health.Completion.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        Assert.Contains("cleanup:73", events);
+        Assert.False(await playback.TryHoldFrameForRecoveryAsync(CancellationToken.None));
+        await lease.DisposeAsync();
+        Assert.DoesNotContain("hold:73", events);
+        Assert.Equal(1, connection.DisconnectCount);
+    }
+
     [Fact]
     public async Task StartFailsClosedForAmbiguousPageAndReleasesOwnedBuffer()
     {
@@ -621,6 +719,10 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
         Assert.Equal(
             DynamicWallpaperCapabilityReasonCode.PrimaryRenderTierUnavailable,
             failure.ReasonCode);
+        Assert.DoesNotContain("prepare", events);
+        Assert.DoesNotContain("cleanup:73", events);
+        Assert.Contains("sink-dispose", events);
+        Assert.Throws<ObjectDisposedException>(() => buffer.TryWrite(Media(2, isKeyFrame: true)));
         Assert.Equal("disconnect", events[^1]);
     }
 
@@ -1404,7 +1506,7 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
         }
     }
 
-    private sealed class FakeVerifiedPage : IDynamicWallpaperVerifiedPage
+    private sealed class FakeVerifiedPage : IDynamicWallpaperVerifiedPage, IDynamicWallpaperRecoveryFrame
     {
         private readonly List<string> _events;
         private readonly Queue<PresentationEvidence> _evidence = new();
@@ -1416,6 +1518,27 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
         {
             _events = events;
             _lastEvidence = evidence;
+        }
+
+        private Guid? _token;
+
+        public bool Drawable { get; init; } = true;
+
+        public bool ReleaseConfirmed { get; set; } = true;
+
+        public Task<bool> HoldFrameAsync(long generation, Guid token, CancellationToken cancellationToken)
+        {
+            Assert.NotEqual(Guid.Empty, token);
+            _events.Add($"hold:{generation}");
+            _token = token;
+            return Task.FromResult(Drawable);
+        }
+
+        public Task<bool> ReleaseFrameAsync(long generation, Guid token, CancellationToken cancellationToken)
+        {
+            Assert.Equal(_token, token);
+            _events.Add($"release:{generation}");
+            return Task.FromResult(ReleaseConfirmed);
         }
 
         public string StableIdentity { get; init; } = "codex-page";
@@ -1482,6 +1605,14 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
 
         public RecordingSink(List<string> events) => _events = events;
 
+        public bool DelayNextAppend { get; init; }
+
+        public TaskCompletionSource InFlight { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Acknowledge { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public Task<EncodedWallpaperPrepareReceipt> PrepareAsync(
             DynamicWallpaperInjectionOptions options,
             EncodedWallpaperStreamDescriptor descriptor,
@@ -1494,16 +1625,22 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactoryTests
                 descriptor.Generation));
         }
 
-        public Task<EncodedWallpaperAppendReceipt> AppendAsync(
+        public async Task<EncodedWallpaperAppendReceipt> AppendAsync(
             EncodedWallpaperSegment segment,
             CancellationToken cancellationToken = default)
         {
+            if (DelayNextAppend && segment.Sequence == 2)
+            {
+                InFlight.TrySetResult();
+                await Acknowledge.Task.WaitAsync(cancellationToken);
+            }
+
             _events.Add($"append:{segment.Sequence}");
-            return Task.FromResult(new EncodedWallpaperAppendReceipt(
+            return new EncodedWallpaperAppendReceipt(
                 Appended: true,
                 Published: segment.IsKeyFrame,
                 Reason: segment.IsKeyFrame ? "published" : "appended",
-                segment.Sequence));
+                segment.Sequence);
         }
 
         public Task<bool> SetPausedAsync(

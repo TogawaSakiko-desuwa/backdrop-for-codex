@@ -1,4 +1,5 @@
 using System.Text;
+using BackdropForCodex.Core.Settings;
 
 namespace BackdropForCodex.Core.Injection;
 
@@ -26,7 +27,9 @@ public sealed record GlassEffectOptions
         byte blue = 24,
         double opacity = 0.36,
         double blurPixels = 20,
-        double saturation = 1.15)
+        double saturation = 1.15,
+        WallpaperAppearance? appearance = null,
+        bool automaticReadability = false)
     {
         if (!double.IsFinite(opacity) || opacity is < 0 or > 1)
         {
@@ -47,6 +50,13 @@ public sealed record GlassEffectOptions
                 "Glass saturation must be between 0.25 and 3.");
         }
 
+        if (appearance is { IsValid: false })
+        {
+            throw new ArgumentOutOfRangeException(nameof(appearance));
+        }
+
+        Appearance = appearance;
+        AutomaticReadability = automaticReadability;
         Red = red;
         Green = green;
         Blue = blue;
@@ -66,6 +76,10 @@ public sealed record GlassEffectOptions
     public double BlurPixels { get; }
 
     public double Saturation { get; }
+
+    public WallpaperAppearance? Appearance { get; }
+
+    public bool AutomaticReadability { get; }
 }
 
 /// <summary>

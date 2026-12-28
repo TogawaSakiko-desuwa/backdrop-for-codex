@@ -249,6 +249,89 @@ public sealed partial class WallpaperCoordinatorTests
             }
         }
 
+        [BrowserContractFact]
+        [Trait("Category", "BrowserContract")]
+        public async Task PlaylistDecoderFailureReinstallsPinnedWallpaperBeforeAdvancing()
+        {
+            const string roots = "document.querySelectorAll('#codex-wallpaper-owned-root').length";
+            var directory = Directory.CreateTempSubdirectory("Backdrop-playlist-");
+            var first = Path.Combine(directory.FullName, "first.png");
+            var broken = Path.Combine(directory.FullName, "incomplete.mp4");
+            var last = Path.Combine(directory.FullName, "last.png");
+            var png = Convert.FromBase64String(RegionSessionBrowserContractTests.PixelPng);
+            try
+            {
+                await File.WriteAllBytesAsync(first, png);
+                await File.WriteAllBytesAsync(last, png);
+                // A valid ftyp box, but no playable track. Only the page decoder rejects this.
+                await File.WriteAllBytesAsync(broken, Convert.FromHexString("000000146674797069736F6D0000000069736F6D"));
+                await EdgeBrowserContractHarness.WithPageAndWebSocketEndpointAsync(async (page, uri) =>
+                {
+                    await page.SetContentAsync(Shell(Home));
+                    var fixture = await CreateFixtureAsync(page, uri);
+                    var verified = fixture.Discovery.Results.Peek();
+                    var settings = RegionSettings(fixture);
+                    var third = settings.MediaCatalog[0] with { MediaId = Guid.CreateVersion7(), SourceIdentifier = last };
+                    settings = settings with
+                    {
+                        RegionSwitchingEnabled = false,
+                        Profiles = [settings.Profiles[0], settings.Profiles[1], settings.Profiles[2] with { MediaId = third.MediaId }],
+                        MediaCatalog =
+                        [
+                            settings.MediaCatalog[0] with { SourceIdentifier = first },
+                            settings.MediaCatalog[1] with
+                            {
+                                SourceIdentifier = broken,
+                                LastKnownKind = MediaKind.Video,
+                                LastKnownContentKind = WallpaperContentKind.Video,
+                            },
+                            third,
+                        ],
+                    };
+                    var registry = new WallpaperSourceProviderRegistry([new LocalFileWallpaperSourceProvider()]);
+                    var runtime = fixture.CreateCoordinator(sourceRegistry: registry,
+                        injection: new PuppeteerWallpaperSession(), pool: new SingleSlotActiveWallpaperPool());
+                    var repository = new WallpaperWorkspaceCoordinatorTests.ControllableSettingsRepository(settings);
+                    await using var workspace = new WallpaperWorkspaceCoordinator(repository, runtime, registry);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                    var token = timeout.Token;
+                    await workspace.InitializeAsync(cancellationToken: token);
+                    var started = await workspace.ApplyAsync(cancellationToken: token);
+                    Assert.Equal(RuntimeActivationOutcome.MediaActive, started.Outcome);
+                    fixture.ProcessSource.Processes = [fixture.ReviewedProcess];
+                    fixture.Discovery.Results.Enqueue(verified);
+                    fixture.Discovery.Results.Enqueue(verified);
+                    fixture.Discovery.Results.Enqueue(verified);
+
+                    var failed = await workspace.SwitchSavedProfileAsync(settings.Profiles[1].ProfileId, token);
+                    Assert.Equal("profile-media-unavailable", failed.Error?.Code);
+                    Assert.True(runtime.IsActive);
+                    Assert.Equal(started.Surface, runtime.Surface);
+                    Assert.Equal(1, await page.EvaluateExpressionAsync<int>(roots));
+                    AssertLocked(first);
+                    AssertReleased(broken);
+
+                    var next = await workspace.SwitchSavedProfileAsync(settings.Profiles[2].ProfileId, token);
+                    Assert.Equal(third.MediaId, next.Surface.MediaId);
+                    Assert.Equal(1, await page.EvaluateExpressionAsync<int>(roots));
+                    AssertReleased(first);
+                    AssertLocked(last);
+                    Assert.Equal(1, fixture.Activation.CallCount);
+                    Assert.Equal(1, repository.SaveCount);
+                    await workspace.RestoreOfficialAsync(token);
+                    AssertReleased(last);
+                    Assert.Equal(0, await page.EvaluateExpressionAsync<int>(roots));
+                });
+            }
+            finally
+            {
+                File.Delete(first);
+                File.Delete(broken);
+                File.Delete(last);
+                directory.Delete();
+            }
+        }
+
         private static void AssertLocked(string path) =>
             Assert.Throws<IOException>(() => AssertReleased(path));
 

@@ -1717,6 +1717,49 @@ public sealed partial class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task ResetCannotDeleteDraftDuringApplyAndWaitsForRecoveryCleanupBeforeReportingStatus()
+    {
+        var wallpaper = new FakeWallpaperApplicationService(SettingsV3.CreateDefault())
+        {
+            BlockFirstApply = true,
+        };
+        using var preferences = new FakeAppPreferencesStore();
+        using var model = CreateViewModel(wallpaper, preferences);
+        await model.InitializeAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.ResetWorkbenchAsync = () =>
+        {
+            entered.TrySetResult();
+            return cleanup.Task;
+        };
+
+        var apply = model.ApplyAsync();
+        try
+        {
+            await wallpaper.FirstApplyEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(model.CanReset);
+            await model.ResetEverythingAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(entered.Task.IsCompleted);
+        }
+        finally
+        {
+            wallpaper.ReleaseFirstApply.TrySetResult();
+            await apply;
+        }
+
+        Assert.True(model.CanReset);
+        var reset = model.ResetEverythingAsync();
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(model.CanReset);
+        Assert.False(reset.IsCompleted);
+        cleanup.SetException(new UnauthorizedAccessException());
+        await reset;
+        Assert.True(model.CanReset);
+        Assert.Equal(UiStatusTone.Error, model.StatusTone);
+    }
+
+    [Fact]
     public async Task ReplacedApplyKeepsItsOwnCancellationUntilItsWorkFinishes()
     {
         var wallpaper = new FakeWallpaperApplicationService(SettingsV3.CreateDefault())

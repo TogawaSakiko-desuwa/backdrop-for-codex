@@ -21,6 +21,15 @@ public partial class WallpaperInspectorView : UserControl
 
     internal WallpaperPreviewView? Preview { get; set; }
 
+    internal void FocusReadability()
+    {
+        ClosePresetGallery(restoreFocus: false);
+        UpdateLayout();
+        AutoReadabilityToggle.Focus();
+        var top = ReadabilityControls.TranslatePoint(default, InspectorScroller).Y;
+        InspectorScroller.ScrollToVerticalOffset(InspectorScroller.VerticalOffset + top - 40);
+    }
+
     private WallpaperEditorViewModel? _galleryEditor;
     private double _offsetBeforePresets;
 
@@ -76,6 +85,11 @@ public partial class WallpaperInspectorView : UserControl
     }
 
     public event RoutedEventHandler? ChooseMediaRequested;
+
+    public event RoutedEventHandler? EditWallpaperRequested;
+
+    private void EditImage_Click(object sender, RoutedEventArgs e) =>
+        EditWallpaperRequested?.Invoke(this, e);
 
     public event RoutedEventHandler? ClearMediaRequested;
 

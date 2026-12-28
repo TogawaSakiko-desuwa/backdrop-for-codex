@@ -1,0 +1,56 @@
+<UserControl x:Class="BackdropForCodex.App.Views.UpdateDialogContent"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             Width="476" HorizontalContentAlignment="Stretch"
+             Style="{DynamicResource WorkbenchRootStyle}">
+  <StackPanel Margin="2,0,2,2">
+    <DockPanel>
+      <ui:Button x:Name="ReleaseNotesButton" DockPanel.Dock="Right" Margin="8,0,0,0"
+                 Content="{localization:Loc Updates_Notes, Fallback='Release notes'}"
+                 ToolTip="{localization:Loc Updates_OpenGitHub, Fallback='Open GitHub Releases in your browser'}"
+                 Style="{DynamicResource WorkbenchQuietButtonStyle}"
+                 Click="ReleaseNotes_Click" />
+      <TextBlock x:Name="VersionSummary" VerticalAlignment="Center"
+                 Style="{DynamicResource WorkbenchBodyTextStyle}" />
+    </DockPanel>
+    <Border Margin="0,8,0,16" Padding="12,10" CornerRadius="6"
+            Background="{DynamicResource ControlFillColorDefaultBrush}">
+      <DockPanel>
+        <ui:Button x:Name="UpdateActionButton" DockPanel.Dock="Right" Margin="12,0,0,0"
+                   VerticalAlignment="Center" Click="UpdateAction_Click"
+                   Style="{DynamicResource WorkbenchSecondaryButtonStyle}" />
+        <ui:Button x:Name="RefreshOfferButton" DockPanel.Dock="Right" Width="32" Height="32" Padding="0"
+                   Visibility="Collapsed" VerticalAlignment="Center" Click="RefreshOffer_Click"
+                   Style="{DynamicResource WorkbenchIconButtonStyle}"
+                   ToolTip="{localization:Loc Updates_Check, Fallback='Check for updates'}"
+                   AutomationProperties.Name="{localization:Loc Updates_Check, Fallback='Check for updates'}">
+          <ui:SymbolIcon Symbol="ArrowClockwise24" FontSize="17" />
+        </ui:Button>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock x:Name="UpdateStatusText" AutomationProperties.LiveSetting="Polite"
+                     Style="{DynamicResource WorkbenchBodyTextStyle}" />
+          <TextBlock x:Name="LastCheckText" Margin="0,4,0,0"
+                     Style="{DynamicResource WorkbenchBodyTextStyle}"
+                     Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <TextBlock x:Name="UpdateModeLabel" Style="{DynamicResource WorkbenchSectionHeadingTextStyle}"
+               Text="{localization:Loc Updates_Mode, Fallback='Stable releases from GitHub'}" />
+    <StackPanel Margin="0,4,0,0" AutomationProperties.LabeledBy="{Binding ElementName=UpdateModeLabel}">
+      <RadioButton x:Name="ManualMode" MinHeight="36" Click="UpdateMode_Click"
+                   Content="{localization:Loc Updates_Manual, Fallback='Check manually (default)'}" />
+      <RadioButton x:Name="NotifyMode" MinHeight="36" Click="UpdateMode_Click"
+                   Content="{localization:Loc Updates_Notify, Fallback='Check daily and notify me of updates'}" />
+      <RadioButton x:Name="AutomaticMode" MinHeight="36" Click="UpdateMode_Click"
+                   Content="{localization:Loc Updates_Automatic, Fallback='Check daily, download and install on next launch'}"
+                   ToolTip="{localization:Loc Updates_Approval, Fallback='Major upgrades require your approval before downloading.'}"
+                   AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
+    </StackPanel>
+    <TextBlock x:Name="BrowserError" Margin="0,8,0,0" Visibility="Collapsed"
+               Style="{DynamicResource WorkbenchBodyTextStyle}"
+               Text="{localization:Loc Updates_BrowserError, Fallback='Could not open GitHub. Check the default browser in Windows settings.'}" />
+  </StackPanel>
+</UserControl>

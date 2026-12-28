@@ -10,6 +10,10 @@ internal enum ArtworkPattern
     Silk = 1,
     Aurora = 2,
     Orbit = 3,
+    Lake = 4,
+    Washi = 5,
+    Bloom = 6,
+    Prism = 7,
 }
 
 internal enum ArtworkPalette
@@ -22,6 +26,10 @@ internal enum ArtworkPalette
     Forest = 5,
     Clay = 6,
     Moon = 7,
+    Starlight = 8,
+    Vermilion = 9,
+    Sorbet = 10,
+    Glacier = 11,
 }
 
 internal readonly record struct ArtworkRecipe(
@@ -38,6 +46,10 @@ internal readonly record struct ArtworkRecipe(
             ArtworkPattern.Silk => ArtworkPalette.Iris,
             ArtworkPattern.Aurora => ArtworkPalette.Lagoon,
             ArtworkPattern.Orbit => ArtworkPalette.Ember,
+            ArtworkPattern.Lake => ArtworkPalette.Starlight,
+            ArtworkPattern.Washi => ArtworkPalette.Vermilion,
+            ArtworkPattern.Bloom => ArtworkPalette.Sorbet,
+            ArtworkPattern.Prism => ArtworkPalette.Glacier,
             _ => throw new ArgumentOutOfRangeException(nameof(pattern)),
         });
 
@@ -95,6 +107,10 @@ internal readonly record struct ArtworkColors(
             ArtworkPalette.Forest => (0x061C20, 0x10413B, 0x3E8775, 0xB5D68A, 0xFFF0C2),
             ArtworkPalette.Clay => (0x221F2B, 0x5B3E54, 0xC57573, 0xF5BDA0, 0xFFF1E2),
             ArtworkPalette.Moon => (0x080D14, 0x1A2430, 0x4B6179, 0x9BAFC9, 0xF4F8FF),
+            ArtworkPalette.Starlight => (0x050B25, 0x192F6B, 0x697EDC, 0xFFAB96, 0xFFF3D8),
+            ArtworkPalette.Vermilion => (0x10283C, 0x155064, 0x559A94, 0xE95838, 0xFFEDCC),
+            ArtworkPalette.Sorbet => (0x291747, 0x854B92, 0xEE7099, 0xFFAB6B, 0xFFF8CE),
+            ArtworkPalette.Glacier => (0x0A0923, 0x4238A4, 0x478DE8, 0x71F0EF, 0xEFFFFD),
             _ => throw new ArgumentOutOfRangeException(nameof(palette)),
         };
 

@@ -7,12 +7,34 @@ using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Injection;
 using BackdropForCodex.Core.Media;
 using BackdropForCodex.Core.Runtime;
+using BackdropForCodex.Core.Settings;
 using Xunit;
 
 namespace BackdropForCodex.Core.Tests.AppSupport;
 
 public sealed class UserFacingErrorMapperTests
 {
+    [Theory]
+    [InlineData(SettingsRepositoryFailureReason.RollbackBackupUnavailable, UserFacingErrorCode.WallpaperSettingsBackupUnavailable, "settings.v1.6.1.backup.json")]
+    [InlineData(SettingsRepositoryFailureReason.WriteLocked, UserFacingErrorCode.WallpaperSettingsWriteLocked, "Backdrop")]
+    public void UpgradeErrorsExplainHowToRetryWithoutExposingTheLocalPath(
+        SettingsRepositoryFailureReason reason,
+        UserFacingErrorCode expected,
+        string recoveryHint)
+    {
+        var exception = new SettingsRepositoryException("private-path", new IOException("private-detail"), reason);
+        foreach (var language in new[] { "en", "zh-Hans" })
+        {
+            var mapper = new UserFacingErrorMapper(new AppTextProvider(CultureInfo.GetCultureInfo(language)));
+            var result = mapper.Map(exception, UserFacingOperation.ApplyWallpaper);
+
+            Assert.Equal(expected, result.Code);
+            Assert.True(result.CanRetry);
+            Assert.Contains(recoveryHint, result.Recovery, StringComparison.Ordinal);
+            Assert.DoesNotContain("private-", result.Message + result.Recovery, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void MapUsesStableLocalizedContentWithoutExceptionDetails()
     {

@@ -49,6 +49,44 @@ public sealed class WallpaperLibraryViewTests
             });
     }
 
+    [Theory]
+    [InlineData("zh-CN", "本地图库")]
+    [InlineData("en-US", "Local gallery")]
+    public void GalleryHasAVisibleNameBetweenTheSectionTitleAndRefresh(string language, string label)
+    {
+        StaTest.Run(() =>
+        {
+            var original = System.Globalization.CultureInfo.CurrentUICulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(language);
+                var view = new WallpaperLibraryView();
+                view.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent, view));
+                view.Measure(new Size(WallpaperLibraryView.ExpandedWidth, 360));
+                view.Arrange(new Rect(0, 0, WallpaperLibraryView.ExpandedWidth, 360));
+                view.UpdateLayout();
+                Assert.Equal(label, view.GalleryLabel.Text);
+                Assert.Equal(label, AutomationProperties.GetName(view.ExpandedGalleryButton));
+                Assert.True(view.GalleryLabel.ActualWidth > 0);
+                Assert.True(Bounds(view.SourcesTitle).Right <= Bounds(view.ExpandedGalleryButton).Left);
+                Assert.True(Bounds(view.ExpandedGalleryButton).Right <= Bounds(view.ExpandedWallpaperEngineRefreshButton).Left);
+                Assert.True(Bounds(view.ExpandedWallpaperEngineRefreshButton).Right <= view.ActualWidth);
+                Assert.True(Bounds(view.GalleryLabel).Right <= Bounds(view.ExpandedGalleryButton).Right);
+                view.IsCompact = true;
+                Assert.Equal(Visibility.Collapsed, view.ExpandedSourcesHeader.Visibility);
+                Assert.Equal(Visibility.Visible, view.CompactGalleryButton.Visibility);
+                Assert.Equal(label, AutomationProperties.GetName(view.CompactGalleryButton));
+
+                Rect Bounds(FrameworkElement element) =>
+                    element.TransformToAncestor(view).TransformBounds(new Rect(element.RenderSize));
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = original;
+            }
+        });
+    }
+
     [Fact]
     public void Lists_KeepVerticalItemsKeyboardNamedAndHorizontalScrollDisabled()
     {

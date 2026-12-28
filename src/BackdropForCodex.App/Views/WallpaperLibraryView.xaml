@@ -15,6 +15,22 @@
         <ResourceDictionary Source="/BackdropForCodex;component/Themes/WorkbenchTheme.xaml" />
       </ResourceDictionary.MergedDictionaries>
 
+      <!-- Reserve both scroll tracks so thumbnails never resize on hover. -->
+      <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource {x:Type ScrollBar}}">
+        <Style.Triggers>
+          <MultiDataTrigger>
+            <MultiDataTrigger.Conditions>
+              <Condition Binding="{Binding AutoHideScrollBars, RelativeSource={RelativeSource AncestorType=views:WallpaperLibraryView}}" Value="True" />
+              <Condition Binding="{Binding IsWorkbenchHighContrast, RelativeSource={RelativeSource AncestorType=Window}}" Value="False" />
+              <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" Value="False" />
+              <Condition Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" Value="False" />
+              <Condition Binding="{Binding IsMouseCaptureWithin, RelativeSource={RelativeSource Self}}" Value="False" />
+            </MultiDataTrigger.Conditions>
+            <Setter Property="Opacity" Value="0" />
+          </MultiDataTrigger>
+        </Style.Triggers>
+      </Style>
+
       <Style x:Key="WallpaperEngineRailStatusTextStyle"
              TargetType="TextBlock"
              BasedOn="{StaticResource WorkbenchCaptionTextStyle}">
@@ -133,18 +149,27 @@
                   Style="{DynamicResource WorkbenchRailDividerStyle}" />
 
           <Grid x:Name="ExpandedSourcesHeader" Margin="8,0,4,8">
-            <TextBlock Text="{localization:Loc Section_Sources, Fallback=Sources}"
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="SourcesTitle" Text="{localization:Loc Section_Sources, Fallback=Sources}"
                        Style="{DynamicResource WorkbenchRailSectionHeadingTextStyle}" />
-            <ui:Button x:Name="ExpandedGalleryButton" Padding="0" HorizontalAlignment="Right"
-                       Margin="0,0,36,0" VerticalAlignment="Center"
-                       Style="{DynamicResource WorkbenchIconButtonStyle}"
+            <ui:Button x:Name="ExpandedGalleryButton" Grid.Column="1" Padding="6,0"
+                       Margin="4,0,2,0" VerticalAlignment="Center"
+                       Style="{DynamicResource WorkbenchQuietButtonStyle}"
                        IsEnabled="{Binding CanChooseMedia, ElementName=Root}"
                        ToolTip="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
                        AutomationProperties.Name="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
                        Click="Gallery_Click">
-              <ui:SymbolIcon Symbol="ImageMultiple24" FontSize="16" />
+              <StackPanel Orientation="Horizontal">
+                <ui:SymbolIcon Symbol="ImageMultiple24" FontSize="16" VerticalAlignment="Center" />
+                <TextBlock x:Name="GalleryLabel" Text="{localization:Loc Gallery_Title, Fallback='Local gallery'}"
+                           VerticalAlignment="Center" Margin="6,0,0,0" />
+              </StackPanel>
             </ui:Button>
-            <ui:Button x:Name="ExpandedWallpaperEngineRefreshButton"
+            <ui:Button x:Name="ExpandedWallpaperEngineRefreshButton" Grid.Column="2"
                        Padding="0"
                        HorizontalAlignment="Right"
                        VerticalAlignment="Center"

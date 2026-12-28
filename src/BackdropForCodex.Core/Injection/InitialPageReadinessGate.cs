@@ -78,7 +78,7 @@ internal sealed class InitialPageReadinessGate
             hasResult = true;
             ambiguousTargetsObserved |=
                 result.IsAmbiguous || result.AmbiguousTargetsObserved;
-            if (result.AppliedCount != 0)
+            if (result.AppliedCount != 0 || result.MediaUnavailable)
             {
                 return CreateTerminalResult(
                     latestResult,
@@ -168,4 +168,5 @@ internal readonly record struct PageApplyResult(
     int AppliedCount,
     bool IsAmbiguous,
     bool AmbiguousTargetsObserved,
-    bool AwaitingMain = false);
+    bool AwaitingMain = false,
+    bool MediaUnavailable = false);

@@ -29,7 +29,7 @@ internal sealed class SettingsDocumentCodec
 
     internal SettingsV2 DeserializeVersion2(byte[] documentBytes)
     {
-        RejectVersion3MediaFieldsInVersion2(documentBytes);
+        RejectVersion3FieldsInVersion2(documentBytes);
         var settings = JsonSerializer.Deserialize<SettingsV2>(
             documentBytes,
             _serializerOptions);
@@ -82,7 +82,7 @@ internal sealed class SettingsDocumentCodec
         return documentBytes;
     }
 
-    private static void RejectVersion3MediaFieldsInVersion2(byte[] documentBytes)
+    private static void RejectVersion3FieldsInVersion2(byte[] documentBytes)
     {
         using var document = JsonDocument.Parse(
             documentBytes,
@@ -95,6 +95,14 @@ internal sealed class SettingsDocumentCodec
         JsonElement? mediaCatalog = null;
         foreach (var property in document.RootElement.EnumerateObject())
         {
+            if (property.Name.Equals("profiles", StringComparison.OrdinalIgnoreCase) &&
+                property.Value.ValueKind == JsonValueKind.Array &&
+                property.Value.EnumerateArray().Any(profile => profile.ValueKind == JsonValueKind.Object &&
+                    profile.EnumerateObject().Any(p => p.Name.Equals("appearance", StringComparison.OrdinalIgnoreCase))))
+            {
+                throw new JsonException("Per-panel appearance requires schema version 3.");
+            }
+
             if (!string.Equals(
                     property.Name,
                     "mediaCatalog",

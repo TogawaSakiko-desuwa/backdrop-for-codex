@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.IO;
 using System.Threading;
 using System.Windows;
 using BackdropForCodex.App.Services.Diagnostics;
@@ -6,6 +7,8 @@ using BackdropForCodex.App.Services.Errors;
 using BackdropForCodex.App.Services.Localization;
 using BackdropForCodex.App.Services.Media;
 using BackdropForCodex.App.Services.Preferences;
+using BackdropForCodex.App.Services.Switching;
+using BackdropForCodex.App.Services.Updates;
 using BackdropForCodex.App.Services.Wallpaper;
 using BackdropForCodex.App.ViewModels;
 using BackdropForCodex.Core.Runtime;
@@ -23,27 +26,80 @@ public partial class App : System.Windows.Application
     private TrayController? _trayController;
     private WallpaperApplicationService? _wallpaperService;
     private AppPreferencesStore? _preferencesStore;
+    private UpdateController? _updates;
+    private SwitchingController? _switching;
     private readonly IAppTextProvider _text = new AppTextProvider();
     private UserFacingErrorMapper? _errorMapper;
     private MainWindow? _mainWindow;
     private int _shutdownStarted;
     private int _launchCommandRunning;
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        var trial = UpdateTrial.IsTrial(e.Args);
         try
         {
             var identity = SingleInstanceIdentity.ForCurrentUserSession(AppStoragePaths.IsLocalPreview);
-            _instanceMutex = new Mutex(initiallyOwned: true, identity.MutexName, out var createdNew);
-            if (!createdNew)
+            var launch = HasLaunchArgument(e.Args);
+            var install = PortableUpdate.ForCurrentProcess(trial);
+            if (trial && install is null)
             {
-                var command = HasLaunchArgument(e.Args)
+                Shutdown();
+                return;
+            }
+
+            Version? rejected = null;
+            // Serialize direct starts across the handoff. The trial itself must be free
+            // to take the normal single-instance lock and create its command pipe.
+            using var startup = !trial && install is not null
+                ? new Mutex(false, identity.MutexName + ".Startup")
+                : null;
+            if (startup is not null)
+            {
+                try
+                {
+                    startup.WaitOne();
+                }
+                catch (AbandonedMutexException)
+                {
+                    // The previous launcher crashed. Recover its trial below.
+                }
+            }
+
+            try
+            {
+                if (startup is not null && !IsAlreadyRunning(identity) &&
+                    install!.TryActivate(candidate => UpdateTrial.Launch(candidate, launch), out rejected))
+                {
+                    Shutdown();
+                    return;
+                }
+
+                _instanceMutex = new Mutex(initiallyOwned: true, identity.MutexName, out var created);
+                if (!created)
+                {
+                    _instanceMutex.Dispose();
+                    _instanceMutex = null;
+                }
+            }
+            finally
+            {
+                startup?.ReleaseMutex();
+            }
+
+            if (_instanceMutex is null)
+            {
+                if (trial)
+                {
+                    Shutdown();
+                    return;
+                }
+
+                var command = launch
                     ? SingleInstanceCommand.Launch
                     : SingleInstanceCommand.Show;
                 var forwarded = SingleInstanceCommandClient.TrySend(identity.PipeName, command);
-                _instanceMutex.Dispose();
-                _instanceMutex = null;
 
                 if (!forwarded)
                 {
@@ -63,11 +119,13 @@ public partial class App : System.Windows.Application
                 ReceiveSingleInstanceCommand);
 
             var paths = AppStoragePaths.ForCurrentUser();
+            var highlights = new ReleaseHighlights(paths);
             _errorMapper = new UserFacingErrorMapper(_text);
             _preferencesStore = new AppPreferencesStore(paths.Preferences);
             _wallpaperService = WallpaperApplicationService.CreateDefault(
                 paths.Settings,
                 AppWallpaperSources.Registry);
+            _wallpaperService.StableExecutablePath = install?.Executable;
             var viewModel = new MainWindowViewModel(
                 _wallpaperService,
                 _preferencesStore,
@@ -76,27 +134,66 @@ public partial class App : System.Windows.Application
                 AppWallpaperSources.Preview,
                 AppWallpaperSources.Registry,
                 AppWallpaperSources.WallpaperEngineLocator);
+            viewModel.Transitions = new BackdropForCodex.App.Services.Preferences.TransitionPreferences(
+                Path.Combine(Path.GetDirectoryName(paths.Settings)!, "transition.json"),
+                _wallpaperService.SetTransition);
             _mainWindow = new MainWindow(
                 viewModel,
                 _text,
                 new DiagnosticReportService())
             {
                 StableImportPath = paths.StableImport,
+                Highlights = highlights,
+                SkipStartupHighlights = launch || trial || rejected is not null,
             };
+            if (install is not null)
+            {
+                _updates = new UpdateController(install, paths.UpdatePreferences, rejected);
+                viewModel.ResetUpdatePreferences = _updates.Reset;
+                _mainWindow.AttachUpdates(_updates);
+            }
+            else
+            {
+                viewModel.ResetUpdatePreferences = paths.ClearUpdatePreferences;
+            }
+
+            _switching = new SwitchingController(
+                _wallpaperService,
+                new SwitchingStore(Path.Combine(Path.GetDirectoryName(paths.Settings)!, "switching.json")),
+                () => viewModel.IsBusy || viewModel.HasProtectedSettings);
+            _switching.SelectionCompleted += viewModel.HandleProfileSwitch;
+            viewModel.ResetSwitchingPreferences = _switching.Reset;
+            _mainWindow.AttachSwitching(_switching);
+            _mainWindow.StudioFolder = Path.Combine(Path.GetDirectoryName(paths.Settings)!, "Studio");
+            _mainWindow.AttachGallery(Path.Combine(Path.GetDirectoryName(paths.Settings)!, "gallery.json"));
             _trayController = new TrayController(
                 _mainWindow,
                 viewModel,
                 () => _mainWindow.RequestShutdownAsync(ShutdownSafelyAsync),
-                _text);
+                _text,
+                _switching);
 
             MainWindow = _mainWindow;
-            var launch = HasLaunchArgument(e.Args);
             if (!launch)
             {
                 _mainWindow.Show();
             }
 
             _trayController.Register();
+            if (trial)
+            {
+                // The enhanced shortcut initially has no visible window. Exercise the
+                // same workbench initialization before acknowledging either entry path.
+                await _mainWindow.InitializeAsync();
+                if (Volatile.Read(ref _shutdownStarted) != 0 || !UpdateTrial.Confirm(e.Args))
+                {
+                    await ShutdownSafelyAsync(startupFailed: true);
+                    return;
+                }
+            }
+
+            _updates?.Start(trial);
+            _switching.Start();
             if (launch)
             {
                 StartAutoLaunchCommand(_mainWindow);
@@ -104,9 +201,24 @@ public partial class App : System.Windows.Application
         }
         catch (Exception exception)
         {
-            ShowMessageSafely(ToStartupMessage(exception), MessageBoxImage.Error);
-            _ = ShutdownSafelyAsync();
+            if (!trial)
+            {
+                ShowMessageSafely(ToStartupMessage(exception), MessageBoxImage.Error);
+            }
+
+            _ = ShutdownSafelyAsync(startupFailed: trial);
         }
+    }
+
+    private static bool IsAlreadyRunning(SingleInstanceIdentity identity)
+    {
+        if (!Mutex.TryOpenExisting(identity.MutexName, out var mutex))
+        {
+            return false;
+        }
+
+        mutex.Dispose();
+        return true;
     }
 
     private static bool HasLaunchArgument(IEnumerable<string> arguments) =>
@@ -174,13 +286,17 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private async Task ShutdownSafelyAsync()
+    private Task ShutdownSafelyAsync() => ShutdownSafelyAsync(startupFailed: false);
+
+    private async Task ShutdownSafelyAsync(bool startupFailed)
     {
         if (Interlocked.Exchange(ref _shutdownStarted, 1) != 0)
         {
             return;
         }
 
+        _switching?.Dispose();
+        _switching = null;
         var cleanupFailed = false;
 
         async Task AttemptAsync(Func<Task> operation)
@@ -249,6 +365,26 @@ public partial class App : System.Windows.Application
                 _preferencesStore = null;
             }
 
+            if (_updates is not null)
+            {
+                var updates = _updates;
+                _updates = null;
+                try
+                {
+                    await updates.ExitAsync(clean: !cleanupFailed && !startupFailed);
+                }
+                catch (Exception)
+                {
+                    if (!startupFailed)
+                    {
+                        ShowMessageSafely(
+                            _text.GetStringOrFallback("Updates_ReadOnly",
+                                "Cannot write update files. Use a writable folder or download the release manually."),
+                            MessageBoxImage.Warning);
+                    }
+                }
+            }
+
             if (_instanceMutex is not null)
             {
                 try
@@ -274,7 +410,7 @@ public partial class App : System.Windows.Application
                 }
             }
 
-            if (cleanupFailed)
+            if (cleanupFailed && !startupFailed)
             {
                 ShowMessageSafely(
                     _text.GetStringOrFallback(

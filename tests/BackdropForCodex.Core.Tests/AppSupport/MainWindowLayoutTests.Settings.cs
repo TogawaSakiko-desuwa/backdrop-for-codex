@@ -30,6 +30,7 @@ public sealed partial class MainWindowLayoutTests
                 File.WriteAllBytes(file, Convert.FromBase64String(
                     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
                 window = CreateWindow(fixture);
+                window.StudioFolder = Path.Combine(folder.FullName, "Studio");
                 ArrangeWindow(window, 1360, 865);
                 var load = window.OpenLocalPathsAsync([folder.FullName]);
                 PumpGalleryUntil(() => load.IsCompleted);
@@ -45,6 +46,8 @@ public sealed partial class MainWindowLayoutTests
                 studio.VaryButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Assert.Equal(1, Assert.IsType<WallpaperStudioViewModel>(studio.DataContext).Recipe.Variation);
                 studio.BackButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                AnswerStudioDialog(window, "Project_KeepTitle", ContentDialogResult.Primary);
+                PumpGalleryUntil(() => window.StudioHost.Content is null);
                 window.PreviewTools.LightButton.IsChecked = true;
                 var last = Assert.IsType<System.Windows.Controls.MenuItem>(
                     window.PreviewTools.AspectButton.ContextMenu.Items[6]);

@@ -192,6 +192,8 @@ internal static class PresentationEvidenceScriptBuilder
                 cssApi.supports("selector(:has(*))"));
               return JSON.stringify({
                 {{(observeRegions ? "regionProbeEnabled: true, homeSurface, conversationSurface," : string.Empty)}}
+                darkTheme: globalStructure && root.matches('.dark, .electron-dark, [data-theme="dark"]'),
+                lightTheme: globalStructure && root.matches('.light, .electron-light, [data-theme="light"]'),
                 globalStructure,
                 shellStructure,
                 awaitingMain: Boolean(appRoot && !main),

@@ -38,19 +38,41 @@ The product combines a local-first wallpaper workbench with guarded Codex activa
 
 The workbench keeps the editor, library rail and inspector in place. Opening the studio, gallery, or profile library gives the task the whole window.
 
-- Create a wallpaper from a pattern and palette, save it as a PNG and reopen that original to continue editing.
+- Choose from eight patterns and twelve palettes. Export a PNG for further editing or set motion speed and intensity to create a silent, looping H.264 MP4 locally.
+- Import a local PNG, JPEG, WebP or Windows-decodable MP4 or WebM from a profile, the gallery, a file picker or a drop. Use Frame, Color and Motion to edit. Preview the profile’s crop, tint and panel settings. Press F11 for fullscreen and F11 or Esc to return.
+- Animate photos with Push in, Pan or Breathe. Trim videos, adjust speed from 0.25× to 3× and choose repeat, crossfade or forward and backward playback. Zoom and pan the timeline to position up to 32 focus keyframes with per-segment holds and easing. Export a still PNG or a silent H.264 MP4 at 24 fps, from one frame to 20 minutes.
+- Use in profile adds a gallery copy to the draft and saves an editable project in `Studio\.projects`. Windows DPAPI protects source references and edit settings for the current user. If the original is missing, open the rendered copy and offer to locate the original. Check its contents before relinking. Export writes a standalone copy and keeps the source available.
+- Prompt before discarding unfinished work. Keep a local recovery draft across restarts, including the option to set one session aside and work on another. Reset clears recovery drafts and preserves saved projects and artwork.
+- Start with one of six readability presets. Adjust blur and opacity per panel or inherit the shared values. Choose light and dark overlay colors independently. The global Auto adjust option samples the wallpaper when it loads and preserves manual values.
 - Drop files or a folder, preview an image or muted video, and turn a selection into profiles. Organize profiles in a grid, apply a shared look or reconnect missing media after a move.
+- Save favorites and groups, sync the top level of a local folder, and review missing files and profiles. To include new files from a synced folder in playback, update the slideshow, save and apply.
 - Check readability in a light or dark preview, change the aspect ratio and drag the comparison handle. Preview controls do not change Codex settings.
 - Undo and redo draft edits, including a batch as one operation. Save commits the draft without starting Codex or replacing a running wallpaper. Apply saves and activates the current selection.
 - Back up the draft for the current Windows user. Restoring a backup replaces the draft after confirmation. Keep the original media files available.
 
-The local preview package has its own preferences, settings and enhanced shortcut. A user can import profiles from the stable format 3 settings into an editable draft. Both builds share the single-instance lock.
+The local preview package and release candidates share a preview directory and enhanced shortcut. A user can import stable format 3 profiles into a preview draft. Both channels share the single-instance lock.
+
+Default appearance and disabled Auto adjust fields are omitted. The strict v1.6.1 reader rejects documents containing these fields. Before changing compatible v3 settings, keep a read-only copy for [rollback](docs/SETTINGS_ROLLBACK.md).
 
 ## Page switching
 
 Page switching is off by default. The selected profile is the global fallback. Home and Conversation can each follow it or select a profile with an image, a muted video or the official background. Unknown or conflicting page signals use the global profile. A deliberately empty profile keeps the official background while observation continues. A media failure allows one attempt with a different global source. A target validation failure ends the session.
 
 An enhanced shortcut uses saved settings. Restore Official ends the running session and keeps the profiles. An active page cannot start a Scene or Web project automatically. See the [roadmap](docs/ROADMAP.md) for the test plan and downgrade procedure.
+
+## Auto switch
+
+The user can run one playlist, daily schedule or light/dark theme rule at a time. The default is off. Rules select image and video profiles from the last applied session. A manual selection from the tray lasts until the next playlist interval, schedule boundary or theme change. Explicit page choices take priority over the global selection.
+
+Automatic switches never launch Codex or a Wallpaper Engine project window. They stop on restore and leave the editor draft, saved profile selection and recent list alone. The profile backup contains the profiles themselves. The local switching rules stay on this device.
+
+Optional Fade and Crossfade transitions use a single still of the outgoing wallpaper for image and muted video switches. The default is off. Reduced motion, a hidden page or a paused player skips the effect.
+
+## Release updates
+
+Show returning users the studio, switching controls and Auto adjust when they first open the upgraded workbench. Keep the same entry in Settings. Enhanced launch, initial setup, recovery and update trials must remain uninterrupted.
+
+Stable portable builds with an embedded verification key offer manual checks by default. Users can opt into notifications or automatic downloads from this repository’s stable releases. Verify the manifest and files, allow cancellation and install on the next launch after a normal exit. Retain the previous executable and fall back if startup fails. Major upgrades and the last canceled or failed version need an explicit download. Keep local previews and release candidates outside this update channel.
 
 ## Brand Commitments
 

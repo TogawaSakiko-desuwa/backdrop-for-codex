@@ -12,6 +12,12 @@ namespace BackdropForCodex.Core.Injection;
 internal interface IRegionWallpaperSession
 {
     bool RequiresSurfaceRefresh { get; }
+    bool CanTransition { get; }
+
+    Task<SemanticRegion> FreezeSurfaceAsync(
+        long generation,
+        SemanticRegion expected,
+        CancellationToken cancellationToken);
 
     Task<SemanticRegion> StartObservingAsync(
         VerifiedCdpEndpoint endpoint,
@@ -38,6 +44,13 @@ public sealed partial class PuppeteerWallpaperSession : IRegionWallpaperSession
     private RegionObservation? _observation;
 
     bool IRegionWallpaperSession.RequiresSurfaceRefresh => _observation?.RequiresSurfaceRefresh == true;
+    bool IRegionWallpaperSession.CanTransition => _transition.Mode != WallpaperTransitionMode.Off;
+
+    Task<SemanticRegion> IRegionWallpaperSession.FreezeSurfaceAsync(
+        long generation,
+        SemanticRegion expected,
+        CancellationToken cancellationToken) =>
+        ReplaceSurfaceAsync(generation, expected, null, cancellationToken, freeze: true);
 
     async Task<SemanticRegion> IRegionWallpaperSession.StartObservingAsync(
         VerifiedCdpEndpoint endpoint,
@@ -69,7 +82,8 @@ public sealed partial class PuppeteerWallpaperSession : IRegionWallpaperSession
         long generation,
         SemanticRegion expected,
         WallpaperInjectionOptions? options,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool freeze = false)
     {
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -116,10 +130,33 @@ public sealed partial class PuppeteerWallpaperSession : IRegionWallpaperSession
 
             // Remove the old upload before releasing its pinned file or acquiring a new
             // playback token. A cleanup failure must not turn into a media fallback.
+            var ownsSurface = _pageRegistry.IsMutatedForGeneration(page, generation) &&
+                !_pageRegistry.TryGetPendingGeneration(page, out _);
+            if (freeze && ownsSurface && _options is not null && !_paused &&
+                await PuppeteerPageScriptExecutor.TryEvaluateAsync(
+                    page, InjectionMediaScriptModule.BuildFreeze(generation), cancellationToken)
+                    .ConfigureAwait(false))
+            {
+                // The media and its object URL are gone. Keep the bounded still under
+                // registry ownership until the next install, explicit clear or watchdog.
+                _options = null;
+                observation.MarkApplied(expected);
+                return expected;
+            }
+
             var keepPaused = _paused && options is not null && options.LocalMediaPath == _options?.LocalMediaPath;
+            var consumeStill = ownsSurface && options is not null && _options is null;
             _options = null;
             _paused = false;
-            await _pageRegistry.CleanupTrackedPageAsync(page, cancellationToken).ConfigureAwait(false);
+            if (consumeStill)
+            {
+                _pageRegistry.RemoveMutation(page, out _);
+            }
+            else
+            {
+                await _pageRegistry.CleanupTrackedPageAsync(page, cancellationToken).ConfigureAwait(false);
+            }
+
             if (_pageRegistry.TryGetPendingGeneration(page, out _))
             {
                 throw new WallpaperInjectionException("The previous region could not be cleared.");

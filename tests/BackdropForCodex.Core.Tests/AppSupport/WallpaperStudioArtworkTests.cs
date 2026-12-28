@@ -30,6 +30,25 @@ public sealed class WallpaperStudioArtworkTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task ThumbnailsMatchEachDesignsRecommendedPalette()
+    {
+        foreach (var pattern in Enum.GetValues<ArtworkPattern>())
+        {
+            var thumbnail = await ArtworkThumbnails.GetAsync(pattern);
+            Assert.Same(thumbnail, await ArtworkThumbnails.GetAsync(pattern));
+            Assert.True(thumbnail.IsFrozen);
+            var width = thumbnail.PixelWidth;
+            var height = thumbnail.PixelHeight;
+            var expected = ArtworkRenderer.Render(ArtworkRecipe.For(pattern), width, height);
+            var actualPixels = new int[width * height];
+            var expectedPixels = new int[width * height];
+            thumbnail.CopyPixels(actualPixels, width * 4, 0);
+            expected.CopyPixels(expectedPixels, width * 4, 0);
+            Assert.Equal(expectedPixels, actualPixels);
+        }
+    }
+
+    [Fact]
     public void PreviewRenderingIsCancellableAndRejectsUnboundedRequests()
     {
         var artwork = ArtworkRecipe.For(ArtworkPattern.Ridges);

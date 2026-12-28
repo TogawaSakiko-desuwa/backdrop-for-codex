@@ -21,6 +21,7 @@ public static class SettingsV3Comparer
         if (left is null || right is null ||
             left.SchemaVersion != right.SchemaVersion ||
             left.AcceptedCdpRisk != right.AcceptedCdpRisk ||
+            left.AutomaticReadability != right.AutomaticReadability ||
             left.RegionSwitchingEnabled != right.RegionSwitchingEnabled ||
             !string.Equals(
                 GetLastCompatibilityProfileId(left),
@@ -51,6 +52,7 @@ public static class SettingsV3Comparer
         if (left is null || right is null ||
             left.SchemaVersion != right.SchemaVersion ||
             left.RegionSwitchingEnabled != right.RegionSwitchingEnabled ||
+            left.AutomaticReadability != right.AutomaticReadability ||
             !ProfilesEqual(left.Profiles, right.Profiles) ||
             !MediaCatalogEqual(left.MediaCatalog, right.MediaCatalog))
         {
@@ -82,7 +84,9 @@ public static class SettingsV3Comparer
             return false;
         }
 
-        if (!SurfaceEquals(leftProfile!, leftMedia, rightProfile!, rightMedia))
+        if ((left.AutomaticReadability != right.AutomaticReadability &&
+             (leftMedia is not null || RegionWallpaperPlan.IsActive(left))) ||
+            !SurfaceEquals(leftProfile!, leftMedia, rightProfile!, rightMedia))
         {
             return false;
         }
@@ -119,6 +123,7 @@ public static class SettingsV3Comparer
                leftProfile.Fit == rightProfile.Fit &&
                leftProfile.FocusX.Equals(rightProfile.FocusX) &&
                leftProfile.FocusY.Equals(rightProfile.FocusY) &&
+               leftProfile.Appearance == rightProfile.Appearance &&
                leftProfile.PanelOpacity.Equals(rightProfile.PanelOpacity) &&
                leftProfile.BlurPx.Equals(rightProfile.BlurPx) &&
                leftProfile.DarkOverlay.Equals(rightProfile.DarkOverlay) &&

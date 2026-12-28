@@ -8,6 +8,7 @@
     <AssemblyName>BackdropForCodex</AssemblyName>
     <AssemblyTitle>Backdrop for Codex</AssemblyTitle>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Resources/Backdrop.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
     <!-- Avoid an SDK-patch-specific ILLink analyzer package in the shared 10.0.301/303 lock. -->
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
@@ -17,7 +18,12 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Resources/Backdrop.ico" />
     <ProjectReference Include="../BackdropForCodex.Core/BackdropForCodex.Core.csproj" />
+  </ItemGroup>
+  <!-- Only the stable release publish supplies the verification key. -->
+  <ItemGroup Condition="'$(BackdropUpdatePublicKey)' != ''">
+    <AssemblyMetadata Include="BackdropUpdatePublicKey" Value="$(BackdropUpdatePublicKey)" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" />

@@ -13,7 +13,10 @@ public sealed partial class MainWindowViewModelTests
     [InlineData("1.6.0-preview.1", false)]
     [InlineData("1.6.0-preview.local.20261216.2", true)]
     [InlineData("1.6.0-preview.local.20261216.2+git", true)]
-    public void OnlyAPrivatePreviewUsesSeparateSettingsAndUiPreferences(string version, bool preview)
+    [InlineData("1.7.0-rc.1", true)]
+    [InlineData("1.7.0-RC.2+git", true)]
+    [InlineData("1.7.0+build-rc.1", false)]
+    public void LocalPreviewsAndCandidatesUseSeparateSettingsAndUiPreferences(string version, bool preview)
     {
         var root = Path.Combine(Path.GetTempPath(), "Backdrop-PathTest");
         var paths = AppStoragePaths.Resolve(root, version);

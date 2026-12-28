@@ -10,14 +10,18 @@ namespace BackdropForCodex.Core.Tests.AppSupport;
 [Collection("Wpf")]
 public sealed class WallpaperStudioPngTests
 {
-    [Fact]
-    public async Task StudioOutputCarriesOnlyNumericArtworkParametersInAStandardPngTextChunk()
+    [Theory]
+    [InlineData("1:3:7:8191:-180:50")]
+    [InlineData("1:7:11:8191:-180:50")]
+    public async Task StudioOutputCarriesOnlyNumericArtworkParametersInAStandardPngTextChunk(string encoded)
     {
         var directory = Directory.CreateTempSubdirectory("Backdrop-artwork-document-");
         try
         {
             var destination = Path.Combine(directory.FullName, "private-name.png");
-            var artwork = new ArtworkRecipe(ArtworkPattern.Orbit, ArtworkPalette.Moon, 8191, -180, 50);
+            var decoded = ArtworkRecipe.Decode(encoded);
+            Assert.True(decoded.HasValue);
+            var artwork = decoded.Value;
             var size = new ArtworkSize(320, 180);
             await ArtworkExporter.ExportPngAsync(destination, artwork, size, false, CancellationToken.None);
 
@@ -40,7 +44,7 @@ public sealed class WallpaperStudioPngTests
             using var input = new MemoryStream(contents);
             var decoder = new PngBitmapDecoder(input, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             var metadata = Assert.IsType<BitmapMetadata>(decoder.Frames[0].Metadata);
-            Assert.Equal("1:3:7:8191:-180:50", metadata.GetQuery("/tEXt/{str=Backdrop}"));
+            Assert.Equal(encoded, metadata.GetQuery("/tEXt/{str=Backdrop}"));
             Assert.Equal(320, decoder.Frames[0].PixelWidth);
             Assert.Equal(180, decoder.Frames[0].PixelHeight);
         }
@@ -54,8 +58,8 @@ public sealed class WallpaperStudioPngTests
     [InlineData("1:1:0:0:0:0:extra")]
     [InlineData("0:0:0:0:0:0")]
     [InlineData("2:1:1:1:0:0")]
-    [InlineData("1:4:0:0:0:0")]
-    [InlineData("1:1:8:0:0:0")]
+    [InlineData("1:8:0:0:0:0")]
+    [InlineData("1:1:12:0:0:0")]
     [InlineData("1:1:1:8192:0:0")]
     [InlineData("1:1:1:1:-181:0")]
     [InlineData("1:1:1:1:0:51")]
@@ -65,6 +69,23 @@ public sealed class WallpaperStudioPngTests
     public void InvalidRecipesCannotChooseRenderOptions(string text)
     {
         Assert.Null(ArtworkRecipe.Decode(text));
+    }
+
+    [Theory]
+    [InlineData("1:0:0:0:0:0", "Ridges", "Dusk")]
+    [InlineData("1:1:2:0:0:0", "Silk", "Iris")]
+    [InlineData("1:2:4:0:0:0", "Aurora", "Lagoon")]
+    [InlineData("1:3:3:0:0:0", "Orbit", "Ember")]
+    [InlineData("1:4:8:0:0:0", "Lake", "Starlight")]
+    [InlineData("1:5:9:0:0:0", "Washi", "Vermilion")]
+    [InlineData("1:6:10:0:0:0", "Bloom", "Sorbet")]
+    [InlineData("1:7:11:0:0:0", "Prism", "Glacier")]
+    public void DefaultRecipesPreserveVersionOneIdentifiers(string encoded, string pattern, string palette)
+    {
+        var recipe = ArtworkRecipe.For(Enum.Parse<ArtworkPattern>(pattern));
+        Assert.Equal(Enum.Parse<ArtworkPalette>(palette), recipe.Palette);
+        Assert.Equal(encoded, recipe.Encode());
+        Assert.Equal(recipe, ArtworkRecipe.Decode(encoded));
     }
 
     [Fact]

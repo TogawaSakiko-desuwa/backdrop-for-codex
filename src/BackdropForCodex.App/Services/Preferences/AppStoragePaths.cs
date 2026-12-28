@@ -3,15 +3,25 @@ using System.Reflection;
 
 namespace BackdropForCodex.App.Services.Preferences;
 
-/// <summary>The private preview must never save new settings over the installed release.</summary>
+/// <summary>Local previews and release candidates must not overwrite the installed release.</summary>
 internal sealed record AppStoragePaths(string Settings, string Preferences, string? StableImport)
 {
     public static string ProductVersion { get; } = ReadProductVersion();
 
     public static bool IsLocalPreview => IsLocalPreviewVersion(ProductVersion);
 
-    private static bool IsLocalPreviewVersion(string version) =>
-        version.Split('+', 2)[0].Contains("-preview.local.", StringComparison.Ordinal);
+    internal string UpdatePreferences => Path.Combine(Path.GetDirectoryName(Preferences)!, "update-settings.json");
+
+    // Renaming the executable or running elevated disables installation, but a
+    // confirmed app reset must still revoke this channel's saved update consent.
+    internal void ClearUpdatePreferences() => File.Delete(UpdatePreferences);
+
+    private static bool IsLocalPreviewVersion(string version)
+    {
+        var product = version.Split('+', 2)[0];
+        return product.Contains("-preview.local.", StringComparison.Ordinal) ||
+            product.Contains("-rc.", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static AppStoragePaths ForCurrentUser()
     {

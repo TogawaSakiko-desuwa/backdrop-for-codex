@@ -14,6 +14,20 @@ public partial class WallpaperLibraryView : UserControl
     public const double ExpandedWidth = 224;
     public const double CompactWidth = 56;
 
+    public bool AutoHideScrollBars { get; } = ReadScrollBarPreference();
+
+    private static bool ReadScrollBarPreference()
+    {
+        try
+        {
+            return new Windows.UI.ViewManagement.UISettings().AutoHideScrollBars;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            return false;
+        }
+    }
+
     private static readonly Thickness ExpandedGroupDividerInset = new(8, 16, 8, 16);
     private static readonly Thickness CompactGroupDividerInset = new(8, 10, 8, 10);
 

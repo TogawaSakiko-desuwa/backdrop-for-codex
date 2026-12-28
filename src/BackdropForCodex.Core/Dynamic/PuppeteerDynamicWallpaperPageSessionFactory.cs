@@ -719,11 +719,13 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
     }
 
     private sealed class RevalidatingEncodedWallpaperPageSink :
-        IEncodedWallpaperPageSink
+        IEncodedWallpaperPageSink,
+        IVerifiedWallpaperRecoverySink
     {
         private readonly IDynamicWallpaperBrowserConnection _connection;
         private readonly IDynamicWallpaperVerifiedPage _page;
         private readonly IEncodedWallpaperPageSink _inner;
+        private Guid? _heldFrame;
         private readonly SemaphoreSlim _disposeGate = new(1, 1);
         private int _disposed;
 
@@ -766,6 +768,27 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
                 .ConfigureAwait(false);
         }
 
+        public bool SupportsFrameHold => _page is IDynamicWallpaperRecoveryFrame;
+
+        public async Task<bool> TryHoldFrameAsync(long generation, CancellationToken cancellationToken)
+        {
+            if (_page is not IDynamicWallpaperRecoveryFrame frame || _heldFrame is not null)
+            {
+                return false;
+            }
+
+            await RequireSameSolePageAsync(_connection, _page, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            var token = Guid.NewGuid();
+            if (!await frame.HoldFrameAsync(generation, token, cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            _heldFrame = token;
+            return true;
+        }
+
         public async Task<bool> CleanupAsync(
             long generation,
             CancellationToken cancellationToken = default)
@@ -777,6 +800,12 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
                 // Only retire the DOM obligation when the original target is gone.
                 // Missing from a filtered list or temporarily unreachable is insufficient.
                 return _connection.HasVerifiedProcessExited || _connection.HasClosedTarget(_page);
+            }
+
+            if (_heldFrame is { } token && _page is IDynamicWallpaperRecoveryFrame frame)
+            {
+                return await frame.ReleaseFrameAsync(generation, token, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             return await _inner.CleanupAsync(generation, cancellationToken)
@@ -866,6 +895,41 @@ public sealed class PuppeteerDynamicWallpaperPageSessionFactory :
             bool paused,
             CancellationToken cancellationToken = default) =>
             RequirePageStream().SetPausedAsync(paused, cancellationToken);
+
+        public async ValueTask<bool> TryHoldFrameForRecoveryAsync(CancellationToken cancellationToken)
+        {
+            var stream = RequirePageStream();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(2));
+            try
+            {
+                // Capture can fail during an in-flight append. Wait for its
+                // acknowledgement and the heartbeat monitor to retire.
+                try
+                {
+                    await _completion.WaitAsync(deadline.Token).ConfigureAwait(false);
+                    return false;
+                }
+                catch (DynamicWallpaperUnavailableException failure) when (
+                    EncodedWallpaperPageStreamLease.IsNativeStreamFailure(failure))
+                {
+                    return await stream.TryHoldFrameForRecoveryAsync(deadline.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+            catch (Exception failure) when (failure is TimeoutException or PuppeteerException or
+                DynamicWallpaperPageSessionException
+            {
+                FailureKind: DynamicWallpaperPageSessionFailureKind.Transient,
+                CleanupDiagnosticExceptionType: null,
+            })
+            {
+                return false;
+            }
+        }
 
         public ValueTask WaitForBufferedSegmentsAsync(
             CancellationToken cancellationToken = default) =>
@@ -1150,6 +1214,13 @@ internal interface IDynamicWallpaperBrowserConnection
         CancellationToken cancellationToken = default);
 
     ValueTask DisconnectAsync();
+}
+
+internal interface IDynamicWallpaperRecoveryFrame
+{
+    Task<bool> HoldFrameAsync(long generation, Guid token, CancellationToken cancellationToken);
+
+    Task<bool> ReleaseFrameAsync(long generation, Guid token, CancellationToken cancellationToken);
 }
 
 internal interface IDynamicWallpaperVerifiedPage
@@ -1447,7 +1518,8 @@ internal sealed class PuppeteerDynamicWallpaperBrowserConnection :
 }
 
 internal sealed class PuppeteerDynamicWallpaperVerifiedPage :
-    IDynamicWallpaperVerifiedPage
+    IDynamicWallpaperVerifiedPage,
+    IDynamicWallpaperRecoveryFrame
 {
     private readonly IPage _page;
 
@@ -1476,6 +1548,16 @@ internal sealed class PuppeteerDynamicWallpaperVerifiedPage :
         ArgumentNullException.ThrowIfNull(capabilities);
         return new PuppeteerEncodedWallpaperPageSink(_page, capabilities);
     }
+
+    public Task<bool> HoldFrameAsync(long generation, Guid token, CancellationToken cancellationToken) =>
+        _page.EvaluateExpressionAsync<bool>(
+                EncodedStreamInjectionScriptModule.BuildHoldFrame(generation, token))
+            .WaitAsync(cancellationToken);
+
+    public Task<bool> ReleaseFrameAsync(long generation, Guid token, CancellationToken cancellationToken) =>
+        _page.EvaluateExpressionAsync<bool>(
+                EncodedStreamInjectionScriptModule.BuildReleaseFrame(generation, token))
+            .WaitAsync(cancellationToken);
 
     public async ValueTask<DynamicWallpaperHeartbeat> HeartbeatAsync(
         long generation,

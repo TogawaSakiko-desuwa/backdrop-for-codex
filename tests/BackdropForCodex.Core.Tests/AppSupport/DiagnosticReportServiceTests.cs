@@ -1,5 +1,6 @@
 using System.Text.Json;
 using BackdropForCodex.App.Services.Diagnostics;
+using BackdropForCodex.App.Services.Preferences;
 using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Dynamic;
 using BackdropForCodex.Core.Runtime;
@@ -9,6 +10,14 @@ namespace BackdropForCodex.Core.Tests.AppSupport;
 
 public sealed class DiagnosticReportServiceTests
 {
+    [Fact]
+    public void CurrentEnvironmentMatchesTheProductChannelWithoutBuildMetadata()
+    {
+        var snapshot = DiagnosticEnvironmentSnapshot.CreateCurrent();
+        Assert.Equal(AppStoragePaths.ProductVersion, snapshot.ApplicationVersion);
+        Assert.DoesNotContain('+', snapshot.ApplicationVersion);
+    }
+
     [Fact]
     public void CreateRuntimeSnapshot_CarriesOnlyAllowListedDynamicReasonCode()
     {

@@ -63,7 +63,7 @@ internal sealed record ReadabilitySample(ReadabilityPreset Preset, BitmapSource 
         {
             drawing.DrawImage(source, Bounds);
             drawing.PushOpacity(light ? preset.LightOverlay : preset.DarkOverlay);
-            drawing.DrawRectangle(light ? Brushes.White : Brushes.Black, null, Bounds);
+            drawing.DrawRectangle(WallpaperPreviewView.TintBrush(preset.Appearance, light), null, Bounds);
             drawing.Pop();
         }
 
@@ -71,22 +71,44 @@ internal sealed record ReadabilitySample(ReadabilityPreset Preset, BitmapSource 
         using (var drawing = result.RenderOpen())
         {
             drawing.DrawDrawing(backdrop.Drawing);
-            var panes = new GeometryGroup();
-            panes.Children.Add(new RectangleGeometry(new Rect(5, 5, 60, 152), 4, 4));
-            panes.Children.Add(new RectangleGeometry(new Rect(69, 5, 214, 12), 3, 3));
-            panes.Children.Add(new RectangleGeometry(new Rect(190, 63, 80, 15), 5, 5));
-            panes.Children.Add(new RectangleGeometry(new Rect(80, 139, 190, 18), 5, 5));
-            drawing.PushClip(panes);
-            if (preset.BlurPx > 0)
+            var shared = new PanelAppearance(preset.PanelOpacity, preset.BlurPx);
+            var layers = new Dictionary<PanelAppearance, GeometryGroup>();
+            void AddPane(PanelAppearance? glass, Rect bounds, int radius)
             {
-                backdrop.Effect = new BlurEffect { Radius = preset.BlurPx * Width / WallpaperPreviewView.PreviewDesignWidth };
-                drawing.DrawRectangle(new VisualBrush(backdrop), null, Bounds);
+                glass ??= shared;
+                if (!layers.TryGetValue(glass, out var panes))
+                {
+                    layers.Add(glass, panes = new());
+                }
+
+                panes.Children.Add(new RectangleGeometry(bounds, radius, radius));
             }
 
-            drawing.PushOpacity(preset.PanelOpacity);
-            drawing.DrawRectangle(light ? Brushes.White : new SolidColorBrush(Color.FromRgb(31, 33, 36)), null, Bounds);
-            drawing.Pop();
-            drawing.Pop();
+            AddPane(preset.Appearance?.Sidebar, new(5, 5, 60, 152), 4);
+            AddPane(shared, new(69, 5, 214, 12), 3);
+            AddPane(preset.Appearance?.Conversation, new(190, 63, 80, 15), 5);
+            AddPane(preset.Appearance?.Composer, new(80, 139, 190, 18), 5);
+            foreach (var (glass, panes) in layers)
+            {
+                drawing.PushClip(panes);
+                if (glass.BlurPx > 0)
+                {
+                    var layer = new DrawingVisual();
+                    using (var context = layer.RenderOpen())
+                    {
+                        context.DrawDrawing(backdrop.Drawing);
+                    }
+
+                    layer.Effect = new BlurEffect { Radius = glass.BlurPx * Width / WallpaperPreviewView.PreviewDesignWidth };
+                    drawing.DrawRectangle(new VisualBrush(layer), null, Bounds);
+                }
+
+                drawing.PushOpacity(glass.Opacity);
+                drawing.DrawRectangle(light ? Brushes.White : new SolidColorBrush(Color.FromRgb(31, 33, 36)), null, Bounds);
+                drawing.Pop();
+                drawing.Pop();
+            }
+
             var ink = light ? Brushes.Black : Brushes.White;
             drawing.PushOpacity(.56);
             drawing.DrawRoundedRectangle(ink, null, new Rect(12, 13, 26, 3), 1.5, 1.5);

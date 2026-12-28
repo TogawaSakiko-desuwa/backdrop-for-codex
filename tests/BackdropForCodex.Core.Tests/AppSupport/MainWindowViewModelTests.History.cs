@@ -151,7 +151,7 @@ public sealed partial class MainWindowViewModelTests
         using var model = CreateViewModel(wallpaper, preferences, previewMedia: new ReferenceOnlyPreviewService());
         await model.InitializeAsync();
         var editor = model.Editor;
-        Assert.Equal(4, editor.Presets.Count);
+        Assert.Equal(6, editor.Presets.Count);
         Assert.Equal(editor.Presets[1], editor.CurrentPreset);
         model.SetFocus(.29, .61);
         var before = wallpaper.Workspace.Draft;

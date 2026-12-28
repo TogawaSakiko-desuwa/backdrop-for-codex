@@ -7,6 +7,7 @@ using BackdropForCodex.Core.Settings;
 using BackdropForCodex.Core.Shortcuts;
 using BackdropForCodex.App.Services.Media;
 using BackdropForCodex.App.Services.Preferences;
+using BackdropForCodex.App.Services.Switching;
 
 namespace BackdropForCodex.App.Services.Wallpaper;
 
@@ -112,6 +113,7 @@ public interface IWallpaperApplicationCapabilitySource
 /// </summary>
 public sealed class WallpaperApplicationService :
     IWallpaperApplicationService,
+    ISwitchingPlayback,
     IWallpaperApplicationCapabilitySource,
     IDynamicWallpaperCapabilitySource
 {
@@ -158,6 +160,16 @@ public sealed class WallpaperApplicationService :
     public bool IsActive => _workspace.IsRuntimeActive;
 
     public bool IsPaused => _workspace.IsPaused;
+
+    internal void SetTransition(WallpaperTransition transition) =>
+        (_capabilitySource as WallpaperCoordinator)?.SetTransition(transition);
+
+    bool? ISwitchingPlayback.CodexUsesDarkTheme =>
+        (_capabilitySource as WallpaperCoordinator)?.CodexUsesDarkTheme;
+
+    Task<RuntimeActivationResult> ISwitchingPlayback.SwitchSavedProfileAsync(
+        Guid profileId, CancellationToken cancellationToken) =>
+        _workspace.SwitchSavedProfileAsync(profileId, cancellationToken);
 
     public bool HasVersion1Backup => _workspace.HasVersion1Backup;
 
@@ -315,8 +327,10 @@ public sealed class WallpaperApplicationService :
         return WindowsDesktopShortcutService.DeleteIfOwned(CurrentShortcut());
     }
 
-    private static DesktopShortcutPlan CurrentShortcut() =>
-        DesktopShortcutPlan.ForCurrentProcess(localPreview: AppStoragePaths.IsLocalPreview);
+    internal string? StableExecutablePath { get; set; }
+
+    private DesktopShortcutPlan CurrentShortcut() =>
+        DesktopShortcutPlan.ForCurrentProcess(StableExecutablePath, localPreview: AppStoragePaths.IsLocalPreview);
 
     public async ValueTask DisposeAsync()
     {

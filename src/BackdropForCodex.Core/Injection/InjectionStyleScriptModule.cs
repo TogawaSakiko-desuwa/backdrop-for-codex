@@ -19,6 +19,7 @@ internal static class InjectionStyleScriptModule
     // Run only after the media is published. Both delivery paths use the same
     // shell selection as the host, and only edit the generation's own CSSOM.
     internal static string StartSurfaceTracking { get; } = $$"""
+        ({{InjectionTemplateResources.ReadabilityScript}})(state);
         ({{InjectionTemplateResources.SurfaceClassScript}})(state);
         ({{InjectionTemplateResources.AdaptWorkspaceScript}})(state, () => {
           {{PresentationEvidenceScriptBuilder.ShellSelection}}

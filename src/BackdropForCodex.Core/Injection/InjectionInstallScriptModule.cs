@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using BackdropForCodex.Core.Codex;
+using BackdropForCodex.Core.Settings;
 
 namespace BackdropForCodex.Core.Injection;
 
@@ -21,13 +22,14 @@ internal static class InjectionInstallScriptModule
 
     internal static string Build(
         WallpaperInjectionOptions options,
-        CompatibilityCapabilities capabilities)
+        CompatibilityCapabilities capabilities,
+        WallpaperTransition? transition = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(capabilities);
         var styleCapabilities = InjectionStyleScriptModule.Resolve(capabilities);
         var styleSheet = BuildStyleSheet(options, styleCapabilities);
-        return BuildWithStyleSheet(options, styleCapabilities, styleSheet);
+        return BuildWithStyleSheet(options, styleCapabilities, styleSheet, transition);
     }
 
     internal static string BuildWithStyleSheet(
@@ -47,7 +49,8 @@ internal static class InjectionInstallScriptModule
     private static string BuildWithStyleSheet(
         WallpaperInjectionOptions options,
         InjectionStyleCapabilities styleCapabilities,
-        string styleSheet)
+        string styleSheet,
+        WallpaperTransition? transition = null)
     {
         var payload = JsonSerializer.Serialize(
             new ScriptPayload(
@@ -64,6 +67,8 @@ internal static class InjectionInstallScriptModule
                 checked((int)MediaLoadTimeout.TotalMilliseconds),
                 styleCapabilities.GlassEnabled,
                 styleCapabilities.AdvancedSurfacesEnabled,
+                transition?.Mode == WallpaperTransitionMode.Fade,
+                transition is { Mode: not WallpaperTransitionMode.Off } ? transition.DurationMs : 0,
                 styleSheet),
             SerializerOptions);
 
@@ -133,6 +138,9 @@ internal static class InjectionInstallScriptModule
             ? "body"
             : "body[data-codex-wallpaper-advanced-disabled]";
 
+        var appearance = glass.Appearance;
+        string Overlay(string theme, double amount) => glass.AutomaticReadability
+            ? $"var(--codex-wallpaper-auto-{theme}, {Format(amount)})" : Format(amount);
         var replacements = new (string Token, string Value)[]
         {
             ("__BFC_ROOT_ID__", InjectionOwnershipContract.RootElementId),
@@ -144,8 +152,16 @@ internal static class InjectionInstallScriptModule
             ("__BFC_FOCUS_X_PERCENT__", Format(focusX)),
             ("__BFC_FOCUS_Y_PERCENT__", Format(focusY)),
             ("__BFC_MEDIA_OPACITY__", Format(mediaOpacity)),
-            ("__BFC_DARK_OVERLAY__", Format(composition.DarkOverlay)),
-            ("__BFC_LIGHT_OVERLAY__", Format(composition.LightOverlay)),
+            ("__BFC_AUTO_MARKER__", glass.AutomaticReadability ? "--codex-wallpaper-auto: 1;" : string.Empty),
+            ("__BFC_LIGHT_TINT__", CssRgb(appearance?.LightTint ?? 0xffffff)),
+            ("__BFC_DARK_TINT__", CssRgb(appearance?.DarkTint ?? 0)),
+            ("__BFC_DARK_OVERLAY__", Overlay("dark", composition.DarkOverlay)),
+            ("__BFC_LIGHT_OVERLAY__", Overlay("light", composition.LightOverlay)),
+            ("__BFC_MESSAGE_GLASS__", PanelCss(appearance?.Conversation)),
+            ("__BFC_SIDEBAR_RULE__", appearance?.Sidebar is { } sidebar
+                ? $"{glassBodySelector} aside:not([data-app-shell-focus-area=\"right-panel\"]):not([aria-hidden=\"true\"]) {{ {PanelCss(sidebar)} }}"
+                : string.Empty),
+            ("__BFC_COMPOSER_GLASS__", PanelCss(appearance?.Composer)),
             ("__BFC_GLASS_RED__", glass.Red.ToString(CultureInfo.InvariantCulture)),
             ("__BFC_GLASS_GREEN__", glass.Green.ToString(CultureInfo.InvariantCulture)),
             ("__BFC_GLASS_BLUE__", glass.Blue.ToString(CultureInfo.InvariantCulture)),
@@ -177,6 +193,18 @@ internal static class InjectionInstallScriptModule
         }
 
         return styleSheet;
+    }
+
+    private static string CssRgb(int rgb) =>
+        FormattableString.Invariant($"{rgb >> 16} {(rgb >> 8) & 255} {rgb & 255}");
+
+    private static string PanelCss(PanelAppearance? panel)
+    {
+        var color = panel is null ? "var(--codex-wallpaper-glass)"
+            : $"color-mix(in srgb, var(--codex-wallpaper-panel-ink) {Format(panel.Opacity * 100)}%, transparent)";
+        var blur = panel is null ? "var(--codex-wallpaper-blur)" : Format(panel.BlurPx) + "px";
+        var filter = $"blur({blur}) saturate(var(--codex-wallpaper-saturation))";
+        return $"background-color: {color} !important; -webkit-backdrop-filter: {filter}; backdrop-filter: {filter};";
     }
 
     private static string ReplaceSingleRequiredToken(
@@ -215,5 +243,7 @@ internal static class InjectionInstallScriptModule
         int MediaLoadTimeoutMs,
         bool GlassEnabled,
         bool AdvancedSurfacesEnabled,
+        bool FadeThrough,
+        int TransitionMs,
         string StyleSheet);
 }

@@ -18,7 +18,9 @@ public static class RegionWallpaperPlan
         exception is IOException or UnauthorizedAccessException or NotSupportedException or
             WallpaperEngineUnavailableException or WallpaperEngineProjectUnavailableException;
 
-    public static bool IsActive(SettingsV3 settings)
+    public static bool IsActive(SettingsV3 settings) => IsActive(settings, observing: false);
+
+    internal static bool IsActive(SettingsV3 settings, bool observing)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (!settings.RegionSwitchingEnabled)
@@ -32,7 +34,9 @@ public static class RegionWallpaperPlan
 
         bool IsOverride(SemanticRegion region)
         {
-            if (!settings.RegionBindings.TryGetValue(region, out var id) || id == global.ProfileId)
+            // A matching profile alone does not start observation on Apply. During
+            // rotation Global can temporarily equal an explicitly pinned page.
+            if (!settings.RegionBindings.TryGetValue(region, out var id) || (!observing && id == global.ProfileId))
             {
                 return false;
             }
@@ -55,12 +59,15 @@ public static class RegionWallpaperPlan
             };
     }
 
-    public static ResolvedRegionBinding Resolve(SettingsV3 settings, SemanticRegion observed)
+    public static ResolvedRegionBinding Resolve(SettingsV3 settings, SemanticRegion observed) =>
+        Resolve(settings, observed, observing: false);
+
+    internal static ResolvedRegionBinding Resolve(SettingsV3 settings, SemanticRegion observed, bool observing)
     {
         ArgumentNullException.ThrowIfNull(settings);
         var applied = SemanticRegion.Global;
         if (observed is SemanticRegion.Home or SemanticRegion.Conversation &&
-            IsActive(settings) && settings.RegionBindings.ContainsKey(observed) &&
+            IsActive(settings, observing) && settings.RegionBindings.ContainsKey(observed) &&
             CanBind(settings, settings.ResolveProfile(observed)))
         {
             applied = observed;

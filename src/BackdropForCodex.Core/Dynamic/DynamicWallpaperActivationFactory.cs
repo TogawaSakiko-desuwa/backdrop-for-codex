@@ -677,6 +677,7 @@ public sealed class DynamicWallpaperActivationFactory :
                     CreateInjectionOptions(
                         request.Generation,
                         request.Profile,
+                        request.AutomaticReadability,
                         lockedPresentationContract,
                         capabilityCeiling,
                         capabilityState,
@@ -741,6 +742,7 @@ public sealed class DynamicWallpaperActivationFactory :
     private static DynamicWallpaperInjectionOptions CreateInjectionOptions(
         long generation,
         WallpaperProfile profile,
+        bool automaticReadability,
         PresentationContractSnapshot? lockedPresentationContract,
         CompatibilityCapabilities? capabilityCeiling,
         InjectionCapabilityState? capabilityState,
@@ -758,7 +760,9 @@ public sealed class DynamicWallpaperActivationFactory :
         };
         var glass = new GlassEffectOptions(
             opacity: profile.PanelOpacity,
-            blurPixels: profile.BlurPx);
+            blurPixels: profile.BlurPx,
+            appearance: profile.Appearance,
+            automaticReadability: automaticReadability);
         var composition = new WallpaperCompositionOptions(
             profile.FocusX,
             profile.FocusY,
@@ -953,6 +957,7 @@ public sealed class DynamicWallpaperActivationFactory :
         private readonly Guid _mediaId;
         private readonly Task _completion;
         private DynamicPipelineLease? _pipeline;
+        private DynamicPipelineLease? _retainedReplacement;
         private readonly PresentationContractSnapshot _presentationContract;
         private readonly InjectionCapabilityState _capabilityState;
         private CompatibilityCapabilities _capabilities;
@@ -1119,6 +1124,19 @@ public sealed class DynamicWallpaperActivationFactory :
                     return;
                 }
 
+                if (_retainedReplacement is not null)
+                {
+                    try
+                    {
+                        await _retainedReplacement.DisposeAsync().ConfigureAwait(false);
+                        _retainedReplacement = null;
+                    }
+                    catch (Exception exception)
+                    {
+                        (failures ??= []).Add(exception);
+                    }
+                }
+
                 if (_pipeline is not null)
                 {
                     try
@@ -1132,7 +1150,7 @@ public sealed class DynamicWallpaperActivationFactory :
                     }
                 }
 
-                if (_pipeline is null && _project is not null)
+                if (_retainedReplacement is null && _pipeline is null && _project is not null)
                 {
                     try
                     {
@@ -1145,7 +1163,7 @@ public sealed class DynamicWallpaperActivationFactory :
                     }
                 }
 
-                if (_pipeline is null && _project is null)
+                if (_retainedReplacement is null && _pipeline is null && _project is null)
                 {
                     Volatile.Write(ref _disposed, 1);
                 }
@@ -1304,8 +1322,14 @@ public sealed class DynamicWallpaperActivationFactory :
                 }
 
                 _priorStreamStable |= failedPipeline.QualityRecovery.HasSustainedPlayback;
-                await failedPipeline.DisposeAsync().ConfigureAwait(false);
-                _pipeline = null;
+                if (_paused || failedPipeline.Visibility.IsSuspended ||
+                    !EncodedWallpaperPageStreamLease.IsNativeStreamFailure(failure) ||
+                    !await failedPipeline.TryHoldFrameForRecoveryAsync(_stop.Token).ConfigureAwait(false))
+                {
+                    await failedPipeline.DisposeAsync().ConfigureAwait(false);
+                    _pipeline = null;
+                }
+
                 while (true)
                 {
                     DynamicPipelineLease? replacement = null;
@@ -1321,6 +1345,14 @@ public sealed class DynamicWallpaperActivationFactory :
                                 stagedCapabilityState,
                                 _stop.Token)
                             .ConfigureAwait(false);
+                        // Until this point the old lease may still own a single
+                        // frame. Its token cannot retire the new same-generation DOM.
+                        if (_pipeline is not null)
+                        {
+                            await failedPipeline.DisposeAsync().ConfigureAwait(false);
+                            _pipeline = null;
+                        }
+
                         ValidateReplacement(replacement, currentCapabilities);
                         if (_paused)
                         {
@@ -1360,17 +1392,39 @@ public sealed class DynamicWallpaperActivationFactory :
                             _capabilityState.Abandon(stagedCapabilityState);
                         }
 
-                        Exception? cleanupFailure = null;
-                        if (replacement is not null)
+                        // A candidate can reject its encoder before it even
+                        // opens the page. Let the next tier consume the same
+                        // held frame without extending its watchdog.
+                        if (_pipeline is not null && replacement is null &&
+                            targetProfileIndex < _lastProfileIndex &&
+                            !_stop.IsCancellationRequested &&
+                            EncodedWallpaperPageStreamLease.IsNativeStreamFailure(exception) &&
+                            CanRecoverLocally(exception))
                         {
-                            try
+                            targetProfileIndex++;
+                            continue;
+                        }
+
+                        Exception? cleanupFailure = null;
+                        try
+                        {
+                            if (replacement is not null)
                             {
                                 await replacement.DisposeAsync().ConfigureAwait(false);
                             }
-                            catch (Exception cleanupException)
+                            else if (_pipeline is not null)
                             {
-                                cleanupFailure = cleanupException;
+                                // Startup failed or was cancelled before takeover.
+                                await failedPipeline.DisposeAsync().ConfigureAwait(false);
+                                _pipeline = null;
                             }
+                        }
+                        catch (Exception cleanupException)
+                        {
+                            // Both pages can be unreachable at the same time.
+                            // The retired hold token cannot release the new stream.
+                            _retainedReplacement = replacement;
+                            cleanupFailure = cleanupException;
                         }
 
                         if (cleanupFailure is not null)
@@ -1381,7 +1435,9 @@ public sealed class DynamicWallpaperActivationFactory :
                                 cleanupFailure);
                         }
 
-                        if (!CanRecoverLocally(exception))
+                        // Failed cleanup keeps the original lease reachable for
+                        // a release retry. Never start another stream over it.
+                        if (_pipeline is not null || !CanRecoverLocally(exception))
                         {
                             throw;
                         }
@@ -1777,12 +1833,7 @@ public sealed class DynamicWallpaperActivationFactory :
                 {
                     try
                     {
-                        await _captureAndEncoder.DisposeAsync().ConfigureAwait(false);
-                        _captureAndEncoder = null;
-                        // CaptureEncodingLease is the single logical owner of the duplicated
-                        // window reference and has already released it (possibly via a detached
-                        // cleanup owner). Clear this non-owning pipeline reference only.
-                        _window = null;
+                        await ReleaseCaptureAsync().ConfigureAwait(false);
                     }
                     catch (Exception exception)
                     {
@@ -1813,6 +1864,34 @@ public sealed class DynamicWallpaperActivationFactory :
                     "One or more dynamic pipeline resources could not be released.",
                     failures);
             }
+        }
+
+        // The adaptive lease serializes recovery with pause and disposal. Release
+        // the failed native owner before opening another window or hardware session.
+        internal async ValueTask<bool> TryHoldFrameForRecoveryAsync(CancellationToken cancellationToken)
+        {
+            if (_pagePlayback is null ||
+                !await _pagePlayback.TryHoldFrameForRecoveryAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            await ReleaseCaptureAsync().ConfigureAwait(false);
+            return true;
+        }
+
+        private async ValueTask ReleaseCaptureAsync()
+        {
+            if (_captureAndEncoder is null)
+            {
+                return;
+            }
+
+            await _captureAndEncoder.DisposeAsync().ConfigureAwait(false);
+            _captureAndEncoder = null;
+            // CaptureEncodingLease owns the duplicated window reference, including
+            // any detached cleanup. Clear this non-owning reference only.
+            _window = null;
         }
 
         private static async Task ObserveHealthAsync(params IAsyncDisposable[] resources)

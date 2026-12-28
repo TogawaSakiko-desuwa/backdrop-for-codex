@@ -1,0 +1,112 @@
+<UserControl x:Class="BackdropForCodex.App.Views.ReleaseHighlightsView"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:localization="clr-namespace:BackdropForCodex.App.Services.Localization"
+             Style="{DynamicResource WorkbenchRootStyle}" Width="496">
+  <UserControl.Resources>
+    <Style x:Key="Feature" TargetType="Button">
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource WorkbenchFocusVisualStyle}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid>
+              <Border x:Name="Picture" CornerRadius="10" Background="{TemplateBinding Background}" />
+              <Border x:Name="Shade" CornerRadius="10">
+                <Border.Background>
+                  <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Offset="0.32" Color="#00111526" />
+                    <GradientStop Offset="1" Color="#ED080C1D" />
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+              <ContentPresenter x:Name="Illustration" IsHitTestVisible="False" />
+              <DockPanel VerticalAlignment="Bottom" Margin="17,0,17,14">
+                <Path DockPanel.Dock="Right" Width="16" Height="16" Stretch="Uniform"
+                      VerticalAlignment="Center" Margin="10,0,0,0" StrokeThickness="1.8"
+                      Stroke="{TemplateBinding Foreground}" StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M1,8 H15 M9,2 L15,8 L9,14" />
+                <TextBlock Text="{Binding Path=(AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}"
+                           Foreground="{TemplateBinding Foreground}" FontWeight="{TemplateBinding FontWeight}"
+                           FontSize="{TemplateBinding FontSize}" />
+              </DockPanel>
+              <Border x:Name="Outline" CornerRadius="10" BorderThickness="1" BorderBrush="#28FFFFFF" />
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Outline" Property="BorderThickness" Value="2" />
+                <Setter TargetName="Outline" Property="BorderBrush" Value="#DAFFFFFF" />
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Picture" Property="Opacity" Value="0.78" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.55" />
+              </Trigger>
+              <DataTrigger Binding="{Binding IsWorkbenchHighContrast, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                <Setter TargetName="Illustration" Property="Visibility" Value="Hidden" />
+                <Setter TargetName="Shade" Property="Background" Value="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" />
+                <Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" />
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" />
+              </DataTrigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+  <Grid Margin="2,2,2,3">
+    <Grid.RowDefinitions>
+      <RowDefinition x:Name="HeroRow" Height="164" />
+      <RowDefinition Height="10" />
+      <RowDefinition Height="124" />
+    </Grid.RowDefinitions>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="10" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <Button x:Name="StudioButton" Grid.ColumnSpan="3" Style="{StaticResource Feature}" FontSize="23"
+            AutomationProperties.Name="{localization:Loc Studio_Title, Fallback='Wallpaper studio'}">
+      <!-- A segment of the focus track, with the three editable keyframes. -->
+      <Canvas HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="118" Height="20" Margin="0,0,50,19">
+        <Path Stroke="#B5FFFFFF" StrokeThickness="1" Data="M0,10 H116" />
+        <Path Fill="#F4F9FF" Data="M0,10 L5,5 10,10 5,15 Z M47,10 L52,5 57,10 52,15 Z M105,10 L110,5 115,10 110,15 Z" />
+      </Canvas>
+    </Button>
+    <Button x:Name="SwitchingButton" Grid.Row="2" Style="{StaticResource Feature}"
+            AutomationProperties.Name="{localization:Loc SmartEditor_Title, Fallback='Auto switch'}">
+      <Grid Margin="0,10,0,40">
+        <Border x:Name="Evening" Width="90" Height="52" CornerRadius="5" BorderThickness="1" BorderBrush="#B7FFFFFF"
+                RenderTransformOrigin="0.5,0.5" Margin="0,0,32,4">
+          <Border.RenderTransform><RotateTransform Angle="-9" /></Border.RenderTransform>
+        </Border>
+        <Border x:Name="Morning" Width="90" Height="52" CornerRadius="5" BorderThickness="1" BorderBrush="#B7FFFFFF"
+                RenderTransformOrigin="0.5,0.5" Margin="34,7,0,0">
+          <Border.RenderTransform><RotateTransform Angle="6" /></Border.RenderTransform>
+        </Border>
+      </Grid>
+    </Button>
+    <Button x:Name="ReadabilityButton" Grid.Row="2" Grid.Column="2" Style="{StaticResource Feature}"
+            AutomationProperties.Name="{localization:Loc Glass_Auto, Fallback='Auto adjust'}">
+      <Grid HorizontalAlignment="Center" Width="134" Height="64" VerticalAlignment="Top" Margin="0,12,0,0">
+        <Border Margin="0,0,96,0" BorderThickness="1" BorderBrush="#6EFFFFFF"
+                Background="#801E1C35" CornerRadius="5">
+          <Path Stroke="#B8FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                Data="M6,9 H14 M6,20 H30 M6,26 H25 M6,32 H27 M6,54 H14" />
+        </Border>
+        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Width="50" Height="15"
+                Margin="0,6,0,0" Background="#BE252336" CornerRadius="5" />
+        <Path Stroke="#DEFFFFFF" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="2"
+              Data="M91,13 H127 M46,28 H116 M46,34 H91" />
+        <Border Margin="44,45,0,0" Background="#A21E1C35" CornerRadius="5" BorderThickness="1" BorderBrush="#60FFFFFF">
+          <Ellipse Fill="White" Width="7" Height="7" HorizontalAlignment="Right" Margin="0,0,5,0" />
+        </Border>
+      </Grid>
+    </Button>
+  </Grid>
+</UserControl>

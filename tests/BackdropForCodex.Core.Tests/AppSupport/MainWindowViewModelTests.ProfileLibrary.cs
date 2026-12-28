@@ -108,6 +108,7 @@ public sealed partial class MainWindowViewModelTests
                 DarkOverlay = look.DarkOverlay,
                 PanelOpacity = look.PanelOpacity,
                 LightOverlay = look.LightOverlay,
+                Appearance = look.Appearance,
             };
             Assert.Equal(expected, updated.Profiles[index]);
         }
@@ -139,7 +140,7 @@ public sealed partial class MainWindowViewModelTests
         var selection = new HashSet<Guid> { target.ProfileId };
         Assert.False(model.ApplyProfileLook(selection, stale));
         var choices = model.GetProfileLooks();
-        Assert.Equal(5, choices.Count);
+        Assert.Equal(7, choices.Count);
         Assert.True(model.ApplyProfileLook(selection, choices[0]));
         Assert.Equal(target with
         {

@@ -168,6 +168,7 @@ public interface IWallpaperRuntimeCapabilitySource
 /// </summary>
 public sealed partial class WallpaperCoordinator :
     IWallpaperRuntime,
+    IActiveProfileSwitcher,
     IWallpaperSessionRecovery,
     IWallpaperRuntimeCapabilitySource,
     IDynamicWallpaperCapabilitySource
@@ -374,10 +375,15 @@ public sealed partial class WallpaperCoordinator :
         CancellationToken cancellationToken = default) =>
         ActivateCoreAsync(request, cancellationToken);
 
+    Task<RuntimeActivationResult> IActiveProfileSwitcher.SwitchAsync(
+        RuntimeActivationRequest request, ActiveProfileSession previous, CancellationToken cancellationToken) =>
+        ActivateCoreAsync(request, cancellationToken, switchFrom: previous);
+
     private async Task<RuntimeActivationResult> ActivateCoreAsync(
         RuntimeActivationRequest request,
         CancellationToken cancellationToken,
-        RecoveryAttachment? recovery = null)
+        RecoveryAttachment? recovery = null,
+        ActiveProfileSession? switchFrom = null)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(request);
@@ -388,7 +394,7 @@ public sealed partial class WallpaperCoordinator :
             ActiveSnapshot,
             cancellationToken)
         {
-            RequiredEndpoint = recovery?.Endpoint,
+            RequiredEndpoint = switchFrom is null ? recovery?.Endpoint : _endpoint,
             ResumeProfile = recovery is { SamePage: true }
                 ? recovery.Interruption.InterruptedSession?.ResumeProfile
                 : null,
@@ -396,6 +402,18 @@ public sealed partial class WallpaperCoordinator :
         try
         {
             ThrowIfDisposed();
+            if (switchFrom is not null &&
+                (attempt.RequiredEndpoint is null || !IsActive || _paused || !_injectionSession.IsActive ||
+                 Status.Phase != WallpaperRuntimePhase.Active ||
+                 Status.Revision != request.Revision ||
+                 Surface.Generation != switchFrom.Generation || !_injectionMonitor.IsActiveGeneration(switchFrom.Generation) ||
+                 Compatibility.Security.Status != CodexSecurityStatus.Verified ||
+                 request.Media is not { LastKnownContentKind: WallpaperContentKind.Image or WallpaperContentKind.Video } ||
+                 !SettingsV3Comparer.DurableEquals(switchFrom.Snapshot, ActiveSnapshot)))
+            {
+                return RuntimeActivationResult.Superseded(request.Revision, Surface, ActiveSnapshot);
+            }
+
             if (recovery is not null && !ReferenceEquals(recovery.Interruption, Status))
             {
                 return RuntimeActivationResult.Superseded(request.Revision, Surface, ActiveSnapshot);
@@ -423,7 +441,9 @@ public sealed partial class WallpaperCoordinator :
                     riskError);
             }
 
-            if (request.UsesRegionSwitching)
+            if (request.UsesRegionSwitching ||
+                (switchFrom is not null && _regionRun is not null &&
+                 RegionWallpaperPlan.IsActive(request.SettingsSnapshot, observing: true)))
             {
                 return await StartRegionSwitchingAsync(attempt).ConfigureAwait(false);
             }
@@ -437,7 +457,7 @@ public sealed partial class WallpaperCoordinator :
 
             await ValidateOwnedProcessAsync(attempt).ConfigureAwait(false);
             await EnsureEndpointAsync(attempt).ConfigureAwait(false);
-            return await ApplyAndCommitMediaAsync(attempt).ConfigureAwait(false);
+            return await ApplyAndCommitMediaAsync(attempt, profileSwitch: switchFrom is not null).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
         {
@@ -460,6 +480,14 @@ public sealed partial class WallpaperCoordinator :
             _operationGate.Release();
         }
     }
+
+    internal static bool IsSameDirectSource(MediaReference media, WallpaperSourceResolution resolution) =>
+        resolution.Descriptor.DeliveryKind == WallpaperDeliveryKind.DirectMedia &&
+        resolution.Descriptor.ContentKind == media.LastKnownContentKind &&
+        resolution.Descriptor.SourceKind == media.SourceKind &&
+        resolution.CanonicalReference.MediaId == media.MediaId &&
+        WallpaperSourceIdentifier.AreEqual(
+            media.SourceKind, media.SourceIdentifier, resolution.CanonicalReference.SourceIdentifier);
 
     private async ValueTask<WallpaperSourceResolution> ResolveActivationSourceAsync(
         ActivationAttemptContext attempt, MediaReference media, CancellationToken cancellationToken)
@@ -516,6 +544,12 @@ public sealed partial class WallpaperCoordinator :
                     }
                     break;
                 case WallpaperDeliveryKind.WallpaperEngineWindow:
+                    if (attempt.RequiredEndpoint is not null &&
+                        media.LastKnownContentKind is WallpaperContentKind.Image or WallpaperContentKind.Video)
+                    {
+                        throw new WallpaperSourceCapabilityException("A direct media source became a project window.");
+                    }
+
                     if (_dynamicActivationFactory is null)
                     {
                         throw new WallpaperRendererUnavailableException(resolution.Descriptor);
@@ -556,7 +590,7 @@ public sealed partial class WallpaperCoordinator :
                  media.SourceKind, media.SourceIdentifier, resolution.CanonicalReference.SourceIdentifier)))
         {
             throw new WallpaperSourceCapabilityException(
-                "The active wallpaper source changed during the Codex update.");
+                "The active wallpaper source changed while reacquiring its lease.");
         }
 
         var (_, security) = LocateVerifiedPackage();
@@ -788,7 +822,7 @@ public sealed partial class WallpaperCoordinator :
     }
 
     private async Task<RuntimeActivationResult> ApplyAndCommitMediaAsync(
-        ActivationAttemptContext attempt)
+        ActivationAttemptContext attempt, bool profileSwitch)
     {
         var request = attempt.Request;
         var identity = attempt.RequireIdentity();
@@ -823,13 +857,28 @@ public sealed partial class WallpaperCoordinator :
         var injectionOptions = CreateInjectionOptions(
             generation,
             mediaLease,
-            request.GlobalProfile);
+            request.GlobalProfile,
+            request.SettingsSnapshot.AutomaticReadability);
         _injectionMonitor.BeginCapabilityObservation(injectionOptions.Generation);
         attempt.MarkRuntimeMutationStarted();
         StopRegionSwitching();
-        await _injectionSession
-            .ApplyAsync(endpoint, injectionOptions, attempt.CallerCancellation)
-            .ConfigureAwait(false);
+        try
+        {
+            await _injectionSession
+                .ApplyAsync(endpoint, injectionOptions, attempt.CallerCancellation)
+                .ConfigureAwait(false);
+        }
+        catch (WallpaperMediaLoadException exception) when (
+            profileSwitch && attempt.RequiredEndpoint is not null &&
+            attempt.PreviousSurface.Region is null && attempt.PreviousActiveSnapshot is { } previous &&
+            _playbackPool.ActiveLease is DirectMediaActiveWallpaperLease pinned &&
+            pinned.Generation == attempt.PreviousSurface.Generation &&
+            pinned.MediaLease.Reference.MediaId == attempt.PreviousSurface.MediaId &&
+            _injectionMonitor.IsActiveGeneration(pinned.Generation))
+        {
+            return await RestorePreviousMediaAsync(attempt, previous, pinned, exception).ConfigureAwait(false);
+        }
+
         _injectionMonitor.CaptureSecurity(CodexSecurityResult.Verified(
             identity,
             CodexSecurityStage.TargetValidation,
@@ -861,6 +910,37 @@ public sealed partial class WallpaperCoordinator :
             surface);
     }
 
+    // A decoder error closes the failed page session before reporting it. The old
+    // lease is still pinned until ownership transfer. Reinstall it once so the
+    // playlist can skip this item without launching Codex or following a new page.
+    private async Task<RuntimeActivationResult> RestorePreviousMediaAsync(
+        ActivationAttemptContext attempt,
+        SettingsV3 previous,
+        DirectMediaActiveWallpaperLease pinned,
+        WallpaperMediaLoadException exception)
+    {
+        if (await attempt.TryDisposePendingLeaseAsync().ConfigureAwait(false) is { } failure)
+        {
+            throw new InvalidOperationException("The failed wallpaper could not be released.", failure);
+        }
+
+        attempt.CallerCancellation.ThrowIfCancellationRequested();
+        await ValidateOwnedProcessAsync(attempt).ConfigureAwait(false);
+        await EnsureEndpointAsync(attempt).ConfigureAwait(false);
+        var identity = attempt.RequireIdentity();
+        _injectionMonitor.ResumeActiveObservation();
+        _injectionMonitor.CaptureSecurity(CodexSecurityResult.InProgress(
+            CodexSecurityStage.TargetValidation, "Revalidating the previous wallpaper target.", identity));
+        var options = CreateInjectionOptions(pinned.Generation, pinned.MediaLease,
+            previous.ResolveProfile(SemanticRegion.Global), previous.AutomaticReadability);
+        await _injectionSession.ApplyAsync(_endpoint!, options, attempt.CallerCancellation).ConfigureAwait(false);
+        _injectionMonitor.CaptureSecurity(CodexSecurityResult.Verified(
+            identity, CodexSecurityStage.TargetValidation, "The previous wallpaper target passed validation."));
+        Publish(WallpaperRuntimePhase.Active, "The previous wallpaper was restored.", attempt.Request.Revision);
+        return RuntimeActivationResult.Failed(attempt.Request.Revision, attempt.PreviousSurface, previous,
+            RuntimeError("profile-media-unavailable", exception));
+    }
+
     private async Task<RuntimeActivationResult> ApplyAndCommitDynamicMediaAsync(
         ActivationAttemptContext attempt,
         VerifiedCodexIdentity identity,
@@ -881,6 +961,7 @@ public sealed partial class WallpaperCoordinator :
             attempt.MutationSignal)
         {
             ResumeProfile = attempt.ResumeProfile,
+            AutomaticReadability = attempt.Request.SettingsSnapshot.AutomaticReadability,
         };
         DynamicWallpaperActivationResult activation;
         try
@@ -1155,6 +1236,13 @@ public sealed partial class WallpaperCoordinator :
             if (request.UsesRegionSwitching)
             {
                 return TryPromoteRegionSnapshot(request, currentSurface);
+            }
+
+            // A manual Apply that no longer needs observation must release
+            // the observer retained through a temporary Global selection.
+            if (currentSurface.Region is not null)
+            {
+                return null;
             }
 
             var promotedSnapshot = request.SettingsSnapshot.CreateSnapshot();
@@ -1835,7 +1923,8 @@ public sealed partial class WallpaperCoordinator :
     private static WallpaperInjectionOptions CreateInjectionOptions(
         long generation,
         IDirectMediaLease mediaLease,
-        WallpaperProfile profile) => new(
+        WallpaperProfile profile,
+        bool automaticReadability) => new(
             generation,
             mediaLease.ResolvedPath,
             mediaLease.Metadata.ContentLength,
@@ -1855,7 +1944,9 @@ public sealed partial class WallpaperCoordinator :
             mediaOpacity: 1,
             glass: new GlassEffectOptions(
                 opacity: profile.PanelOpacity,
-                blurPixels: profile.BlurPx),
+                blurPixels: profile.BlurPx,
+                appearance: profile.Appearance,
+                automaticReadability: automaticReadability),
             composition: new WallpaperCompositionOptions(
                 profile.FocusX,
                 profile.FocusY,

@@ -43,7 +43,7 @@ public sealed partial class MainWindowLayoutTests
                 Assert.False(inspector.PanelOpacitySlider.IsVisible);
                 Assert.Equal(frame, GetBounds(window.CalibrationFrame, window));
                 var samples = FindVisualDescendants<System.Windows.Controls.Button>(inspector.PresetGallery).ToArray();
-                Assert.Equal(4, samples.Length);
+                Assert.Equal(6, samples.Length);
                 Assert.True(GetBounds(samples[3], window).Bottom < GetBounds(window.FooterCommandBar, window).Top);
                 samples[3].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 ArrangeWindow(window, width, height);
@@ -223,8 +223,7 @@ public sealed partial class MainWindowLayoutTests
             finally
             {
                 CloseWindow(window, fixture);
-                File.Delete(path);
-                folder.Delete();
+                DeleteGalleryFixture(folder);
             }
         });
     }
