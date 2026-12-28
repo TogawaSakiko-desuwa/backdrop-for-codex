@@ -7,6 +7,7 @@ using BackdropForCodex.App.Services.Localization;
 using BackdropForCodex.App.Services.Studio;
 using BackdropForCodex.App.ViewModels;
 using BackdropForCodex.App.Views;
+using BackdropForCodex.Core.Media;
 using Wpf.Ui.Controls;
 using Xunit;
 
@@ -312,21 +313,28 @@ public sealed partial class MainWindowLayoutTests
             {
                 var photo = MakePhoto(root.FullName);
                 var path = StudioProject.DraftPath(Path.Combine(root.FullName, "Studio"));
+                LocalFileIdentity DraftIdentity()
+                {
+                    using var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete);
+                    return WindowsLocalFileIdentity.Read(handle, path);
+                }
+
                 WithStudioWindow(root.FullName, (window, _) =>
                 {
                     window.PreviewView.AuroraSample.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                     StudioModel(window).Hue = 81;
                     StudioTask(window.FlushStudioDraftAsync());
                     StudioTask(window.ImportStudioPhotoAsync(photo));
-                    var designOnly = File.GetLastWriteTimeUtc(path);
+                    var designOnly = DraftIdentity();
                     var model = StudioModel(window);
                     model.Contrast = 32;
                     model.SelectEffect(PhotoEffect.Push);
                     model.CreateFocusPath();
                     model.KeyHold = 17;
-                    // A design checkpoint already exists. Wait for the timed
-                    // save of the new photo edits before interrupting the app.
-                    PumpGalleryUntil(() => File.GetLastWriteTimeUtc(path) > designOnly);
+                    // The timer publishes by atomic replacement. Observe that replacement
+                    // without depending on the runner's clock or blocking delete sharing.
+                    PumpStudioUntil(() => DraftIdentity() != designOnly);
                     var read = StudioProject.ReadDraftAsync(window.StudioFolder!, default);
                     StudioTask(read);
                     Assert.Equal(photo, read.GetAwaiter().GetResult()!.Active.Current.SourcePath);

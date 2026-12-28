@@ -1227,31 +1227,25 @@ public sealed partial class MainWindowLayoutTests
                 }
                 """);
             using var preferencesStore = new AppPreferencesStore(preferencesPath);
-            var fixture = MainWindowViewModelTests.CreateLayoutFixture(preferencesStore);
-            try
+            StaTest.Run(() =>
             {
-                await fixture.ViewModel.InitializeAsync();
-                StaTest.Run(
-                    () =>
-                    {
-                        var content = new SettingsDialogContent(
-                            fixture.ViewModel,
-                            fixture.Text);
-                        var notice = Assert.IsType<TextBlock>(
-                            content.FindName("ProtectedPreferencesNotice"));
+                // Workspace notifications and initialization share the WPF dispatcher in the app.
+                var fixture = MainWindowViewModelTests.CreateLayoutFixture(preferencesStore);
+                using var viewModel = fixture.ViewModel;
+                var initialization = viewModel.InitializeAsync();
+                StaTest.PumpUntil(() => initialization.IsCompleted);
+                initialization.GetAwaiter().GetResult();
+                var content = new SettingsDialogContent(viewModel, fixture.Text);
+                var notice = Assert.IsType<TextBlock>(
+                    content.FindName("ProtectedPreferencesNotice"));
 
-                        Assert.Null(content.FindName("ThemeComboBox"));
-                        Assert.Equal(Visibility.Visible, notice.Visibility);
-                        Assert.Contains(
-                            schemaVersion,
-                            notice.Text,
-                            StringComparison.Ordinal);
-                    });
-            }
-            finally
-            {
-                fixture.ViewModel.Dispose();
-            }
+                Assert.Null(content.FindName("ThemeComboBox"));
+                Assert.Equal(Visibility.Visible, notice.Visibility);
+                Assert.Contains(
+                    schemaVersion,
+                    notice.Text,
+                    StringComparison.Ordinal);
+            });
         }
         finally
         {

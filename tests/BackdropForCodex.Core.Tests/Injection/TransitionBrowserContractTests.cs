@@ -2,6 +2,7 @@ using BackdropForCodex.Core.Codex;
 using BackdropForCodex.Core.Injection;
 using BackdropForCodex.Core.Settings;
 using BackdropForCodex.Core.Tests.Infrastructure;
+using PuppeteerSharp;
 using Xunit;
 
 namespace BackdropForCodex.Core.Tests.Injection;
@@ -18,6 +19,17 @@ public sealed class TransitionBrowserContractTests
         """;
     private const string CanvasCount = "document.querySelectorAll('#codex-wallpaper-owned-root > canvas').length";
 
+    private static async Task SetMotionPreferenceAsync(IPage page, ICDPSession motion, bool reduce)
+    {
+        // Exercise the browser's real media query independently of the Windows runner's settings.
+        await motion.SendAsync("Emulation.setEmulatedMedia", new
+        {
+            features = new[] { new { name = "prefers-reduced-motion", value = reduce ? "reduce" : "no-preference" } },
+        });
+        Assert.Equal(reduce, await page.EvaluateExpressionAsync<bool>(
+            "matchMedia('(prefers-reduced-motion: reduce)').matches"));
+    }
+
     [BrowserContractFact]
     [Trait("Category", "BrowserContract")]
     public async Task RevalidatedPlaylistSwitchReleasesOldVideoAndHonorsMotionPolicy()
@@ -31,6 +43,8 @@ public sealed class TransitionBrowserContractTests
             await EdgeBrowserContractHarness.WithPageAndWebSocketEndpointAsync(async (page, uri) =>
             {
                 await page.SetContentAsync(Home);
+                var motion = await page.CreateCDPSessionAsync();
+                await SetMotionPreferenceAsync(page, motion, reduce: false);
                 await File.WriteAllBytesAsync(video, await BrowserMediaFixture.RecordVideoAsync(page));
                 var target = await EdgeBrowserContractHarness.DescribeTargetAsync(page);
                 var verified = EdgeBrowserContractHarness.Endpoint(
@@ -75,13 +89,7 @@ public sealed class TransitionBrowserContractTests
                     """));
                 await BrowserMediaFixture.WaitUntilAsync(page, CanvasCount + " === 0");
                 Assert.True(await page.EvaluateExpressionAsync<bool>(InjectionScriptBuilder.BuildHeartbeat(3)));
-                await page.EvaluateExpressionAsync("""
-                    (() => {
-                      const query = window.matchMedia.bind(window);
-                      window.matchMedia = text => text.includes("prefers-reduced-motion")
-                        ? { matches: true } : query(text);
-                    })()
-                    """);
+                await SetMotionPreferenceAsync(page, motion, reduce: true);
                 await session.ApplyAsync(verified, Image(4), token);
                 Assert.Equal(0, await page.EvaluateExpressionAsync<int>(CanvasCount));
                 await session.StopAsync(token);
@@ -109,6 +117,8 @@ public sealed class TransitionBrowserContractTests
             await EdgeBrowserContractHarness.WithPageAndWebSocketEndpointAsync(async (page, uri) =>
             {
                 await page.SetContentAsync(Home);
+                var motion = await page.CreateCDPSessionAsync();
+                await SetMotionPreferenceAsync(page, motion, reduce: false);
                 var target = await EdgeBrowserContractHarness.DescribeTargetAsync(page);
                 var verified = EdgeBrowserContractHarness.Endpoint(
                     page.Browser, uri, (target, CdpTargetClassification.CodexPage));
